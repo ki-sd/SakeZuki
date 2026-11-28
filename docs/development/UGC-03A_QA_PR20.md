@@ -48,6 +48,13 @@
 
 독립 QA에서 React 준비 전 브라우저의 기본 GET 제출이 이메일과 비밀번호를 쿼리에 넣을 수 있음을 관찰했다. 운영 유출 여부를 확인한 기록은 없다. 폼은 명시적 POST이며 서버 HTML과 첫 hydration 렌더에서 입력·버튼을 비활성화한다. 이메일·비밀번호는 native 제출 데이터에 포함되지 않으며, React 핸들러가 입력을 읽어 기존 CSRF 로그인 API로 보낸다. 동시 클릭은 요청 하나로 제한한다. 같은 패턴의 비밀번호 입력 폼을 추가로 발견하지 않았다.
 
-Chromium은 JavaScript 비활성 및 번들 응답 지연 상태에서 클릭·Enter와 브라우저 요청을 검사하고, hydration 이후 비밀번호 오류 재시도·중복 클릭·안전한 복귀를 확인한다. 자동완성은 표준 속성과 값이 미리 채워진 입력을 검증한다. 브라우저 프로필의 실제 비밀번호 저장소는 별도 검증 범위로 남는다.
+Chromium은 JavaScript 비활성 및 번들 응답 지연 상태에서 클릭·Enter와 브라우저 요청을 검사하고, hydration 이후 비밀번호 오류 재시도·중복 클릭·안전한 복귀를 확인한다. 활성화할 때 입력을 다시 마운트해 브라우저 비밀번호 관리자가 인식하게 한다. 공식 E2E는 표준 자동완성 속성, 미리 채운 값, 초기 입력의 교체를 검사한다. 별도로 임시 Chromium 프로필의 실제 비밀번호 관리자에 합성 자격증명을 저장했다. Next.js 프로덕션 로그인에서 번들을 지연했을 때 기본 제출과 자격증명 전송이 없었고, 활성화 뒤 두 입력이 자동완성됐다. 이 별도 프로브는 격리된 loopback Next.js와 모의 인증 조회를 사용했다.
 
-새 HEAD의 공식 결과와 CI 링크는 [PR #20 검증 기록](https://github.com/ki-sd/SakeZuki/pull/20)에 남긴다. 다음 집중 독립 QA는 실제 프로필 자동완성, R10의 응답 순서, R4/R5/R9의 인증 경합과 다섯 쓰기 경로의 회원 격리를 재검증한다. 단일 제보 이력 집중 시 MAX 집계 비용과 기존 기술 부채는 남아 있으며, 관계 표시명은 UGC-03B에 인계한다.
+### 검증 및 인수인계
+
+- `npm ci`, `npm run test:auth` 34/34, `npx tsc --noEmit`, `npm run lint` 오류 0·기존 경고 3, `npm audit --audit-level=low` 취약점 0, `npm run build` 통과.
+- `python3 scripts/test_auth_integration.py --e2e`에서 Backend 기본 28·MySQL 110, Tools MySQL 17, Chromium 23/23 통과. 교차 계정 시나리오에서 각 보호 쓰기의 전송은 한 번이었다. 두 번째 회원의 제보·첨부·예약량은 0이고 크레딧은 10으로 유지됐다.
+- 독립 Gradle Wrapper로 Tools 기본 69·공통 이미지 모듈 11 및 Backend `bootJar`를 확인했다. 중복 집계 없이 JVM 235/235이며, JVM·Frontend 단위·Chromium 실패·오류·스킵은 각각 0건이었다. V1–V14 변경은 없다.
+- Cloud의 `python3 scripts/test_public_containers.py`는 격리 Docker 빌드 안에서 `services.gradle.org` DNS 해석에 실패했다. Linux Docker HTTP/HTTPS는 같은 HEAD의 원격 검사를 확인한다. [최신 CI](https://github.com/ki-sd/SakeZuki/pull/20/checks)
+
+최종 HEAD와 원격 실행별 결과는 [PR #20 검증 기록](https://github.com/ki-sd/SakeZuki/pull/20)에 남긴다. 다음 집중 독립 QA는 실제 프로필 자동완성, R10의 응답 순서, R4/R5/R9의 인증 경합과 다섯 쓰기 경로의 회원 격리를 재검증한다. 단일 제보 이력 집중 시 MAX 집계 비용과 기존 기술 부채는 남아 있으며, 관계 표시명은 UGC-03B에 인계한다.

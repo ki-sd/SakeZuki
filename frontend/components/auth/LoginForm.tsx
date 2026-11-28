@@ -49,7 +49,8 @@ export default function LoginForm({ returnTo, oauthError }: { returnTo: string |
             <h1 id="login-title" className="mt-3 text-3xl font-semibold">로그인</h1>
             <p className="mt-3 text-sm text-stone-500">다시 만나 반갑습니다.</p>
             <form method="post" onSubmit={submit} className="mt-8">
-                <fieldset disabled={!ready || busy} className="flex flex-col gap-5">
+                {/* Mount fresh controls when ready so password managers detect the enabled form. */}
+                <fieldset key={ready ? "ready" : "waiting"} disabled={!ready || busy} className="flex flex-col gap-5">
                     {/* The login API reads the refs, so native form submission has no credential fields. */}
                     <label className="flex flex-col gap-2 text-sm">이메일<input className="ui-input" id="email" ref={email} type="email" autoComplete="username" maxLength={255} required /></label>
                     <label className="flex flex-col gap-2 text-sm">비밀번호<input className="ui-input" id="password" ref={password} type="password" autoComplete="current-password" maxLength={200} required /></label>

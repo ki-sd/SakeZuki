@@ -126,16 +126,21 @@ test("login waits for hydration and submits once to the login API before returni
         await route.continue();
     });
     await page.goto("/login?returnTo=%2Faccount", { waitUntil: "commit" });
+    const { email, password, button } = loginControls(page);
+    let serverEmail;
     try {
         await expect.poll(() => heldScripts).toBeGreaterThan(0);
         await attemptBeforeHydration(page);
+        serverEmail = await email.elementHandle();
         expect(requests.navigations).toEqual([{ path: "/login", method: "GET" }]);
         expect(requests.loginPosts()).toBe(0);
     } finally {
         releaseScripts();
     }
-    const { email, password, button } = loginControls(page);
     await expect(button).toBeEnabled();
+    // Password managers can discover the freshly mounted enabled controls.
+    expect(await serverEmail.evaluate(input => input.isConnected)).toBe(false);
+    await serverEmail.dispose();
     await email.fill(process.env.AUTH_TEST_LOGIN_EMAIL!);
     await password.fill("wrong-password");
     await password.press("Enter");
