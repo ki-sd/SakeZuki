@@ -68,6 +68,98 @@ test("concurrent refreshes share a request and restore the current member", asyn
     assert.equal(auth.authStore.snapshot().member.email, first);
 });
 
+for (const refreshFirst of [false, true]) {
+    test(`anonymous startup preserves a public read when ${refreshFirst ? "refresh" : "the read"} finishes first`, async () => {
+        const h = setup();
+        const refresh = deferred();
+        const read = deferred();
+        const initial = h.auth.captureSession();
+        h.failRefresh();
+        h.hooks.post = async () => { await refresh.promise; };
+        h.setAdapter(async config => {
+            if (config.method === "post") throw unauthorized(config);
+            await read.promise;
+            return { data: "public-result", config };
+        });
+        const bootstrap = h.auth.bootstrap();
+        const publicRequest = h.api.get("/sake/list");
+        const finishRead = async () => {
+            read.resolve();
+            assert.equal((await publicRequest).data, "public-result");
+        };
+        if (!refreshFirst) await finishRead();
+        refresh.resolve();
+        await bootstrap;
+        if (refreshFirst) await finishRead();
+        assert.equal(h.auth.authStore.snapshot().status, "anonymous");
+        assert.equal(h.auth.captureSession().generation, initial.generation);
+        assert.equal(h.wire[0].signal.aborted, false);
+        await assert.rejects(h.api.post("/user/sake-submissions", {}), error => error.response?.status === 401);
+        assert.deepEqual(h.wire.map(config => config.method), ["get", "post"]);
+        assert.ok(h.wire.every(config => !config.headers.has("Authorization")));
+    });
+}
+
+for (const failure of ["ERR_NETWORK", "ECONNABORTED", "500", "invalid member"]) {
+    test(`startup ${failure} settles anonymously without interrupting a public read`, async () => {
+        const h = setup();
+        const read = deferred();
+        if (failure === "invalid member") h.sharedCookie(0);
+        else h.hooks.post = async () => {
+            throw new axios.AxiosError("fixture", failure, undefined, undefined, failure === "500" ? { status: 500 } : undefined);
+        };
+        h.setAdapter(async config => { await read.promise; return { data: "public-result", config }; });
+        const initial = h.auth.captureSession();
+        const bootstrap = h.auth.bootstrap();
+        const response = h.api.get("/sake/1");
+        await bootstrap;
+        assert.equal(h.auth.authStore.snapshot().status, "anonymous");
+        assert.equal(h.auth.captureSession().generation, initial.generation);
+        assert.equal(h.wire[0].signal.aborted, false);
+        read.resolve();
+        assert.equal((await response).data, "public-result");
+    });
+}
+
+test("successful startup restores the member without taking ownership of an in-flight public read", async () => {
+    const h = setup();
+    const read = deferred();
+    h.setAdapter(async config => { await read.promise; return { data: "public-result", config }; });
+    const initial = h.auth.captureSession();
+    const bootstrap = h.auth.bootstrap();
+    const response = h.api.get("/sake/1");
+    await bootstrap;
+    assert.equal(h.auth.captureSession().generation, initial.generation);
+    assert.equal(h.auth.captureSession().memberNo, 1);
+    read.resolve();
+    assert.equal((await response).data, "public-result");
+    assert.equal(h.wire[0].headers.has("Authorization"), false);
+});
+
+for (const action of ["login", "logout"]) {
+    test(`an in-flight startup cannot publish its candidate after explicit ${action} starts`, async () => {
+        const h = setup();
+        const candidateEntered = deferred();
+        const candidateRelease = deferred();
+        h.hooks.me = async memberNo => {
+            if (memberNo === 1) {
+                candidateEntered.resolve();
+                await candidateRelease.promise;
+            }
+        };
+        const seen = [];
+        h.auth.authStore.subscribe(() => seen.push(h.auth.captureSession().memberNo));
+        const bootstrap = h.auth.bootstrap();
+        await candidateEntered.promise;
+        const operation = action === "login" ? h.auth.login(second, "password") : h.auth.logout();
+        assert.equal(h.auth.authStore.snapshot().status, "anonymous");
+        candidateRelease.resolve();
+        await Promise.all([bootstrap, operation]);
+        assert.deepEqual(seen, action === "login" ? [null, 2] : [null]);
+        assert.equal(h.auth.captureSession().generation, 1);
+    });
+}
+
 test("OAuth callback exchange runs only once across repeated mounts", async () => {
     const { auth, calls } = setup("/oauth/callback");
     await auth.bootstrap();

@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 
 async function csrfPost(request: APIRequestContext, path: string, data: unknown = {}) {
     const csrfResponse = await request.get("/api/auth/csrf");
@@ -50,6 +50,103 @@ test("phone input accepts only digits and inserts 3-4-4 hyphens", async ({ page 
     await phone.fill("010-1234-5678"); await expect(phone).toHaveValue("010-1234-5678");
     await phone.fill("letters"); await expect(phone).toHaveValue("");
     await expect(phone).toHaveAttribute("inputmode", "numeric");
+});
+
+function loginControls(page: Page) {
+    const email = page.getByRole("textbox", { name: "이메일", exact: true });
+    const password = page.getByLabel("비밀번호", { exact: true });
+    const button = page.getByRole("button", { name: "이메일로 로그인", exact: true });
+    return { email, password, button };
+}
+
+function watchCredentialRequests(page: Page) {
+    const navigations: { path: string; method: string }[] = [];
+    const synthetic = ["autofill@example.invalid", "browser-fixture-password", "wrong-password",
+        process.env.AUTH_TEST_LOGIN_EMAIL, process.env.AUTH_TEST_LOGIN_PASSWORD].filter(Boolean) as string[];
+    let unexpectedCredentialRequests = 0;
+    let loginPosts = 0;
+    page.on("request", request => {
+        const url = new URL(request.url());
+        const method = request.method();
+        const navigation = request.isNavigationRequest();
+        const loginPost = url.origin === new URL(page.url()).origin && url.pathname === "/api/auth/login" &&
+            method === "POST" && !navigation;
+        if (navigation) navigations.push({ path: url.pathname, method });
+        if (loginPost) loginPosts++;
+        const contains = (value: string) => synthetic.some(secret => value.includes(secret) || value.includes(encodeURIComponent(secret)));
+        if (contains(url.href) || (!loginPost && contains(request.postData() ?? ""))) unexpectedCredentialRequests++;
+    });
+    return { navigations, loginPosts: () => loginPosts, unexpected: () => unexpectedCredentialRequests };
+}
+
+async function attemptBeforeHydration(page: Page) {
+    const { email, password, button } = loginControls(page);
+    await expect(button).toBeDisabled();
+    await expect(email).toBeDisabled();
+    await expect(password).toBeDisabled();
+    await expect(email).toHaveAttribute("autocomplete", "username");
+    await expect(password).toHaveAttribute("autocomplete", "current-password");
+    // Model already-populated credential fields without relying on a Chromium profile or password store.
+    await email.evaluate((input: HTMLInputElement) => { input.value = "autofill@example.invalid"; input.focus(); });
+    await page.keyboard.press("Enter");
+    await password.evaluate((input: HTMLInputElement) => { input.value = "browser-fixture-password"; input.focus(); });
+    await page.keyboard.press("Enter");
+    const form = page.locator("form");
+    await expect(form).toHaveAttribute("method", "post");
+    expect(await form.evaluate((node: HTMLFormElement) => [...new FormData(node).keys()])).toEqual([]);
+    const bounds = (await button.boundingBox())!;
+    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await expect(page).toHaveURL(/\/login\?returnTo=%2Faccount$/);
+}
+
+test.describe("server-rendered login without JavaScript", () => {
+    test.use({ javaScriptEnabled: false });
+    test("credentials cannot trigger a native GET or POST", async ({ page }) => {
+        const requests = watchCredentialRequests(page);
+        await page.goto("/login?returnTo=%2Faccount");
+        await attemptBeforeHydration(page);
+        expect(requests.navigations).toEqual([{ path: "/login", method: "GET" }]);
+        expect(requests.loginPosts()).toBe(0);
+        expect(requests.unexpected()).toBe(0);
+    });
+});
+
+test("login waits for hydration and submits once to the login API before returning", async ({ page }) => {
+    test.setTimeout(60000);
+    test.skip(!process.env.AUTH_TEST_LOGIN_EMAIL || !process.env.AUTH_TEST_LOGIN_PASSWORD, "Requires the isolated E2E server fixtures");
+    const requests = watchCredentialRequests(page);
+    let releaseScripts!: () => void;
+    const scripts = new Promise<void>(resolve => { releaseScripts = resolve; });
+    let heldScripts = 0;
+    await page.route(url => url.pathname.startsWith("/_next/") && url.pathname.endsWith(".js"), async route => {
+        if (route.request().resourceType() === "script") {
+            heldScripts++;
+            await scripts;
+        }
+        await route.continue();
+    });
+    await page.goto("/login?returnTo=%2Faccount", { waitUntil: "commit" });
+    try {
+        await expect.poll(() => heldScripts).toBeGreaterThan(0);
+        await attemptBeforeHydration(page);
+        expect(requests.navigations).toEqual([{ path: "/login", method: "GET" }]);
+        expect(requests.loginPosts()).toBe(0);
+    } finally {
+        releaseScripts();
+    }
+    const { email, password, button } = loginControls(page);
+    await expect(button).toBeEnabled();
+    await email.fill(process.env.AUTH_TEST_LOGIN_EMAIL!);
+    await password.fill("wrong-password");
+    await password.press("Enter");
+    await expect(page.locator("form").getByRole("alert")).toBeVisible();
+    await password.fill(process.env.AUTH_TEST_LOGIN_PASSWORD!);
+    await button.evaluate((node: HTMLButtonElement) => { node.click(); node.click(); });
+    await expect(page).toHaveURL(/\/account$/);
+    await expect(page.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
+    expect(requests.loginPosts()).toBe(2);
+    expect(requests.navigations).toEqual([{ path: "/login", method: "GET" }]);
+    expect(requests.unexpected()).toBe(0);
 });
 
 test("email login, reload restoration, rotation, 403 and logout in Chromium", async ({ page, context }) => {

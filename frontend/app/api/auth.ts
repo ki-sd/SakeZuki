@@ -95,13 +95,22 @@ async function accept(tokens: Tokens, session: Session) {
 }
 
 export function refresh(session = captureSession()): Promise<void> {
+    return refreshSession(session, false);
+}
+
+function refreshSession(session: Session, initializing: boolean): Promise<void> {
     requireSession(session);
     if (refreshRequest?.generation === session.generation) return refreshRequest.promise;
     const promise = locked(async () => {
         try {
             await accept(await post<Tokens>("/refresh", undefined, () => requireSession(session)), session);
         } catch (error) {
-            if (state.generation === session.generation) endSession(!(error instanceof SessionEnded));
+            if (state.generation === session.generation) {
+                // The initial anonymous generation can already own public reads.
+                if (initializing && session.generation === 0 && session.memberNo === null &&
+                    state.status === "loading" && state.member === null && accessToken === null) publish(null);
+                else endSession(!(error instanceof SessionEnded));
+            }
             throw error;
         }
     }).finally(() => {
@@ -116,7 +125,7 @@ export function bootstrap(): Promise<void> {
         if (state.generation !== 0 || ["/oauth/callback", "/signup/social"].includes(window.location.pathname)) {
             if (state.status === "loading") publish(null);
             bootstrapRequest = Promise.resolve();
-        } else bootstrapRequest = refresh().catch(() => undefined);
+        } else bootstrapRequest = refreshSession(captureSession(), true).catch(() => undefined);
     }
     return bootstrapRequest;
 }
