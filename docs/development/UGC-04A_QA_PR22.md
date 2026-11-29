@@ -18,7 +18,7 @@ D4에서 레거시 `source_id`는 있으나 출처 증거가 전혀 없는 행�
 
 `catalog-db-roles.sql`의 계정 역할과 스키마 범위 GRANT를 적용한 뒤 Migrator로 Flyway를 실행하고, 생성된 테이블의 Guide·Reader GRANT를 적용한다. Flyway validate 및 이력, 기존 시드 10,337건, 원장, V14 생성 컬럼·UNIQUE·보조 인덱스·FK·CHECK를 확인한다. Backend Runtime은 Flyway를 비활성화해 기동한다. V10·V11의 네 VIEW는 생성 계정을 `SQL SECURITY DEFINER`로 기록한다.
 
-자격증명 회전 시 기존 DEFINER 계정 이름과 권한을 보존한다. 계정 잠금은 새 로그인에 적용된다. 격리 검증에서는 DEFINER가 잠긴 뒤에도 Runtime이 VIEW를 조회한다. 계정 DROP 또는 DEFINER 권한 회수는 VIEW를 깨뜨릴 수 있다. MySQL은 기본적으로 기존 DEFINER 고아화를 거부할 수 있으며, 이를 허용한 제거는 조회 시 1449를 일으킬 수 있다. 운영에서 DEFINER를 제거해야 하면 새 계정과 VIEW 변경의 별도 마이그레이션 및 권리·첨부 조회 리허설이 필요하다.
+자격증명 회전 시 기존 DEFINER 계정 이름과 권한을 보존한다. 계정 잠금은 새 로그인에 적용된다. 격리 검증에서는 DEFINER가 잠긴 뒤에도 Runtime이 VIEW를 조회한다. 계정 DROP 또는 DEFINER 권한 회수는 VIEW를 깨뜨릴 수 있다. MySQL은 기본적으로 기존 DEFINER 고아화를 거부할 수 있으며, 이를 허용한 제거는 조회 시 1449를 일으킬 수 있다. 운영에서 DEFINER를 제거해야 하면 새 계정과 VIEW 변경의 별도 마이그레이션 및 권리·첨부 조회 리허설이 필요하다. [MySQL 8.4 DEFINER 보안](https://dev.mysql.com/doc/refman/8.4/en/stored-objects-security.html)
 
 독립 QA에서 Guide의 동일 자격증명으로 임의 SQL을 보내면 허용된 컬럼의 UGC 행도 수정할 수 있었다. 컬럼 GRANT는 행 수준 격리나 V9 획득을 강제하지 않는다. `ACCOUNT LOCK` 이후 새 연결은 3118이고 기존 세션은 살아남는다. 실제 운영 전환에서는 쓰기를 중지하고 구계정을 잠근 뒤, 계정·접속 호스트·프로세스 목록 및 배치 소유권을 확인해 지정 연결만 종료한다. 이어서 이전 연결의 쓰기 실패를 확인하고 승인된 SHA의 배치에만 새 Guide 자격증명과 네트워크 접근을 허용한다. 운영 DB 직접 쓰기는 별도 승인과 기록으로 통제한다.
 
@@ -26,7 +26,7 @@ D4에서 레거시 `source_id`는 있으나 출처 증거가 전혀 없는 행�
 
 독립 실행에서 `lostDeliveryPutResponseReusesTheSameBytesAndObjectOnRetry`의 작업 17번이 PENDING/attempts=0이었다. 앞선 16건은 terminal이고 due_at이 NULL이었다. 이후 재실행과 10회 집중 반복에서 재현하지 못했다. DB 시계 역행, 호출 경로 또는 permit 여부를 당시 상태만으로 확정할 수 없다. 새 테스트는 소유 작업의 due_at을 DB 시간보다 앞서게 고정하고, 작업 ID·생성/시도 시각·due_at·DB 현재 시각·세대를 기록한다. 이전 작업 우선, 미래 due_at, hint 후 만기 변경, permit 보유, 종료 상태를 각각 재현한다. hint의 오래된 결과는 독립된 claim에서 걸러진다. 운영 스케줄링, V14 임대 및 fencing은 그대로다.
 
-최초 HEAD의 Antigravity R5는 실제 Backend JVM과 별도 Tools JVM에서 11/11 PASS였다. Guide 선행 후 승인 409, UGC 선행 후 Guide NAME_COLLISION, 동시 경합 5/5 단일 승자와 중복 0건, 이전 REPEATABLE READ 스냅샷에서 V9 이후 최신 충돌 읽기, 비충돌 동시 쓰기 및 동일 키 다중 JVM 갱신이 포함된다. 연속 Guide 쓰기 중 승인 5회의 평균 117.2ms, 최대 219ms였다. 이번 Codex 실행의 양방향 잠금·개명 검증과 별개 증거다. UGC-04B는 장시간 부하와 운영 전환 리허설을 중심으로 이어간다.
+최초 HEAD의 Antigravity R5는 실제 Backend JVM과 별도 Tools JVM에서 11/11 PASS였다. Guide 선행 후 승인 409, UGC 선행 후 Guide NAME_COLLISION, 동시 경합 5/5 단일 승자와 중복 0건, 이전 REPEATABLE READ 스냅샷에서 V9 이후 최신 충돌 읽기, 비충돌 동시 쓰기 및 동일 키 다중 JVM 갱신이 포함된다. 연속 Guide 쓰기 중 승인 5회의 평균 117.2ms, 최대 219ms였다. 이번 Codex 실행의 양방향 잠금·개명 검증과 별개 증거다. 현재 개명 테스트는 두 JDBC 연결에서 이전 스냅샷을 만든 뒤 V9 선행 개명과 후속 검수 거부를 확인한다. UGC-04B는 장시간 부하와 운영 전환 리허설을 중심으로 이어간다.
 
 이전 독립 V9 중앙값은 128/512/2,048건 양조장에서 동일명 3.84/3.71/3.89ms, 신규 5.08/6.92/18.91ms였다. 새 Cloud 표본은 같은 세 규모에서 실제 V9 행 잠금 획득 확인부터 롤백 완료까지 측정하며 각 모드에서 워밍업 3회 후 15회 중앙값·p95를 기록한다. 별도 환경의 관측치로 관리하고 운영 OCI ARM64 수치로 일반화하지 않는다.
 

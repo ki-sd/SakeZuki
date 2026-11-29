@@ -158,6 +158,50 @@ class GuideCatalogMySqlTests {
     }
 
     @Test
+    void competingRenamesReadTheWinningNameAfterV9Wait() throws Exception {
+        try (var first = connect(); var second = connect(); var observer = connect();
+             var executor = Executors.newSingleThreadExecutor()) {
+            long brewery = scalar(first, "SELECT MIN(no) FROM BREWERY");
+            var a = SakeData.builder().sourceId(GUIDE_ID+960).nameJa("Concurrent Rename First").build();
+            var b = SakeData.builder().sourceId(GUIDE_ID+961).nameJa("Concurrent Rename Second").build();
+            long aNo = new SakeRepository(first).save(a,brewery,null);
+            long bNo = new SakeRepository(second).save(b,brewery,null);
+            try {
+                first.setAutoCommit(false);
+                second.setAutoCommit(false);
+                assertEquals(0,scalar(second,"SELECT COUNT(*) FROM SAKE WHERE name_ja='Concurrent Rename Target'"));
+                a.setNameJa("Concurrent Rename Target");
+                b.setNameJa(a.getNameJa());
+                assertEquals(aNo,new SakeRepository(first).save(a,brewery,null));
+
+                var entered = new CountDownLatch(1);
+                var loser = executor.submit(() -> {
+                    entered.countDown();
+                    return assertThrows(GuideReviewRequired.class, () -> new SakeRepository(second).save(b,brewery,null));
+                });
+                try {
+                    assertTrue(entered.await(5,TimeUnit.SECONDS));
+                    assertThrows(java.util.concurrent.TimeoutException.class, () -> loser.get(150,TimeUnit.MILLISECONDS));
+                    first.commit();
+                } finally {
+                    first.rollback();
+                }
+                var finding = loser.get(10,TimeUnit.SECONDS).finding();
+                assertEquals("NAME_COLLISION",finding.reason());
+                assertEquals(List.of(aNo),finding.candidateNos());
+                assertEquals(1,scalar(observer,"SELECT COUNT(*) FROM SAKE WHERE name_ja='Concurrent Rename Target'"));
+                assertEquals(1,scalar(observer,"SELECT COUNT(*) FROM SAKE WHERE no="+bNo+" AND name_ja='Concurrent Rename Second'"));
+                assertEquals(2,scalar(observer,"SELECT COUNT(*) FROM SAKE_SOURCE WHERE sake_no IN ("+aNo+","+bNo+")"));
+            } finally {
+                first.rollback();
+                second.rollback();
+                execute(observer,"DELETE FROM SAKE_SOURCE WHERE sake_no IN ("+aNo+","+bNo+")");
+                execute(observer,"DELETE FROM SAKE WHERE no IN ("+aNo+","+bNo+")");
+            }
+        }
+    }
+
+    @Test
     void restrictedRolesAllowOnlyTheirIntendedWork() throws Exception {
         assertThrows(IllegalArgumentException.class, () -> GuideWritePreflight.requireMode(new String[0]));
         assertThrows(IllegalArgumentException.class, () -> GuideWritePreflight.requireMode(new String[]{"--read-only"}));
