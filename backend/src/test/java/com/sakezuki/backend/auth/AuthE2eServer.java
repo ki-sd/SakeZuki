@@ -31,11 +31,15 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthE2eServer {
     public static void main(String[] args) {
         String url = System.getenv("AUTH_TEST_JDBC_URL");
-        if (url == null || !url.matches("jdbc:mysql://127\\.0\\.0\\.1:3308/sakezuki_auth_it(?:\\?.*)?"))
+        boolean ops = args.length == 1 && args[0].equals("--operational");
+        if (ops) {
+            UgcOperationalProbe.requireUrl(url);
+            System.setProperty("server.address", "127.0.0.1");
+        } else if (url == null || !url.matches("jdbc:mysql://127\\.0\\.0\\.1:3308/sakezuki_auth_it(?:\\?.*)?"))
             throw new IllegalStateException("An isolated auth test database is required");
         byte[] key = new byte[32]; new SecureRandom().nextBytes(key);
         Map.ofEntries(
-                Map.entry("spring.config.import", ""), Map.entry("server.port", "8081"),
+                Map.entry("spring.config.import", ""), Map.entry("server.port", ops ? "8314" : "8081"),
                 Map.entry("spring.datasource.url", url),
                 Map.entry("spring.datasource.username", "catalog_it_backend"),
                 Map.entry("spring.flyway.enabled", "false"),
@@ -46,11 +50,18 @@ public class AuthE2eServer {
                 Map.entry("spring.ai.google.genai.api-key", "e2e-test"),
                 Map.entry("auth.frontend-url", "http://localhost:3001"),
                 Map.entry("jwt.secret", Base64.getEncoder().encodeToString(key)),
-                Map.entry("jwt.access-token-expiration", "2s"),
-                Map.entry("ugc.image-approval.enabled", "true"), Map.entry("ugc.image-approval.poll-ms", "250"),
+                Map.entry("jwt.access-token-expiration", ops ? "30m" : "2s"),
+                Map.entry("ugc.image-approval.enabled", ops ? System.getenv("OPS_WORKER") : "true"), Map.entry("ugc.image-approval.poll-ms", "250"),
                 Map.entry("logging.level.com.zaxxer.hikari", "INFO")
         ).forEach(System::setProperty);
-        var context = new SpringApplication(BackendApplication.class, StagingFixture.class).run(args);
+        var application = ops
+                ? new SpringApplication(BackendApplication.class, StagingFixture.class, UgcOperationalProbe.Fixtures.class)
+                : new SpringApplication(BackendApplication.class, StagingFixture.class);
+        var context = application.run();
+        if (ops) {
+            System.out.println("UGC_OPS_READY");
+            return;
+        }
         var db = context.getBean(JdbcTemplate.class);
         String email = System.getenv("AUTH_TEST_LOGIN_EMAIL");
         String password = System.getenv("AUTH_TEST_LOGIN_PASSWORD");
@@ -120,8 +131,12 @@ public class AuthE2eServer {
 
         @Bean @Primary
         ImageStores e2eImageStores(DeliveryFailures failure) {
-            var staging = store(key -> false);
-            var delivery = store(failure::contains);
+            String root = System.getenv("OPS_FIXTURE_DIR");
+            boolean persistent = "8314".equals(System.getProperty("server.port"));
+            var staging = persistent ? UgcOperationalProbe.store(java.nio.file.Path.of(root, "staging"), key -> false)
+                    : store(key -> false);
+            var delivery = persistent ? UgcOperationalProbe.store(java.nio.file.Path.of(root, "delivery"), failure::contains)
+                    : store(failure::contains);
             return area -> Optional.of(area == ImageStores.Area.STAGING ? staging : delivery);
         }
 

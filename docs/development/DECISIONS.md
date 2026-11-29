@@ -28,3 +28,8 @@ UGC-03B는 기존 JWT·Axios 세대 검사와 서버의 현재 회원 상태 및
 ## UGC-04A Guide 및 UGC의 카탈로그 쓰기
 
 기존 V9 잠금 아래에 Guide 역방향 이름 검사를 추가하고 v1 정규화와 해시를 독립 Java 모듈로 공유한다. 새로운 키가 충돌하면 검수 JSON을 남기고 그래프 트랜잭션을 롤백한다. 수집 쓰기는 버전 모드와 스키마 preflight를 요구하며 미지원 레거시 배치 진입점을 차단한다. 구버전 자격증명 폐기와 승인된 산출물 제한은 운영 전환에서 수행한다. [설계 및 최소 권한](UGC-04A_CATALOG_SAFETY.md) · [제한 Migrator와 Guide 개명 결정](UGC-04A_QA_PR22.md)
+
+
+## UGC-04B 운영 전환과 복구
+
+쓰기 동결과 기존 프로세스 종료, 백업 복원 및 제한 Migrator를 별도 격리 환경에서 검증한다. 기본 DEFINER 전략은 필요한 권한을 유지한 채 로그인을 잠그는 방식이다. V14 데이터에 새 사용자 쓰기가 들어온 뒤에는 현 스키마 전진 복구를 우선하고, 백업 시점으로 복원하려면 이후 DB와 객체의 변경을 대조한다. [전환 런북](../operations/UGC_ROLLOUT_RUNBOOK.md) · [복구 런북](../operations/UGC_BACKUP_RECOVERY_RUNBOOK.md)

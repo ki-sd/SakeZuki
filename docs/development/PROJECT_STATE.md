@@ -16,7 +16,7 @@ PR #2 인증·크레딧은 main에 병합됐다. PR #3은 선행 브랜치에 �
 
 DEV-01에서 게시된 Cloud 환경 복원과 개발 기준선을 확인했다. Cloud의 공개 컨테이너 빌드 제약과 동일 Git tree에 대한 CI 결과는 [DEV-01 검증 기록](CLOUD_SETUP.md#dev-01-cloud-기준선)을 참조한다.
 
-UGC-03A는 독립 QA PASS, UGC-03B는 독립 CONDITIONAL PASS와 동일 HEAD 구현 E2E·CI 근거로 각각 main에 병합됐다. UGC-04A는 역방향 충돌, 쓰기 역할 분리 및 테스트 격리를 기능 브랜치에서 검증하며 수정 HEAD의 독립 판정을 기다린다. [PR #22 QA 후속](UGC-04A_QA_PR22.md) [PR #21 최종 증거](UGC-03B_QA_PR21.md#최종-독립-qa와-병합) · [UGC-04A 계약](UGC-04A_CATALOG_SAFETY.md)
+UGC-03A는 독립 QA PASS, UGC-03B는 독립 CONDITIONAL PASS와 동일 HEAD 구현 E2E·CI 근거로 각각 main에 병합됐다. UGC-04A는 최종 독립 PASS 후 main에 병합됐다. UGC-04B는 격리 전환·복구 및 기능 통합의 마지막 단계다. 실제 배포와 권한 변경은 OPS 승인 범위다. [PR #22 최종 판정](UGC-04A_QA_PR22.md#최종-독립-검증-및-병합) · [UGC-04B](UGC-04B_OPERATIONAL_READINESS.md)
 
 ## 사용자 제공 운영 기록
 
