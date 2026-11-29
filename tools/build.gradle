@@ -11,6 +11,7 @@ repositories {
 
 dependencies {
     implementation 'com.sakezuki:image-core:1.0-SNAPSHOT'
+    implementation 'com.sakezuki:catalog-identity:1.0-SNAPSHOT'
     implementation 'org.jsoup:jsoup:1.21.2'
     implementation 'com.squareup.okhttp3:okhttp:5.3.2'
     implementation 'com.mysql:mysql-connector-j:26.7.0'
@@ -35,6 +36,13 @@ tasks.withType(JavaCompile).configureEach {
 tasks.withType(JavaExec).configureEach {
     jvmArgs '-Dfile.encoding=UTF-8'
     defaultCharacterEncoding = 'UTF-8'
+}
+
+tasks.register('guideCatalogIngest', JavaExec) {
+    group = 'application'
+    description = 'Opt-in SAKE_GUIDE catalog writes. Requires --args=--write-guide-v1.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.sakezuki.tools.Main'
 }
 
 tasks.register('productMappingDryRun', JavaExec) {

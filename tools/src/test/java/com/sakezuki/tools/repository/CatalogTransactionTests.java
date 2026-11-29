@@ -13,14 +13,15 @@ import java.util.function.Function;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CatalogTransactionTests {
+    private static final GuideCatalogSource.Draft DRAFT = new GuideCatalogSource.Draft("Fixture", 1L, null);
     @Test
     void isolationAndUnpairedSurrogateFailBeforeWrite() {
         assertThrows(SQLException.class, () -> GuideCatalogSource.BREWERY.save(connection(name -> {
             assertEquals("getTransactionIsolation", name);
             return Connection.TRANSACTION_READ_COMMITTED;
-        }), "Valid", () -> fail("unexpected write")));
+        }), "Valid", DRAFT, () -> fail("unexpected write")));
         assertThrows(SQLException.class, () -> GuideCatalogSource.BREWERY.save(connection(name ->
-                fail("unexpected access")), "invalid\uD800", () -> fail("unexpected write")));
+                fail("unexpected access")), "invalid\uD800", DRAFT, () -> fail("unexpected write")));
     }
 
     @Test
@@ -31,7 +32,7 @@ class CatalogTransactionTests {
         var events = new ArrayList<String>();
         var c = mutexConnection(events, true, rollback, abort);
         assertSame(failure, assertThrows(AssertionError.class, () ->
-                GuideCatalogSource.BREWERY.save(c, "Fixture", () -> { throw failure; })));
+                GuideCatalogSource.BREWERY.save(c, "Fixture", DRAFT, () -> { throw failure; })));
         assertEquals(List.of("setAutoCommit", "rollback", "abort", "close"), events);
         assertArrayEquals(new Throwable[]{rollback, abort}, failure.getSuppressed());
     }
@@ -42,7 +43,7 @@ class CatalogTransactionTests {
             var events = new ArrayList<String>();
             var c = mutexConnection(events, false, null, null);
             assertSame(failure, assertThrows(SQLException.class, () ->
-                    GuideCatalogSource.BRAND.save(c, "Fixture", () -> { throw failure; })));
+                    GuideCatalogSource.BRAND.save(c, "Fixture", DRAFT, () -> { throw failure; })));
             assertEquals(CatalogTransaction.isDeadlock(failure) ? List.of("setSavepoint")
                     : List.of("setSavepoint", "rollback", "releaseSavepoint"), events);
         }
@@ -108,12 +109,16 @@ class CatalogTransactionTests {
             public int getSavepointId() { return 1; }
             public String getSavepointName() { return "fixture"; }
         };
+        var query = new java.util.concurrent.atomic.AtomicInteger();
         return connection(name -> switch (name) {
             case "getTransactionIsolation" -> Connection.TRANSACTION_REPEATABLE_READ;
             case "getAutoCommit" -> autoCommit;
-            case "prepareStatement" -> proxy(java.sql.PreparedStatement.class, statement ->
-                    statement.equals("executeQuery") ? proxy(java.sql.ResultSet.class, cursor ->
-                            cursor.equals("next") ? true : null) : null);
+            case "prepareStatement" -> {
+                boolean mutex = query.getAndIncrement() == 0;
+                yield proxy(java.sql.PreparedStatement.class, statement ->
+                        statement.equals("executeQuery") ? proxy(java.sql.ResultSet.class, cursor ->
+                                cursor.equals("next") ? mutex : null) : null);
+            }
             default -> {
                 events.add(name);
                 if (name.equals("rollback") && rollback != null) throw unchecked(rollback);

@@ -10,6 +10,9 @@ import com.sakezuki.tools.model.BreweryData;
 import com.sakezuki.tools.model.SakeData;
 
 import com.sakezuki.tools.repository.CatalogTransaction;
+import com.sakezuki.tools.repository.GuideReviewRequired;
+import com.sakezuki.tools.repository.GuideWritePreflight;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.PrintStream;
 
@@ -35,17 +38,8 @@ public class Main {
      * ========================================
      */
 
-    private static final String DB_URL =
-            System.getenv().getOrDefault(
-                    "SAKEZUKI_DB_URL",
-                    "jdbc:mysql://localhost:3406/sakezuki"
-            );
-
-    private static final String DB_USER =
-            System.getenv().getOrDefault(
-                    "SAKEZUKI_DB_USER",
-                    "sakezuki"
-            );
+    private static final String DB_URL = System.getenv("SAKEZUKI_DB_URL");
+    private static final String DB_USER = System.getenv("SAKEZUKI_DB_USER");
 
     private static final String DB_PASSWORD =
             System.getenv("SAKEZUKI_DB_PASSWORD");
@@ -58,6 +52,7 @@ public class Main {
      */
 
     private static final int THREAD_COUNT = 3;
+    private static final ObjectMapper REVIEW_JSON = new ObjectMapper();
 
     /*
      * Worker 투입 간격.
@@ -107,11 +102,15 @@ public class Main {
             new AtomicInteger();
 
 
-    public static void main(String[] args) {
-        if (DB_PASSWORD == null || DB_PASSWORD.isBlank()) {
-            throw new IllegalStateException(
-                    "SAKEZUKI_DB_PASSWORD 환경변수가 설정되지 않았습니다."
-            );
+    public static void main(String[] args) throws SQLException {
+        GuideWritePreflight.requireMode(args);
+        if (DB_URL == null || DB_URL.isBlank() || DB_USER == null || DB_USER.isBlank()
+                || DB_PASSWORD == null || DB_PASSWORD.isBlank()) {
+            throw new IllegalStateException("Set SAKEZUKI_DB_URL, SAKEZUKI_DB_USER and SAKEZUKI_DB_PASSWORD explicitly.");
+        }
+
+        try (var connection = DriverManager.getConnection(DB_URL, DB_USER, DB_PASSWORD)) {
+            GuideWritePreflight.verify(connection);
         }
 
         /*
@@ -444,6 +443,9 @@ public class Main {
             SUCCESS_COUNT.incrementAndGet();
 
 
+        } catch (GuideReviewRequired review) {
+            FAIL_COUNT.incrementAndGet();
+            System.err.println("[CATALOG_REVIEW] " + REVIEW_JSON.valueToTree(review.finding()));
         } catch (Exception e) {
 
             FAIL_COUNT.incrementAndGet();

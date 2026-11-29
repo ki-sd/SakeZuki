@@ -1,3 +1,5 @@
 rootProject.name = 'tools'
 
 includeBuild('../backend/image-core')
+
+includeBuild('../backend/catalog-identity')

@@ -128,6 +128,23 @@ def verify_test_reports(module, task, exit_code):
         raise RuntimeError(f"Required tests missing or unsuccessful: {module}/{task}")
 
 
+def setup_catalog_roles(compose, env):
+    template = (ROOT / "scripts/catalog-db-roles.sql").read_text(encoding="utf-8")
+    statements = [template.replace("__CATALOG_SCHEMA__", "sakezuki_auth_it")]
+    for role, user in (("reader", "reader"), ("guide_writer", "guide"), ("backend_runtime", "backend"),
+                       ("migrator", "migrator"), ("guide_writer", "legacy")):
+        password = secrets.token_urlsafe(32)
+        env[f"AUTH_TEST_CATALOG_{user.upper()}_PASSWORD"] = password
+        account = f"'catalog_it_{user}'@'%'"
+        statements.extend((f"CREATE USER {account} IDENTIFIED BY '{password}';",
+                           f"GRANT 'catalog_{role}' TO {account};",
+                           f"SET DEFAULT ROLE 'catalog_{role}' TO {account};"))
+    statements.append("ALTER USER 'catalog_it_legacy'@'%' ACCOUNT LOCK;")
+    subprocess.run(compose + ["exec", "-T", "mysql-auth-test", "sh", "-c",
+                              'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root'],
+                   env=env, cwd=ROOT, input="\n".join(statements), text=True, check=True, capture_output=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--keep-database", action="store_true", help="Keep only the isolated test container for further testing")
@@ -171,6 +188,7 @@ def main():
             verify_test_reports("backend", task, result)
         if result:
             return result
+        setup_catalog_roles(compose, env)
         tools_dir = ROOT / "tools"
         tools_wrapper = ([str(tools_dir / "gradlew.bat")] if os.name == "nt"
                          else ["bash", str(tools_dir / "gradlew")])

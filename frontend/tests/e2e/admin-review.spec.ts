@@ -26,6 +26,13 @@ async function bearer(request: APIRequestContext, account: Account) {
     return { Authorization: "Bearer " + (await response.json()).accessToken };
 }
 
+async function setDeliveryFailure(request: APIRequestContext, asset: string | undefined, fail: boolean) {
+    if (!asset) throw new Error("Image approval fixture has no attachment");
+    const headers = await bearer(request, "ADMIN");
+    const response = await request.post("/api/admin/e2e-delivery", { params: { asset, fail }, headers });
+    expect(response.status()).toBe(204);
+}
+
 async function create(request: APIRequestContext, name: string, image: boolean | "jpeg", owner: Account = "LOGIN", auditTag?: string) {
     const headers = await bearer(request, owner);
     let attachmentId: string | undefined;
@@ -161,12 +168,9 @@ test("admin authorization, immutable edits, member revision and text-only approv
 test("real image approval, storage failure, retry and public image rendering", async ({ page, request }, info) => {
     test.setTimeout(80000);
     const fixture = await create(request, "관리자 이미지 승인", true);
-    const gate = await bearer(request, "ADMIN");
-    const toggle = async (fail: boolean) => expect((await request.post("/api/admin/e2e-delivery", {
-        params: { fail }, headers: gate,
-    })).status()).toBe(204);
-    await toggle(true);
+    const toggle = (fail: boolean) => setDeliveryFailure(request, fixture.attachmentId, fail);
     try {
+        await toggle(true);
         await login(page, "ADMIN", path + "/" + fixture.id);
         await button(page, "비공개 이미지 미리보기").click();
         await expect(page.getByAltText("관리자용 비공개 제보 이미지")).toHaveAttribute("src", /^blob:/);
@@ -177,14 +181,21 @@ test("real image approval, storage failure, retry and public image rendering", a
         await expect(heading(page, "승인 영수증")).toHaveCount(0);
         await page.screenshot({ path: info.outputPath("admin-image-retry.png"), fullPage: true });
     } finally { await toggle(false); }
-    await button(page, "승격 작업 재시도").click();
-    await button(page, "검수 작업 확정").click();
-    await expect(heading(page, "승인 영수증")).toBeVisible({ timeout: 18000 });
-    await expect(page.getByText("이미지 포함 승인", { exact: true })).toBeVisible();
-    await page.getByRole("link", { name: /공개 상품 #/ }).click();
-    await expect(page.getByAltText("관리자 이미지 승인", { exact: true })).toBeVisible();
-    await expect.poll(() => page.getByAltText("관리자 이미지 승인", { exact: true })
-        .evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0 && image.src.includes("/api/images/sakes/"))).toBe(true);
+    const interruptedFixture = crypto.randomUUID();
+    try {
+        // Simulate a preceding test that could not clear a different asset's fault.
+        await setDeliveryFailure(request, interruptedFixture, true);
+        await button(page, "승격 작업 재시도").click();
+        await button(page, "검수 작업 확정").click();
+        await expect(heading(page, "승인 영수증")).toBeVisible({ timeout: 18000 });
+        await expect(page.getByText("이미지 포함 승인", { exact: true })).toBeVisible();
+        await page.getByRole("link", { name: /공개 상품 #/ }).click();
+        await expect(page.getByAltText("관리자 이미지 승인", { exact: true })).toBeVisible();
+        await expect.poll(() => page.getByAltText("관리자 이미지 승인", { exact: true })
+            .evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0 && image.src.includes("/api/images/sakes/"))).toBe(true);
+    } finally {
+        await setDeliveryFailure(request, interruptedFixture, false);
+    }
 });
 
 async function switchAccount(page: Page, account: Account, url: string) {
@@ -199,28 +210,25 @@ for (const image of [false, true]) {
         test.setTimeout(80000);
         const fixture = await create(request, image ? "지연 승인 작업 검증" : "지연 카탈로그 승인 검증", image, "ADMIN", image ? "E2E_ADMIN_DELAYED_202" : "E2E_ADMIN_DELAYED_200");
         const url = path + "/" + fixture.id;
-        const gate = await bearer(request, "ADMIN");
-        const delivery = async (fail: boolean) => expect((await request.post("/api/admin/e2e-delivery", {
-            params: { fail }, headers: gate,
-        })).status()).toBe(204);
-        if (image) await delivery(true);
-        await login(page, "ADMIN", url);
-        await prepareApproval(page, image);
-        const writePath = api + "/" + fixture.id + (image ? "/image-approvals" : "/approvals");
+        const delivery = (fail: boolean) => setDeliveryFailure(request, fixture.attachmentId, fail);
         let release!: () => void;
         let processed!: () => void;
         const held = new Promise<void>(resolve => { release = resolve; });
         const saved = new Promise<void>(resolve => { processed = resolve; });
         let writes = 0;
-        await page.route(`**${writePath}`, async route => {
-            writes++;
-            const response = await route.fetch();
-            expect(response.status()).toBe(image ? 202 : 200);
-            processed();
-            await held;
-            await route.fulfill({ response }).catch(() => {});
-        });
         try {
+            if (image) await delivery(true);
+            await login(page, "ADMIN", url);
+            await prepareApproval(page, image);
+            const writePath = api + "/" + fixture.id + (image ? "/image-approvals" : "/approvals");
+            await page.route(`**${writePath}`, async route => {
+                writes++;
+                const response = await route.fetch();
+                expect(response.status()).toBe(image ? 202 : 200);
+                processed();
+                await held;
+                await route.fulfill({ response }).catch(() => {});
+            });
             await button(page, "검수 작업 확정").evaluate((node: HTMLButtonElement) => { node.click(); node.click(); });
             await saved;
             await switchAccount(page, image ? "OTHER_ADMIN" : "SECOND", url);
@@ -479,12 +487,9 @@ test("shared cookie change discards a delayed image and current DB role revocati
     } finally { release(); }
 
     await page.unrouteAll();
-    const toggle = async (fail: boolean) => {
-        const admin = await bearer(request, "ADMIN");
-        expect((await request.post("/api/admin/e2e-delivery", { params: { fail }, headers: admin })).status()).toBe(204);
-    };
-    await toggle(true);
+    const toggle = (fail: boolean) => setDeliveryFailure(request, fixture.attachmentId, fail);
     try {
+        await toggle(true);
         await login(page, "OTHER_ADMIN", route);
         await prepareApproval(page, true);
         await button(page, "검수 작업 확정").click();

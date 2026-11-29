@@ -279,14 +279,14 @@ class GuideCatalogConcurrencyTests {
     }
 
     private static BreweryData brewery(String key) {
-        return BreweryData.builder().sourceId(key).nameJa("Qa Brewery").build();
+        return BreweryData.builder().sourceId(key).nameJa("Qa Brewery " + key).build();
     }
 
     private static BrandData brand(String key) {
-        return BrandData.builder().sourceId(key).nameJa("Qa Brand").build();
+        return BrandData.builder().sourceId(key).nameJa("Qa Brand " + key).build();
     }
 
     private static SakeData sake(int i) {
-        return SakeData.builder().sourceId(8_300_000_000L + i).nameJa("Qa Sake").build();
+        return SakeData.builder().sourceId(8_300_000_000L + i).nameJa("Qa Sake " + i).build();
     }
 }

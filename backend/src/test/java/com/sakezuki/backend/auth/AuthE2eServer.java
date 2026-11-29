@@ -15,7 +15,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Predicate;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -35,8 +37,9 @@ public class AuthE2eServer {
         Map.ofEntries(
                 Map.entry("spring.config.import", ""), Map.entry("server.port", "8081"),
                 Map.entry("spring.datasource.url", url),
-                Map.entry("spring.datasource.username", System.getenv("AUTH_TEST_DB_USER")),
-                Map.entry("spring.datasource.password", System.getenv("AUTH_TEST_DB_PASSWORD")),
+                Map.entry("spring.datasource.username", "catalog_it_backend"),
+                Map.entry("spring.flyway.enabled", "false"),
+                Map.entry("spring.datasource.password", System.getenv("AUTH_TEST_CATALOG_BACKEND_PASSWORD")),
                 Map.entry("spring.security.oauth2.client.registration.google.client-id", "e2e-test"),
                 Map.entry("spring.security.oauth2.client.registration.google.client-secret", "e2e-test"),
                 Map.entry("spring.security.oauth2.client.registration.google.redirect-uri", "http://localhost:3001/login/oauth2/code/google"),
@@ -98,28 +101,35 @@ public class AuthE2eServer {
         System.out.println("AUTH_E2E_FOOD="+food);
         System.out.println("AUTH_E2E_READY");
     }
+    record DeliveryFailures(Set<UUID> assets) {
+        boolean contains(ImageStorage.ObjectKey key) {
+            String[] segments = key.value().split("/", 3);
+            return segments[0].equals("asset") && segments.length == 3 && assets.contains(UUID.fromString(segments[1]));
+        }
+    }
+
     @TestConfiguration(proxyBeanMethods = false)
     static class StagingFixture {
         @Bean
-        AtomicBoolean deliveryFailure() { return new AtomicBoolean(); }
+        DeliveryFailures deliveryFailure() { return new DeliveryFailures(ConcurrentHashMap.newKeySet()); }
 
         @Bean
-        AdminFixture adminFixture(JdbcTemplate db, AtomicBoolean deliveryFailure) {
+        AdminFixture adminFixture(JdbcTemplate db, DeliveryFailures deliveryFailure) {
             return new AdminFixture(db, deliveryFailure);
         }
 
         @Bean @Primary
-        ImageStores e2eImageStores(AtomicBoolean failure) {
-            var staging = store(new AtomicBoolean());
-            var delivery = store(failure);
+        ImageStores e2eImageStores(DeliveryFailures failure) {
+            var staging = store(key -> false);
+            var delivery = store(failure::contains);
             return area -> Optional.of(area == ImageStores.Area.STAGING ? staging : delivery);
         }
 
-        private static ImageStorage.Readable store(AtomicBoolean failWrites) {
+        private static ImageStorage.Readable store(Predicate<ImageStorage.ObjectKey> failWrites) {
             var objects = new ConcurrentHashMap<String, ImageStorage.Payload>();
             return new ImageStorage.Readable() {
                 @Override public boolean createIfAbsent(ObjectKey key, String mime, String hash, byte[] bytes) throws java.io.IOException {
-                    if (failWrites.get()) throw new java.io.IOException("synthetic delivery write failure");
+                    if (failWrites.test(key)) throw new java.io.IOException("synthetic delivery write failure");
                     return objects.putIfAbsent(key.value(),new Payload(mime,CACHE_CONTROL,hash,bytes.clone()))==null;
                 }
 
@@ -142,17 +152,18 @@ public class AuthE2eServer {
     @RestController
     static class AdminFixture {
         private final JdbcTemplate db;
-        private final AtomicBoolean deliveryFailure;
+        private final DeliveryFailures deliveryFailure;
 
-        AdminFixture(JdbcTemplate db, AtomicBoolean deliveryFailure) {
+        AdminFixture(JdbcTemplate db, DeliveryFailures deliveryFailure) {
             this.db = db;
             this.deliveryFailure = deliveryFailure;
         }
 
         @PostMapping("/api/admin/e2e-delivery")
         @ResponseStatus(HttpStatus.NO_CONTENT)
-        void failDelivery(@RequestParam boolean fail) {
-            deliveryFailure.set(fail);
+        void failDelivery(@RequestParam UUID asset, @RequestParam boolean fail) {
+            if (fail) deliveryFailure.assets().add(asset);
+            else deliveryFailure.assets().remove(asset);
         }
 
         @PostMapping("/api/admin/e2e-restore-admin")
