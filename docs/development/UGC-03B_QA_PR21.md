@@ -16,7 +16,7 @@ QA에서 이미지 업로드가 201 대신 503을 반환한 테스트 2건을 �
 
 `ImageApprovalJobs`는 기존 claim과 동일한 `due_at<=UTC_TIMESTAMP(6)`과 정렬을 사용하는 `SELECT id ... LIMIT 1`을 추가했다. V14에서 활성 행만 due_at이 있고, 미래 행과 아직 유효한 임대가 제외되며 만기한 최대 시도 작업은 claim의 기존 종결 분기로 진입한다. 이 조회는 인덱스 힌트 역할만 한다. Worker가 단일 permit을 획득한 후 기존 READ COMMITTED 트랜잭션과 `FOR UPDATE SKIP LOCKED`로 소유권을 확정한다. 외부 claim이 먼저 성공한 경우 빈 claim으로 돌아가 permit을 반납한다. 실제 작업·업로드 경합에는 즉시 거부의 backpressure를 유지한다. 업로드 대기, permit 증설, E2E 무조건 재시도를 도입할 필요가 없었다. 운영 주기 5초 및 테스트 주기 250ms를 유지한다.
 
-`UgcMySqlTests.java`는 빈 조회 동안 5건의 업로드 201과 추가 20회 조회의 claim 0건, 실제 업로드가 permit을 소유할 때 Worker 시도 0건, 반대 경합의 503·예약량 불변, 만기 소진 작업 종결, 힌트 이후 별도 MySQL 연결의 claim·fencing, 저장소 실패와 롤백을 검사한다. SQL 오류 1205/1213의 permit 해제는 JDBC 오류 주입이며 독립 JVM의 실제 데드락 재현과 구분한다. 현행 PR #19의 임대 만료·복구 회귀도 유지한다. EXPLAIN은 실 V14와 종료 키 20,000개를 가진 임시 인덱스 표본을 각각 사용한다. V9/V14 및 V1–V14는 그대로다.
+`UgcMySqlTests.java`는 빈 조회 동안 5건의 업로드 201과 추가 20회 조회의 claim 0건, 실제 업로드가 permit을 소유할 때 Worker 시도 0건, 반대 경합의 503·예약량 불변, 만기 소진 작업 종결, 힌트 이후 별도 JVM·MySQL 연결의 claim·fencing, 저장소 실패와 롤백을 검사한다. SQL 오류 1205/1213의 permit 해제는 JDBC 오류 주입이며 독립 JVM의 실제 데드락 재현과 구분한다. 만기 후 재획득도 별도 JVM에서 실행하고 첫 세대의 늦은 승격과 확정을 검사한다. PR #19의 기존 복구 회귀도 유지한다. EXPLAIN은 실 V14와 종료 키 20,000개를 가진 임시 인덱스 표본을 각각 사용한다. V9/V14 및 V1–V14는 그대로다.
 
 운영 예정 사양은 OCI A1 ARM64, **1 OCPU·RAM 6GB**다. JVM당 permit 1개와 메모리 한도, V9 잠금 순서, V14 임대·세대, 저장소 I/O의 트랜잭션 분리, 기본 비활성 Worker를 유지한다.
 

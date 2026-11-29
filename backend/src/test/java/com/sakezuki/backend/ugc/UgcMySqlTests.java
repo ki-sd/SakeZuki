@@ -1706,7 +1706,7 @@ class UgcMySqlTests {
         }
         assertEquals(id,first.id());
         db.update("UPDATE SUBMISSION_IMAGE_APPROVAL_JOB SET due_at=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND WHERE id=?",id);
-        var second = tx.execute(status -> imageJobs.claim()).orElseThrow();
+        var second = claimFromSeparateJvm(id);
         assertEquals(first.generation()+1,second.generation());
         try (var permit = images.admit()) {
             assertThrows(ImageApprovalJobs.Superseded.class,() -> permit.promote(first.asset(),imageApprovals.promotion(first)));
@@ -1863,14 +1863,12 @@ class UgcMySqlTests {
             }
         };
         var first = new ImageApprovalWorker(observedJobs,imageApprovals,images,manager,true);
-        var tx = new org.springframework.transaction.support.TransactionTemplate(manager);
-        tx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
         ImageApprovalJobs.Job winner;
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var polling = pool.submit(first::runOnce);
             try {
                 assertTrue(waiting.await(10,TimeUnit.SECONDS));
-                winner = tx.execute(status -> imageJobs.claim()).orElseThrow();
+                winner = claimFromSeparateJvm(id);
                 assertEquals(id,winner.id());
             } finally { resume.countDown(); }
             polling.get(10,TimeUnit.SECONDS);
@@ -1882,6 +1880,30 @@ class UgcMySqlTests {
         }
         assertEquals("COMPLETED",jobView(fixture).path("state").asString());
         assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM SUBMISSION_APPROVAL WHERE submission_id=?",Integer.class,fixture.submission()));
+    }
+
+    private ImageApprovalJobs.Job claimFromSeparateJvm(long id) throws Exception {
+        var classpathFile = java.nio.file.Path.of(System.getProperty("sakezuki.claimProbeClasspath"));
+        String classpath = java.nio.file.Files.readString(classpathFile).replace('\\','/');
+        var arguments = java.nio.file.Files.createTempFile("sakezuki-claim-probe-", ".args");
+        Process process = null;
+        try {
+            java.nio.file.Files.writeString(arguments,"-cp\n\""+classpath+"\"\n"+ImageApprovalClaimProbe.class.getName()+"\n");
+            String javaBin = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
+            String executable = java.nio.file.Path.of(System.getProperty("java.home"),"bin",javaBin).toString();
+            process = new ProcessBuilder(executable,"@"+arguments).redirectErrorStream(true).start();
+            assertTrue(process.waitFor(20,TimeUnit.SECONDS),"claim probe did not exit");
+            String result = new String(process.getInputStream().readAllBytes(),StandardCharsets.UTF_8);
+            assertEquals(0,process.exitValue(),result);
+            assertTrue(result.lines().anyMatch(line -> line.equals("CLAIMED "+id)),result);
+            return imageJobs.byId(id).orElseThrow();
+        } finally {
+            if (process!=null && process.isAlive()) {
+                process.destroyForcibly();
+                assertTrue(process.waitFor(5,TimeUnit.SECONDS),"claim probe still running");
+            }
+            java.nio.file.Files.deleteIfExists(arguments);
+        }
     }
 
     @ParameterizedTest
