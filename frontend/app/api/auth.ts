@@ -55,6 +55,22 @@ function endSession(expired = false) {
     return state.generation;
 }
 
+let accountChanges: BroadcastChannel | undefined;
+function accountChannel() {
+    if (typeof window !== "undefined" && typeof BroadcastChannel !== "undefined")
+        return accountChanges ??= new BroadcastChannel("sakezuki-account-change");
+}
+
+// Admin views discard their private state as soon as another application tab changes accounts.
+export function watchAccountChanges() {
+    const channel = accountChannel();
+    const invalidate = (event: MessageEvent) => {
+        if (event.data === "account-change") endSession();
+    };
+    channel?.addEventListener("message", invalidate);
+    return () => channel?.removeEventListener("message", invalidate);
+}
+
 function requireGeneration(generation: number) {
     if (generation !== state.generation) throw new SessionEnded();
 }
@@ -132,6 +148,7 @@ export function bootstrap(): Promise<void> {
 
 function authenticate(path: string, data?: unknown) {
     const generation = endSession();
+    accountChannel()?.postMessage("account-change");
     const session = captureSession();
     return locked(async () => {
         await accept(await post<Tokens>(path, data, () => requireGeneration(generation)), session);
@@ -155,6 +172,7 @@ export function socialSignup(data: { address1: string; address2: string; phone: 
 
 export function logout() {
     endSession();
+    accountChannel()?.postMessage("account-change");
     return locked(async () => { await post("/logout"); });
 }
 

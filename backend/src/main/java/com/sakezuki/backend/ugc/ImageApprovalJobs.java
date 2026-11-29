@@ -18,6 +18,10 @@ class ImageApprovalJobs {
             SELECT j.*, (j.state='PROCESSING' AND j.due_at>UTC_TIMESTAMP(6)) AS valid_lease
             FROM SUBMISSION_IMAGE_APPROVAL_JOB j
             """;
+    // V14 gives every active job a due time and every terminal job NULL.
+    // Exhausted due jobs also reach claim() so it can finalize them.
+    private static final String NEXT_DUE = " WHERE due_at<=UTC_TIMESTAMP(6) ORDER BY due_at,id LIMIT 1";
+    static final String DUE_WORK_SQL = "SELECT id FROM SUBMISSION_IMAGE_APPROVAL_JOB" + NEXT_DUE;
     private final JdbcClient sql;
 
     ImageApprovalJobs(JdbcClient sql) {
@@ -57,11 +61,12 @@ class ImageApprovalJobs {
                 asset.toString(),grant,staging.id(),staging.attempt()).update();
     }
 
+    boolean hasDueWork() {
+        return sql.sql(DUE_WORK_SQL).query(Long.class).optional().isPresent();
+    }
+
     Optional<Job> claim() {
-        var next = sql.sql(ROW + """
-                WHERE due_at<=UTC_TIMESTAMP(6)
-                ORDER BY due_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
-                """).query(ImageApprovalJobs::row).optional();
+        var next = sql.sql(ROW + NEXT_DUE + " FOR UPDATE SKIP LOCKED").query(ImageApprovalJobs::row).optional();
         if (next.isEmpty()) return Optional.empty();
         var job = next.get();
         if (job.attempts()>=MAX_ATTEMPTS) {

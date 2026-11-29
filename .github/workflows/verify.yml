@@ -40,6 +40,8 @@ jobs:
           npm run lint
           npm audit --audit-level=low
           npm run build
+      - name: 격리 테스트 하네스 프로세스 정리 검증
+        run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_auth_harness_cleanup.py
       - name: 분리 MySQL·전체 백엔드·Chromium 검증
         run: python3 scripts/test_auth_integration.py --e2e
       - name: Linux Docker 이미지 빌드와 기동

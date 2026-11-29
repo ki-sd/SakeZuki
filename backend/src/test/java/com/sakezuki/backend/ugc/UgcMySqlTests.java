@@ -589,6 +589,9 @@ class UgcMySqlTests {
         String id = submit(owner, draft(null));
         String path = adminPath(id);
         assertEquals(401, get(null, ADMIN).statusCode());
+        assertEquals(401, get(null, ADMIN+"/access").statusCode());
+        assertEquals(403, get(owner, ADMIN+"/access").statusCode());
+        assertEquals(204, get(admin, ADMIN+"/access").statusCode());
         assertEquals(403, get(owner, path).statusCode());
         assertEquals(404, get(admin, adminPath(UUID.randomUUID().toString())).statusCode());
         var detail = get(admin, path);
@@ -608,10 +611,12 @@ class UgcMySqlTests {
         assertEquals(422, post(admin,path+"/decisions",UUID.randomUUID(),Map.of(
                 "actorNo",owner.no(),"expectedVersion",0,"revisionNo",1,"decision","REJECT","reason","시험")).statusCode());
         db.update("DELETE FROM MEMBER_AUTHORITY WHERE member_no=? AND authority='ROLE_ADMIN'", admin.no());
+        assertEquals(403, get(admin, ADMIN+"/access").statusCode());
         assertEquals(403, get(admin, path).statusCode());
         assertEquals(403, postJson(admin,path+"/decisions",UUID.randomUUID(),"{",false).statusCode());
         db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES(?,'ROLE_ADMIN')",admin.no());
         db.update("UPDATE MEMBER SET status='INACTIVE' WHERE no=?",admin.no());
+        assertEquals(401, get(admin,ADMIN+"/access").statusCode());
         assertEquals(401, get(admin,path).statusCode());
     }
 
@@ -624,6 +629,9 @@ class UgcMySqlTests {
         String marker = "검수" + UUID.randomUUID();
         firstDraft.put("sake",Map.of("ja",marker+" 1","ko","합성"));
         secondDraft.put("sake",Map.of("ja",marker+" 2","ko","합성"));
+        firstDraft.put("brewery",Map.of("existingNo",1));
+        secondDraft.put("brewery",Map.of("proposed",Map.of("ja","null","ko","합성 양조장")));
+        secondDraft.put("brand",Map.of("proposed",Map.of("ja","合成銘柄","ko","합성 브랜드")));
         String first = submit(owner,firstDraft);
         String second = submit(owner,secondDraft);
         db.update("UPDATE CATALOG_SUBMISSION SET created_at='2025-01-01 00:00:00',updated_at='2025-01-01 00:00:00' WHERE id IN (?,?)",first,second);
@@ -634,9 +642,114 @@ class UgcMySqlTests {
         assertFalse(back.get("hasMore").booleanValue());
         assertEquals(List.of(first,second).stream().sorted(Comparator.reverseOrder()).toList(),
                 List.of(front.get("items").get(0).get("id").asString(),back.get("items").get(0).get("id").asString()));
+        var existing = node(get(admin,adminPath(first))).path("current").path("brewery");
+        assertFalse(existing.path("proposed").booleanValue());
+        assertFalse(existing.path("names").path("ja").asString().isBlank());
+        var pages = List.of(front,back).stream().map(item -> item.path("items").get(0)).toList();
+        var existingRow = pages.stream().filter(row -> first.equals(row.path("id").asString())).findFirst().orElseThrow();
+        var proposedRow = pages.stream().filter(row -> second.equals(row.path("id").asString())).findFirst().orElseThrow();
+        assertEquals(existing,existingRow.path("brewery"));
+        assertEquals("null", proposedRow.path("brewery").path("names").path("ja").asString());
+        assertEquals("합성 브랜드", proposedRow.path("brand").path("names").path("ko").asString());
+        assertTrue(proposedRow.path("brand").path("proposed").booleanValue());
+        assertFalse(proposedRow.path("hasAttachment").booleanValue());
         assertFalse(front.get("items").get(0).has("payload"));
         assertFalse(front.get("items").get(0).has("attachment"));
         assertEquals(0, node(get(admin,url.replace("PENDING","REJECTED"))).get("items").size());
+    }
+
+    @Test
+    void adminDisplayJoinsStayOutsideThePageAndUsePrimaryKeyLookups() {
+        var owner = member("ROLE_USER");
+        var heads = new java.util.ArrayList<Object[]>();
+        var revisions = new java.util.ArrayList<Object[]>();
+        for (int i = 0; i < 200; i++) {
+            String id = UUID.randomUUID().toString();
+            heads.add(new Object[]{id,owner.no(),id});
+            revisions.add(new Object[]{id,owner.no()});
+        }
+        db.batchUpdate("""
+                INSERT INTO CATALOG_SUBMISSION(id,owner_no,status,version,creation_key,payload_hash)
+                VALUES (?,?,'PENDING',0,?,REPEAT('0',64))
+                """,heads);
+        db.batchUpdate("""
+                INSERT INTO SUBMISSION_REVISION(submission_id,revision_no,author_no,author_role,revision_kind,payload)
+                VALUES (?,1,?,'MEMBER','INITIAL',
+                       '{"sake":{"ja":"管理計画テスト","ko":"관리 계획 테스트"},"brewery":{"existingNo":1},"brand":{"existingNo":1}}')
+                """,revisions);
+        db.update("UPDATE CATALOG_SUBMISSION SET current_revision_no=1 WHERE owner_no=?",owner.no());
+        String updated = AdminReviewRepository.listSql(AdminReviewRepository.Status.PENDING, AdminReviewRepository.Sort.UPDATED, false)
+                .replace(":status","'PENDING'").replace(":limit","51").replace(":offset","0");
+        String previous = """
+                SELECT s.*, j.id AS job_id,j.state AS job_state,j.active_submission IS NOT NULL AS job_active,
+                       j.attempts AS job_attempts,j.failure_code AS job_failure
+                FROM (
+                    SELECT s.id,s.owner_no,s.status,s.version,s.current_revision_no,s.created_at,s.updated_at,
+                           CASE WHEN JSON_TYPE(r.payload->'$.sake.ja')='STRING' THEN r.payload->>'$.sake.ja' END AS name_ja,
+                           CASE WHEN JSON_TYPE(r.payload->'$.sake.ko')='STRING' THEN r.payload->>'$.sake.ko' END AS name_ko
+                    FROM CATALOG_SUBMISSION s
+                    JOIN SUBMISSION_REVISION r ON r.submission_id=s.id AND r.revision_no=s.current_revision_no
+                    WHERE s.status='PENDING'
+                    ORDER BY s.updated_at DESC,s.id DESC LIMIT 51
+                ) s LEFT JOIN SUBMISSION_IMAGE_APPROVAL_JOB j ON j.id=(
+                    SELECT MAX(recent.id) FROM SUBMISSION_IMAGE_APPROVAL_JOB recent WHERE recent.submission_id=s.id)
+                ORDER BY s.updated_at DESC,s.id DESC
+                """;
+        var before = db.queryForList(previous);
+        var after = db.queryForList(updated);
+        assertEquals(51,after.size());
+        assertEquals(before.stream().map(row -> row.get("id")).toList(),after.stream().map(row -> row.get("id")).toList());
+        String plan = db.queryForObject("EXPLAIN ANALYZE " + updated,String.class);
+        assertNotNull(plan);
+        assertTrue(plan.contains("Limit: 51") && plan.contains("index lookup on br using PRIMARY") &&
+                plan.contains("index lookup on bd using PRIMARY"),plan);
+        var oldTimes = new long[25];
+        var newTimes = new long[25];
+        for (int i = 0; i < oldTimes.length; i++) {
+            long start = System.nanoTime();
+            db.queryForList(previous);
+            long middle = System.nanoTime();
+            db.queryForList(updated);
+            oldTimes[i] = middle-start;
+            newTimes[i] = System.nanoTime()-middle;
+        }
+        java.util.Arrays.sort(oldTimes);
+        java.util.Arrays.sort(newTimes);
+        System.out.println("Admin queue SQL median µs (51 rows, 25 runs): previous="+oldTimes[12]/1000
+                +", relation fields="+newTimes[12]/1000);
+    }
+
+    @Test
+    void relationNamesPreserveLiteralNullAndIgnoreMissingOrNonStringJson() throws Exception {
+        var admin = member("ROLE_ADMIN");
+        for (String korean : List.of("null", "missing", "number", "literal")) {
+            var owner = member("ROLE_USER");
+            var draft = draft(null);
+            String name = "relation-" + UUID.randomUUID();
+            draft.put("sake",Map.of("ja",name,"ko",name));
+            var names = Map.of("proposed",Map.of("ja","合成","ko","합성"));
+            draft.put("brewery",names);
+            draft.put("brand",names);
+            String id = submit(owner,draft);
+            String changed = switch (korean) {
+                case "null" -> "JSON_SET(payload,'$.brewery.proposed.ko',CAST('null' AS JSON),'$.brand.proposed.ko',CAST('null' AS JSON))";
+                case "missing" -> "JSON_REMOVE(payload,'$.brewery.proposed.ko','$.brand.proposed.ko')";
+                case "number" -> "JSON_SET(payload,'$.brewery.proposed.ko',7,'$.brand.proposed.ko',JSON_ARRAY('test'))";
+                default -> "JSON_SET(payload,'$.brewery.proposed.ko','null','$.brand.proposed.ko','null')";
+            };
+            db.update("UPDATE SUBMISSION_REVISION SET payload="+changed+" WHERE submission_id=?",id);
+            var detail = node(get(admin,adminPath(id)));
+            var list = node(get(admin,ADMIN+"?q="+name)).path("items").get(0);
+            for (String relation : List.of("brewery","brand")) {
+                var selected = detail.path("current").path(relation);
+                assertEquals(selected,detail.path("original").path(relation));
+                assertEquals(selected,list.path(relation));
+                assertTrue(selected.path("proposed").booleanValue());
+                assertEquals("合成",selected.path("names").path("ja").asString());
+                if ("literal".equals(korean)) assertEquals("null",selected.path("names").path("ko").asString());
+                else assertTrue(selected.path("names").path("ko").isNull(),selected.toString());
+            }
+        }
     }
 
     @Test
@@ -1179,6 +1292,11 @@ class UgcMySqlTests {
         assertEquals(1,receipt.path("version").intValue());
         assertEquals(1,receipt.path("currentRevision").intValue());
         assertFalse(receipt.path("approvedAt").asString().isBlank());
+        var adminReceipt = node(get(admin,adminPath(id))).path("approval");
+        assertEquals(sake,adminReceipt.path("sakeNo").longValue());
+        assertEquals(admin.no(),adminReceipt.path("actorNo").longValue());
+        assertEquals(1,adminReceipt.path("revisionNo").intValue());
+        assertFalse(adminReceipt.path("includesImage").booleanValue());
         assertEquals(receipt,node(approve(admin,id,key,0,1)));
         assertEquals(409,approve(admin,id,UUID.randomUUID(),0,1).statusCode());
         assertEquals(409,post(admin,adminPath(id)+"/approvals",key,
@@ -1480,6 +1598,9 @@ class UgcMySqlTests {
         assertEquals(job,result.path("id").longValue());
         assertEquals("COMPLETED",result.path("state").asString(),result.toString());
         assertEquals(1,result.path("attempts").intValue());
+        assertTrue(result.path("requestedByCurrentAdmin").booleanValue());
+        assertFalse(node(get(member("ROLE_ADMIN"),jobPath(fixture))).path("requestedByCurrentAdmin").booleanValue());
+        assertTrue(node(get(fixture.admin(), adminPath(fixture.submission()))).path("approval").path("includesImage").booleanValue());
         long sake = result.path("approval").path("sakeNo").longValue();
         assertTrue(sake>0);
         var ownerSummary = node(get(fixture.owner(),ROOT+"/"+fixture.submission())).path("submission");
@@ -1585,7 +1706,7 @@ class UgcMySqlTests {
         }
         assertEquals(id,first.id());
         db.update("UPDATE SUBMISSION_IMAGE_APPROVAL_JOB SET due_at=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND WHERE id=?",id);
-        var second = tx.execute(status -> imageJobs.claim()).orElseThrow();
+        var second = claimFromSeparateJvm(id);
         assertEquals(first.generation()+1,second.generation());
         try (var permit = images.admit()) {
             assertThrows(ImageApprovalJobs.Superseded.class,() -> permit.promote(first.asset(),imageApprovals.promotion(first)));
@@ -1600,13 +1721,242 @@ class UgcMySqlTests {
     }
 
     @Test
+    void emptyWorkerPollingLeavesThePermitFreeEvenWhileReadingMySql() throws Exception {
+        var fixture = newImageApproval();
+        long id = enqueue(fixture).path("id").longValue();
+        db.update("UPDATE SUBMISSION_IMAGE_APPROVAL_JOB SET due_at=UTC_TIMESTAMP(6)+INTERVAL 1 HOUR WHERE id=?",id);
+        try {
+            assertFalse(imageJobs.hasDueWork());
+            // Control: the old order holds the same permit around an empty claim.
+            var owner = member("ROLE_USER");
+            var slotTaken = new CountDownLatch(1);
+            var exitOldOrder = new CountDownLatch(1);
+            var tx = new org.springframework.transaction.support.TransactionTemplate(manager);
+            try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                var oldOrder = pool.submit(() -> {
+                    try (var permit = images.admit()) {
+                        slotTaken.countDown();
+                        await(exitOldOrder);
+                        assertTrue(tx.execute(status -> imageJobs.claim()).isEmpty());
+                    }
+                    return null;
+                });
+                try {
+                    assertTrue(slotTaken.await(10,TimeUnit.SECONDS));
+                    int writes = staging.writeRequests.get();
+                    var response = upload(owner,UUID.randomUUID(),"image/jpeg",image("jpeg"));
+                    assertEquals(503,response.statusCode(),string(response));
+                    assertEquals(writes,staging.writeRequests.get());
+                    assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM SUBMISSION_ATTACHMENT WHERE owner_no=?",
+                            Integer.class,owner.no()));
+                } finally { exitOldOrder.countDown(); }
+                oldOrder.get(10,TimeUnit.SECONDS);
+            }
+            String plan = db.queryForObject("EXPLAIN ANALYZE "+ImageApprovalJobs.DUE_WORK_SQL,String.class);
+            assertNotNull(plan);
+            assertTrue(plan.contains("idx_image_approval_poll") && plan.contains("Limit: 1"),plan);
+            System.out.println("Empty approval poll plan: "+plan.replace('\n',' '));
+            var probed = new CountDownLatch(1);
+            var finish = new CountDownLatch(1);
+            var claims = new AtomicInteger();
+            var observedJobs = new ImageApprovalJobs(org.springframework.jdbc.core.simple.JdbcClient.create(db)) {
+                @Override boolean hasDueWork() {
+                    boolean due = super.hasDueWork();
+                    probed.countDown();
+                    await(finish);
+                    return due;
+                }
+
+                @Override Optional<Job> claim() {
+                    claims.incrementAndGet();
+                    return super.claim();
+                }
+            };
+            var worker = new ImageApprovalWorker(observedJobs,imageApprovals,images,manager,true);
+            try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                var polling = pool.submit(worker::runOnce);
+                try {
+                    assertTrue(probed.await(10,TimeUnit.SECONDS));
+                    for (int i=0; i<5; i++) {
+                        var response = upload(member("ROLE_USER"),UUID.randomUUID(),"image/jpeg",image("jpeg"));
+                        assertEquals(201,response.statusCode(),string(response));
+                    }
+                } finally { finish.countDown(); }
+                polling.get(10,TimeUnit.SECONDS);
+            }
+            for (int i=0; i<20; i++) worker.runOnce();
+            assertEquals(0,claims.get());
+            var untouched = imageJobs.byId(id).orElseThrow();
+            assertEquals(0,untouched.attempts());
+            assertEquals(0,untouched.generation());
+        } finally {
+            assertEquals(200,post(fixture.admin(),jobPath(fixture)+"/"+id+"/cancel",null,Map.of()).statusCode());
+        }
+    }
+
+    @Test
+    void terminalHistoryIsExcludedFromTheIndexedDueRange() {
+        var tx = new org.springframework.transaction.support.TransactionTemplate(manager);
+        tx.executeWithoutResult(status -> {
+            db.execute("""
+                    CREATE TEMPORARY TABLE fixture_due_history (
+                        id BIGINT AUTO_INCREMENT PRIMARY KEY, due_at DATETIME(6) NULL,
+                        INDEX idx_image_approval_poll (due_at,id))
+                    """);
+            try {
+                assertEquals(20000,db.update("""
+                        INSERT INTO fixture_due_history(due_at)
+                        SELECT NULL FROM SAKE s CROSS JOIN (SELECT 1 UNION ALL SELECT 2) copy LIMIT 20000
+                        """));
+                db.update("INSERT INTO fixture_due_history(due_at) VALUES(UTC_TIMESTAMP(6)+INTERVAL 1 DAY)");
+                String query = ImageApprovalJobs.DUE_WORK_SQL.replace("SUBMISSION_IMAGE_APPROVAL_JOB","fixture_due_history");
+                String plan = db.queryForObject("EXPLAIN ANALYZE " + query,String.class);
+                assertNotNull(plan);
+                assertTrue(plan.contains("idx_image_approval_poll") && plan.contains("rows=0"),plan);
+                var nanos = new long[25];
+                for (int i=0; i<nanos.length; i++) {
+                    long start = System.nanoTime();
+                    assertTrue(db.queryForList(query).isEmpty());
+                    nanos[i] = System.nanoTime()-start;
+                }
+                Arrays.sort(nanos);
+                System.out.println("No due jobs (20000 terminal index keys), 25 query median µs="+nanos[12]/1000
+                        +" plan="+plan.replace('\n',' '));
+            } finally { db.execute("DROP TEMPORARY TABLE fixture_due_history"); }
+        });
+    }
+
+    @Test
+    void expiredExhaustedWorkFinalizesWithoutAnotherAttemptOrStorageWrite() throws Exception {
+        var fixture = newImageApproval();
+        long id = enqueue(fixture).path("id").longValue();
+        db.update("""
+                UPDATE SUBMISSION_IMAGE_APPROVAL_JOB SET state='PROCESSING',generation=4,attempts=4,
+                    last_attempt_at=UTC_TIMESTAMP(6)-INTERVAL 5 MINUTE,due_at=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND
+                WHERE id=?
+                """,id);
+        int writes = delivery.writeRequests.get();
+        assertTrue(imageJobs.hasDueWork());
+        imageWorker.runOnce();
+        var terminal = imageJobs.byId(id).orElseThrow();
+        assertEquals("REQUIRES_REVIEW",terminal.state());
+        assertEquals("ATTEMPTS_EXHAUSTED",terminal.failure());
+        assertEquals(4,terminal.attempts());
+        assertEquals(5,terminal.generation());
+        assertNull(terminal.due());
+        assertEquals(writes,delivery.writeRequests.get());
+    }
+
+    @Test
+    void anotherWorkerCanClaimAfterTheHintWithoutDuplicateExecution() throws Exception {
+        var fixture = newImageApproval();
+        long id = enqueue(fixture).path("id").longValue();
+        var waiting = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var observedJobs = new ImageApprovalJobs(org.springframework.jdbc.core.simple.JdbcClient.create(db)) {
+            @Override boolean hasDueWork() {
+                boolean due = super.hasDueWork();
+                assertTrue(due);
+                waiting.countDown();
+                await(resume);
+                return true;
+            }
+        };
+        var first = new ImageApprovalWorker(observedJobs,imageApprovals,images,manager,true);
+        ImageApprovalJobs.Job winner;
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var polling = pool.submit(first::runOnce);
+            try {
+                assertTrue(waiting.await(10,TimeUnit.SECONDS));
+                winner = claimFromSeparateJvm(id);
+                assertEquals(id,winner.id());
+            } finally { resume.countDown(); }
+            polling.get(10,TimeUnit.SECONDS);
+        }
+        assertEquals(1,imageJobs.byId(id).orElseThrow().attempts());
+        try (var permit = images.admit()) {
+            var prepared = permit.promote(winner.asset(),imageApprovals.promotion(winner));
+            imageApprovals.complete(winner,prepared);
+        }
+        assertEquals("COMPLETED",jobView(fixture).path("state").asString());
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM SUBMISSION_APPROVAL WHERE submission_id=?",Integer.class,fixture.submission()));
+    }
+
+    private ImageApprovalJobs.Job claimFromSeparateJvm(long id) throws Exception {
+        var classpathFile = java.nio.file.Path.of(System.getProperty("sakezuki.claimProbeClasspath"));
+        String classpath = java.nio.file.Files.readString(classpathFile).replace('\\','/');
+        var arguments = java.nio.file.Files.createTempFile("sakezuki-claim-probe-", ".args");
+        Process process = null;
+        try {
+            java.nio.file.Files.writeString(arguments,"-cp\n\""+classpath+"\"\n"+ImageApprovalClaimProbe.class.getName()+"\n");
+            String javaBin = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
+            String executable = java.nio.file.Path.of(System.getProperty("java.home"),"bin",javaBin).toString();
+            process = new ProcessBuilder(executable,"@"+arguments).redirectErrorStream(true).start();
+            assertTrue(process.waitFor(20,TimeUnit.SECONDS),"claim probe did not exit");
+            String result = new String(process.getInputStream().readAllBytes(),StandardCharsets.UTF_8);
+            assertEquals(0,process.exitValue(),result);
+            assertTrue(result.lines().anyMatch(line -> line.equals("CLAIMED "+id)),result);
+            return imageJobs.byId(id).orElseThrow();
+        } finally {
+            if (process!=null && process.isAlive()) {
+                process.destroyForcibly();
+                assertTrue(process.waitFor(5,TimeUnit.SECONDS),"claim probe still running");
+            }
+            java.nio.file.Files.deleteIfExists(arguments);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints={1205,1213})
+    void pollDatabaseFailuresAndInterruptionsReleaseTheSinglePermit(int code) throws Exception {
+        var failure = new org.springframework.dao.CannotAcquireLockException("fixture",
+                new java.sql.SQLException("fixture","40001",code));
+        assertTrue(ImageApprovalWorker.isLockContention(failure));
+        var candidateJobs = org.mockito.Mockito.mock(ImageApprovalJobs.class);
+        var worker = new ImageApprovalWorker(candidateJobs,imageApprovals,images,manager,true);
+        org.mockito.Mockito.when(candidateJobs.hasDueWork()).thenThrow(failure);
+        assertSame(failure,assertThrows(org.springframework.dao.DataAccessException.class,worker::runOnce));
+        org.mockito.Mockito.verify(candidateJobs,org.mockito.Mockito.never()).claim();
+        org.mockito.Mockito.reset(candidateJobs);
+        org.mockito.Mockito.when(candidateJobs.hasDueWork()).thenReturn(true);
+        org.mockito.Mockito.when(candidateJobs.claim()).thenThrow(failure);
+        assertSame(failure,assertThrows(org.springframework.dao.DataAccessException.class,worker::runOnce));
+        try (var permit = images.admit()) {
+            assertThrows(IOException.class,images::admit);
+        }
+        org.mockito.Mockito.clearInvocations(candidateJobs);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            pool.submit(() -> {
+                Thread.currentThread().interrupt();
+                worker.runOnce();
+                assertTrue(Thread.currentThread().isInterrupted());
+            }).get(10,TimeUnit.SECONDS);
+        }
+        worker.stopClaiming();
+        worker.runOnce();
+        org.mockito.Mockito.verifyNoInteractions(candidateJobs);
+        try (var permit = images.admit()) {
+            assertThrows(IOException.class,images::admit);
+        }
+    }
+
+    @Test
     void sharedAdmissionDoesNotReserveUploadQuotaOrWorkerAttempts() throws Exception {
         var fixture = newImageApproval();
         enqueue(fixture);
-        try (var permit = images.admit()) {
-            imageWorker.runOnce();
-            assertEquals(0,jobView(fixture).path("attempts").intValue());
-        }
+        var uploadEntered = new CountDownLatch(1);
+        var uploadResume = new CountDownLatch(1);
+        var uploader = member("ROLE_USER");
+        staging.beforeWrite = () -> { uploadEntered.countDown(); await(uploadResume); };
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var uploadInProgress = pool.submit(() -> upload(uploader,UUID.randomUUID(),"image/jpeg",image("jpeg")));
+            try {
+                assertTrue(uploadEntered.await(10,TimeUnit.SECONDS));
+                imageWorker.runOnce();
+                assertEquals(0,jobView(fixture).path("attempts").intValue());
+            } finally { uploadResume.countDown(); }
+            assertEquals(201,uploadInProgress.get(10,TimeUnit.SECONDS).statusCode());
+        } finally { staging.beforeWrite = () -> {}; }
 
         var entered = new CountDownLatch(1);
         var resume = new CountDownLatch(1);

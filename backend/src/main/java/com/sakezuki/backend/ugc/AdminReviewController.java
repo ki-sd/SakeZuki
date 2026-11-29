@@ -27,14 +27,22 @@ import java.util.function.Supplier;
 @RequestMapping(AdminReviewController.ROOT)
 class AdminReviewController {
     static final String ROOT = "/api/admin/sake-submissions";
+    private final AdminReviewAccess access;
     private final AdminReviewService reviews;
     private final CatalogApprovalService approvals;
     private final ImageApprovalService imageApprovals;
 
-    AdminReviewController(AdminReviewService reviews, CatalogApprovalService approvals, ImageApprovalService imageApprovals) {
+    AdminReviewController(AdminReviewService reviews, CatalogApprovalService approvals, ImageApprovalService imageApprovals, AdminReviewAccess access) {
+        this.access = access;
         this.reviews = reviews;
         this.approvals = approvals;
         this.imageApprovals = imageApprovals;
+    }
+
+    @GetMapping("/access")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void access(@AuthenticationPrincipal Jwt jwt) {
+        access.requireCurrent(actor(jwt));
     }
 
     @GetMapping

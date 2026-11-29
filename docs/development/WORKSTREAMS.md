@@ -1,6 +1,6 @@
 # 병렬 작업 범위
 
-2026-11-27 KST 기록. GitHub의 열린 Issue/PR 및 실제 브랜치가 상태의 우선 근거다. 이 표는 조율용 요약이며 실시간 잠금 기능을 제공하지 않는다. 담당은 실제 배정 시에만 바꾼다.
+2026-11-29 KST 기록. GitHub의 열린 Issue/PR 및 실제 브랜치가 상태의 우선 근거다. 이 표는 조율용 요약이며 실시간 잠금 기능을 제공하지 않는다. 담당은 실제 배정 시에만 바꾼다.
 
 | ID / 작업 | 상태 / 담당 | 기준 / 브랜치 / Issue·PR | 수정 영역 / 선행 / 충돌 |
 | --- | --- | --- | --- |
@@ -18,8 +18,8 @@
 | UGC-02A / 관리자 검수 | DONE | main · PR #17 | Backend·권한·감사 / [검수 API](UGC-02A_ADMIN_REVIEW.md) |
 | UGC-02B / 이미지 없는 승인 | DONE | main / feat/ugc-02b-catalog-approval | [카탈로그·V9·추천 프로필](UGC-02B_CATALOG_APPROVAL.md) |
 | UGC-02C / 이미지 권리·승격 | DONE | UGC-02B | [저장·임대·작업 세대·복구](UGC-02C_IMAGE_APPROVAL.md) |
-| UGC-03A / 사용자 제보 화면 | IN_REVIEW | main / feat/ugc-03a-submission-ui | [입력 및 읽기 계약](UGC-03A_SUBMISSION_UI.md) |
-| UGC-03B / 관리자 검수 화면 | PLANNED | UGC-03A | 검수·권리·승인 Worker UI |
+| UGC-03A / 사용자 제보 화면 | DONE | main / [PR #20](https://github.com/ki-sd/SakeZuki/pull/20) | [입력 및 읽기 계약](UGC-03A_SUBMISSION_UI.md) |
+| UGC-03B / 관리자 검수 화면 | IN_REVIEW | main / feat/ugc-03b-admin-review-ui / [PR #21](https://github.com/ki-sd/SakeZuki/pull/21) | [검수·권리·승인 Worker UI](UGC-03B_ADMIN_REVIEW_UI.md) · [독립 QA 후속](UGC-03B_QA_PR21.md) |
 | UI-01 / 탐색 UI | PLANNED / 미배정 | main / 미생성 / 미등록 | frontend / 합성 이미지 사용 / 이미지 DTO·공통 컴포넌트·lockfile 조율 |
 
 IMG-03B 및 UGC 작업은 [공통 설계](UGC_CATALOG_ARCHITECTURE.md)를 기준으로 조율한다.

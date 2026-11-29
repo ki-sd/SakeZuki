@@ -70,11 +70,15 @@ tasks.register('authIntegrationTest', Test) {
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform { includeTags 'mysql-integration' }
     outputs.upToDateWhen { false }
+    def claimProbeClasspath = layout.buildDirectory.file('auth-integration-classpath.txt')
     doFirst {
         if (!(System.getenv('AUTH_TEST_JDBC_URL') ==~ /jdbc:mysql:\/\/(localhost|127\.0\.0\.1):3308\/sakezuki_auth_it(\?.*)?/) ||
                 !System.getenv('AUTH_TEST_DB_PASSWORD')) {
             throw new GradleException('Use scripts/test_auth_integration.py with its isolated MySQL database.')
         }
+        def classpathFile = claimProbeClasspath.get().asFile
+        classpathFile.text = classpath.asPath
+        systemProperty 'sakezuki.claimProbeClasspath', classpathFile.absolutePath
     }
     shouldRunAfter tasks.named('test')
 }

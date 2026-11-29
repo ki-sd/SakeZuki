@@ -55,9 +55,11 @@ class ImageApprovalWorker {
     }
 
     void runOnce() {
-        if (!enabled || closing) return;
+        if (!enabled || closing || Thread.currentThread().isInterrupted() || !jobs.hasDueWork()) return;
+        // The indexed read is only a hint. The transaction below is authoritative across JVMs.
+        if (closing || Thread.currentThread().isInterrupted()) return;
         try (var permit = images.admit()) {
-            if (closing) return;
+            if (closing || Thread.currentThread().isInterrupted()) return;
             transaction.execute(status -> jobs.claim()).ifPresent(job -> process(permit,job));
         } catch (IOException busy) {
             // A busy JVM does not acquire a lease or consume an attempt.

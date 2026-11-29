@@ -37,8 +37,9 @@ function readRange(form: FormData, key: RangeKey, title: string): Range | null {
     return { min: Number(lower), max: upper === null ? null : Number(upper) };
 }
 
-export default function SubmissionForm({ initial, submissionId, onSave }: {
-    initial?: Revision; submissionId?: string; onSave: (data: SubmissionInput) => Promise<void>;
+export default function SubmissionForm({ initial, submissionId, admin, onSave }: {
+    initial?: Pick<Revision, "data" | "attachmentId">; submissionId?: string;
+    admin?: { disabled: boolean }; onSave: (data: SubmissionInput, reason?: string) => Promise<void>;
 }) {
     const guard = useSessionGuard();
     const [sake, setSake] = useState<Names>(initial?.data.sake ?? blankNames);
@@ -133,7 +134,7 @@ export default function SubmissionForm({ initial, submissionId, onSave }: {
             await onSave({ sake: normalizeNames(sake), brewery: normalizeChoice(brewery),
                 brand: brand ? normalizeChoice(brand) : null, ...text, ...ranges, sourceUrl, notes: optional(values,"notes"),
                 capacityMl: capacity === null ? null : Number(capacity), attachmentId: attachment,
-                imageRights: attachment ? imageRights : null, imageConsent: attachment ? imageConsent : null });
+                imageRights: attachment ? imageRights : null, imageConsent: attachment ? imageConsent : null }, optional(values,"adminReason") ?? undefined);
         } catch (failure) {
             if (valid()) setError(failure instanceof Error && failure.name === "Error" ? failure.message : submissionError(failure));
         } finally {
@@ -151,7 +152,7 @@ export default function SubmissionForm({ initial, submissionId, onSave }: {
 
     const breweryNo = brewery?.existingNo ?? null;
     return <form onSubmit={save} className="mt-4">
-        <fieldset disabled={busy !== null} className="min-w-0 space-y-5">
+        <fieldset disabled={busy !== null || admin?.disabled} className="min-w-0 space-y-5">
             <section className="ui-panel space-y-5 p-5 sm:p-7" aria-labelledby="sake-form-title">
                 <h2 id="sake-form-title" className="text-xl font-semibold">사케 이름</h2>
                 <NameInputs title="사케" value={sake} onChange={setSake} />
@@ -190,7 +191,14 @@ export default function SubmissionForm({ initial, submissionId, onSave }: {
                         <textarea className="ui-input w-full min-h-24 py-2" name="notes" maxLength={2000} defaultValue={initial?.data.notes ?? ""} /></label>
                 </div>
             </details>
-            <section className="ui-panel space-y-4 p-5 sm:p-7" aria-labelledby="image-form-title">
+            {admin ? <section className="ui-panel space-y-4 p-5 sm:p-7">
+                {attachment && <div className="space-y-3"><p>기존 첨부와 사용자의 동의를 유지합니다.</p>
+                    <button className="ui-button-secondary" type="button" onClick={removeAttachment}>첨부 제거</button>
+                </div>}
+                <label className="grid gap-1.5 text-sm">관리자 수정 사유
+                    <input className="ui-input" name="adminReason" required maxLength={500} />
+                </label>
+            </section> : <section className="ui-panel space-y-4 p-5 sm:p-7" aria-labelledby="image-form-title">
                 <h2 id="image-form-title" className="text-xl font-semibold">상품 이미지 (선택)</h2>
                 <p className="text-sm text-stone-600">JPEG 또는 PNG, 최대 10 MiB. 첨부는 검토 중 비공개입니다.</p>
                 <label className="grid min-w-0 grid-cols-1 gap-2 text-sm">이미지 파일
@@ -212,9 +220,9 @@ export default function SubmissionForm({ initial, submissionId, onSave }: {
                         <span>이미지 이용 근거를 확인했으며 검토 및 승인 후 공개에 동의합니다.</span>
                     </label>
                 </>}
-            </section>
+            </section>}
             {error && <p role="alert" className="rounded border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</p>}
-            <button className="ui-button" type="submit">{busy === "save" ? "제출 중…" : initial ? "보완 제출" : "제보 제출"}</button>
+            <button className="ui-button" type="submit">{busy === "save" ? "제출 중…" : admin ? "관리자 리비전 확인" : initial ? "보완 제출" : "제보 제출"}</button>
         </fieldset>
     </form>;
 }

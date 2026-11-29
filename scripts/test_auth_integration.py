@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import secrets
 import re
+import signal
+import socket
 import subprocess
 import sys
 import time
@@ -14,6 +16,107 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 
+
+def start_owned(command, **options):
+    if os.name != "nt":
+        return subprocess.Popen(command, start_new_session=True, **options)
+
+    # Gate Windows child creation until the launcher belongs to its private Job Object.
+    # The job still owns descendants after npm or another intermediate parent exits.
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    job = kernel.CreateJobObjectW(None, None)
+    if not job:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    launcher = """import subprocess, sys
+if sys.stdin.buffer.read(1) != b"1":
+    sys.exit(1)
+sys.exit(subprocess.call(sys.argv[1:]))
+"""
+    child = None
+    try:
+        child = subprocess.Popen([sys.executable, "-c", launcher, *command], stdin=subprocess.PIPE,
+                                 creationflags=subprocess.CREATE_NO_WINDOW, **options)
+        if not kernel.AssignProcessToJobObject(job, wintypes.HANDLE(int(child._handle))):
+            raise ctypes.WinError(ctypes.get_last_error())
+        child.stdin.write(b"1")
+        child.stdin.close()
+    except BaseException:
+        kernel.TerminateJobObject(job, 1)
+        kernel.CloseHandle(job)
+        if child is not None:
+            child.kill()
+            child.wait(timeout=5)
+        raise
+    child.owned_job = (kernel, job)
+    return child
+
+
+def stop_owned(child):
+    if os.name == "nt":
+        kernel, job = child.owned_job
+        try:
+            if not kernel.TerminateJobObject(job, 1):
+                import ctypes
+                raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            kernel.CloseHandle(job)
+    else:
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            child.wait(timeout=5)
+            return
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            child.poll()
+            try:
+                os.killpg(child.pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    child.wait(timeout=5)
+
+
+def run_owned(command, *, timeout=900, **options):
+    child = start_owned(command, **options)
+    try:
+        return child.wait(timeout=timeout)
+    finally:
+        stop_owned(child)
+
+
+def wait_mysql_tcp():
+    # The container healthcheck is authenticated inside MySQL. Verify the published port
+    # reaches the final server by reading its protocol handshake before starting JDBC.
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", 3308), timeout=1) as client:
+                with client.makefile("rb") as packet:
+                    header = packet.read(5)
+                    if len(header) == 5 and header[3:] == b"\x00\x0a":
+                        return
+        except OSError:
+            pass
+        time.sleep(0.2)
+    raise RuntimeError("Isolated MySQL did not complete a TCP handshake")
+
+
+def interrupt(_signum, _frame):
+    raise KeyboardInterrupt
 
 def verify_test_reports(module, task, exit_code):
     reports = list((ROOT / module / "build/test-results" / task).glob("TEST-*.xml"))
@@ -36,18 +139,24 @@ def main():
     env.update(AUTH_TEST_LOGIN_EMAIL=secrets.token_hex(12) + "@example.invalid", AUTH_TEST_LOGIN_PASSWORD=secrets.token_urlsafe(24),
                AUTH_TEST_BASE_URL="http://localhost:3001", BACKEND_ORIGIN="http://127.0.0.1:8081", AUTH_TEST_DIST_DIR=".next-auth-e2e")
     env.update(AUTH_TEST_SECOND_EMAIL=secrets.token_hex(12) + "@example.invalid", AUTH_TEST_SECOND_PASSWORD=secrets.token_urlsafe(24))
+    for role in ("ADMIN", "OTHER_ADMIN"):
+        env[f"AUTH_TEST_{role}_EMAIL"] = secrets.token_hex(12) + "@example.invalid"
+        env[f"AUTH_TEST_{role}_PASSWORD"] = secrets.token_urlsafe(24)
     # 일반 기동 테스트도 같은 분리 DB만 사용한다. 기존 .env를 테스트 설정으로 가져오지 않는다.
     env.update(SPRING_CONFIG_IMPORT="", MYSQL_HOST="127.0.0.1", MYSQL_PORT="3308", MYSQL_DATABASE="sakezuki_auth_it",
                MYSQL_USER=env["AUTH_TEST_DB_USER"], MYSQL_PASSWORD=env["AUTH_TEST_DB_PASSWORD"], JWT_SECRET=base64.b64encode(secrets.token_bytes(32)).decode("ascii"),
                GOOGLE_CLIENT_ID="isolated-test", GOOGLE_CLIENT_SECRET="isolated-test", GEMINI_API_KEY="isolated-test")
-    compose = ["docker", "compose", "-p", "sakezuki-auth-it", "-f", str(ROOT / "compose.auth-test.yaml")]
+    project = f"sakezuki-auth-it-{os.getpid()}-{secrets.token_hex(4)}"
+    compose = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.auth-test.yaml")]
+    print(f"Isolated Docker project: {project}", flush=True)
     children = []
     logs = []
     tsconfig = ROOT / "frontend/tsconfig.json"
     tsconfig_before = tsconfig.read_bytes()
     tsconfig_generated = None
     try:
-        subprocess.run(compose + ["up", "-d", "--wait"], env=env, cwd=ROOT, check=True)
+        subprocess.run(compose + ["up", "-d", "--wait", "--wait-timeout", "120"], env=env, cwd=ROOT, check=True)
+        wait_mysql_tcp()
         # Flyway upgrade/repair tests use a separate disposable schema in the same container.
         subprocess.run(compose + ["exec", "-T", "mysql-auth-test", "sh", "-c",
                                   'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root'], env=env, cwd=ROOT,
@@ -57,30 +166,31 @@ def main():
         # 저장소 wrapper의 실행 비트와 관계없이 Linux에서도 동일한 검증을 실행한다.
         wrapper = [str(ROOT / "backend" / "gradlew.bat")] if os.name == "nt" else ["bash", str(ROOT / "backend" / "gradlew")]
         gradle = wrapper + ["cleanTest", "cleanAuthIntegrationTest", "test", "authIntegrationTest", "--no-daemon"]
-        result = subprocess.run(gradle, env=env, cwd=ROOT / "backend")
+        result = run_owned(gradle, env=env, cwd=ROOT / "backend")
         for task in ("test", "authIntegrationTest"):
-            verify_test_reports("backend", task, result.returncode)
-        if result.returncode:
-            return result.returncode
+            verify_test_reports("backend", task, result)
+        if result:
+            return result
         tools_dir = ROOT / "tools"
         tools_wrapper = ([str(tools_dir / "gradlew.bat")] if os.name == "nt"
                          else ["bash", str(tools_dir / "gradlew")])
-        tools_result = subprocess.run(tools_wrapper + ["--no-daemon", "cleanCatalogIntegrationTest",
+        tools_result = run_owned(tools_wrapper + ["--no-daemon", "cleanCatalogIntegrationTest",
                                                       "catalogIntegrationTest"], env=env, cwd=tools_dir)
-        verify_test_reports("tools", "catalogIntegrationTest", tools_result.returncode)
-        if tools_result.returncode:
-            return tools_result.returncode
+        verify_test_reports("tools", "catalogIntegrationTest", tools_result)
+        if tools_result:
+            return tools_result
         if not args.e2e:
             return 0
-        subprocess.run(wrapper + ["authE2eClasspath", "--no-daemon"], env=env, cwd=ROOT / "backend", check=True)
+        classpath_result = run_owned(wrapper + ["authE2eClasspath", "--no-daemon"], env=env, cwd=ROOT / "backend")
+        if classpath_result:
+            return classpath_result
         classpath = (ROOT / "backend/build/auth-e2e-classpath.txt").read_text().replace("\\", "/")
         java_args = ROOT / "backend/build/auth-e2e.args"
         java_args.write_text('-cp\n"' + classpath + '"\ncom.sakezuki.backend.auth.AuthE2eServer\n', encoding="utf-8")
         def start(command, cwd, log_name):
             log = open(ROOT / "backend/build" / log_name, "w", encoding="utf-8")
             logs.append(log)
-            process = subprocess.Popen(command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT,
-                                       creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            process = start_owned(command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT)
             children.append(process)
             return process
         backend = start(["java", "@" + str(java_args)], ROOT / "backend", "auth-e2e-backend.log")
@@ -100,12 +210,13 @@ def main():
         frontend = start([npm, "run", "dev", "--", "--port", "3001"], ROOT / "frontend", "auth-e2e-frontend.log")
         wait_http("http://localhost:3001/login", frontend)
         tsconfig_generated = tsconfig.read_bytes()
-        result = subprocess.run([npm, "run", "test:e2e"], cwd=ROOT / "frontend", env=env)
-        if result.returncode:
-            return result.returncode
+        wait_http("http://localhost:3001/account", frontend)
+        result = run_owned([npm, "run", "test:e2e"], cwd=ROOT / "frontend", env=env)
+        if result:
+            return result
         # The second fixture only receives a fresh login. A stale write must not affect its rows or quota.
         counts = subprocess.run(compose + ["exec", "-T", "mysql-auth-test", "sh", "-c",
-                                'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root -N -B sakezuki_auth_it'],
+                                'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root --default-character-set=utf8mb4 -N -B sakezuki_auth_it'],
                                 env=env, cwd=ROOT, capture_output=True, text=True, check=True, input=f"""
             SELECT (SELECT COUNT(*) FROM CATALOG_SUBMISSION WHERE owner_no=m.no),
                    (SELECT COUNT(*) FROM SUBMISSION_ATTACHMENT WHERE owner_no=m.no),
@@ -116,15 +227,43 @@ def main():
         if counts.stdout.strip().split() != ["0","0","0","10"]:
             raise RuntimeError("Cross-session fixture data changed")
         print("Cross-session fixture: submissions=0, attachments=0, reserved_bytes=0, unchanged_credit=10", flush=True)
+        admins = subprocess.run(compose + ["exec", "-T", "mysql-auth-test", "sh", "-c",
+                                'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root --default-character-set=utf8mb4 -N -B sakezuki_auth_it'],
+                                env=env, cwd=ROOT, capture_output=True, text=True, check=True, input=f"""
+            SELECT r.payload->>'$.notes',
+                   (SELECT COUNT(*) FROM SUBMISSION_APPROVAL a WHERE a.submission_id=s.id),
+                   (SELECT COUNT(*) FROM SUBMISSION_APPROVAL a JOIN MEMBER m ON m.no=a.actor_no
+                        WHERE a.submission_id=s.id AND m.email='{env["AUTH_TEST_ADMIN_EMAIL"]}'),
+                   (SELECT COUNT(*) FROM SUBMISSION_IMAGE_APPROVAL_JOB j WHERE j.submission_id=s.id),
+                   (SELECT COUNT(*) FROM SUBMISSION_IMAGE_APPROVAL_JOB j JOIN MEMBER m ON m.no=j.actor_no
+                        WHERE j.submission_id=s.id AND m.email='{env["AUTH_TEST_ADMIN_EMAIL"]}'),
+                   (SELECT COUNT(*) FROM SUBMISSION_IMAGE_APPROVAL_JOB j JOIN MEMBER m ON m.no=j.cancelled_by
+                        WHERE j.submission_id=s.id AND m.email='{env["AUTH_TEST_OTHER_ADMIN_EMAIL"]}'),
+                   (SELECT COUNT(*) FROM IMAGE_RIGHTS_EVENT e JOIN SUBMISSION_IMAGE_APPROVAL_JOB j ON j.asset_id=e.asset_id
+                        WHERE j.submission_id=s.id),
+                   (SELECT COUNT(*) FROM SUBMISSION_EVENT e WHERE e.submission_id=s.id AND e.actor_role='ADMIN')
+            FROM CATALOG_SUBMISSION s JOIN SUBMISSION_REVISION r
+                ON r.submission_id=s.id AND r.revision_no=s.current_revision_no
+            WHERE r.payload->>'$.notes' IN ('E2E_ADMIN_DELAYED_200','E2E_ADMIN_DELAYED_202','E2E_ADMIN_EXPIRED_401');
+            """)
+        expected = {
+            "E2E_ADMIN_DELAYED_200": ["1", "1", "0", "0", "0", "0", "1"],
+            "E2E_ADMIN_DELAYED_202": ["0", "0", "1", "1", "1", "1", "0"],
+            "E2E_ADMIN_EXPIRED_401": ["0", "0", "0", "0", "0", "0", "0"],
+        }
+        actual = dict((parts[0], parts[1:]) for parts in
+                      (row.split("\t") for row in admins.stdout.strip().splitlines()))
+        if actual != expected:
+            raise RuntimeError(f"Admin cross-session approval, rights or audit counters changed: {actual}")
+        print("Admin cross-session fixtures: three submissions and approval, rights, job, audit invariants confirmed", flush=True)
         return 0
     finally:
+        cleanup_failures = []
         for child in reversed(children):
-            if child.poll() is None:
-                if os.name == "nt":
-                    subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"], capture_output=True)
-                else:
-                    child.terminate()
-                child.wait(timeout=15)
+            try:
+                stop_owned(child)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                cleanup_failures.append(error)
         for log in logs:
             log.close()
         # Next may add generated type paths. Restore only its known edit, never concurrent user edits.
@@ -132,7 +271,9 @@ def main():
             tsconfig.write_bytes(tsconfig_before)
         if not args.keep_database:
             # This project has a tmpfs DB and no application data volumes.
-            subprocess.run(compose + ["down"], env=env, cwd=ROOT, check=False)
+            subprocess.run(compose + ["down"], env=env, cwd=ROOT, check=True, timeout=45)
+        if cleanup_failures:
+            raise RuntimeError("Could not stop an integration test process") from cleanup_failures[0]
 
 
 def wait_http(url, process):
@@ -141,8 +282,9 @@ def wait_http(url, process):
         if process.poll() is not None:
             raise RuntimeError("Test server stopped; inspect the ignored backend/build test logs")
         try:
-            if urllib.request.urlopen(url, timeout=2).status == 200:
-                return
+            with urllib.request.urlopen(url, timeout=2) as response:
+                if response.status == 200:
+                    return
         except (urllib.error.URLError, OSError):
             pass
         time.sleep(0.3)
@@ -150,4 +292,8 @@ def wait_http(url, process):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    signal.signal(signal.SIGTERM, interrupt)
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
