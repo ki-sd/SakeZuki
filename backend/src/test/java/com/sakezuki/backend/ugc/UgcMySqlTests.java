@@ -7,6 +7,7 @@ import com.sakezuki.imagecore.ImageStorage;
 import com.sakezuki.imagecore.ImageTransform;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -1714,10 +1715,12 @@ class UgcMySqlTests {
         assertEquals(403,post(fixture.admin(),approvalPath,fixture.key(),fixture.input()).statusCode());
     }
 
-    @Test
+    @RepeatedTest(10)
     void lostDeliveryPutResponseReusesTheSameBytesAndObjectOnRetry() throws Exception {
         var fixture = newImageApproval();
         long job = enqueue(fixture).path("id").longValue();
+        makeFixtureDue(job);
+        String before = jobTiming(job);
         delivery.afterWrite = () -> { throw new IOException("synthetic lost response"); };
         try {
             imageWorker.runOnce();
@@ -1725,12 +1728,13 @@ class UgcMySqlTests {
             delivery.afterWrite = () -> {};
         }
         var failed = jobView(fixture);
-        assertEquals("RETRYABLE_FAILURE",failed.path("state").asString(),failed.toString());
+        assertEquals("RETRYABLE_FAILURE",failed.path("state").asString(),() -> "Before: "+before+" / After: "+jobTiming(job));
         assertEquals("DELIVERY_PUT_IO",failed.path("failureCode").asString());
         assertEquals(0,countCatalogName(fixture.name()));
         imageWorker.runOnce();
         assertEquals(1,jobView(fixture).path("attempts").intValue());
         assertEquals(200,post(fixture.admin(),jobPath(fixture)+"/"+job+"/retry",null,Map.of()).statusCode());
+        makeFixtureDue(job);
         imageWorker.runOnce();
         var complete = jobView(fixture);
         assertEquals("COMPLETED",complete.path("state").asString(),complete.toString());
@@ -1739,6 +1743,7 @@ class UgcMySqlTests {
         String objectKey = db.queryForObject("SELECT object_key FROM IMAGE_OBJECT WHERE id=?",
                 String.class,complete.path("deliveryObjectId").longValue());
         assertEquals(1,delivery.writes.get(objectKey));
+        System.out.println("Lost PUT fixture: "+before+" -> "+jobTiming(job));
     }
 
     @ParameterizedTest
@@ -2201,12 +2206,13 @@ class UgcMySqlTests {
         assertEquals("CANCELLED",node(history).path("state").asString());
     }
 
-    @Test
+    @RepeatedTest(10)
     void earlierDueJobCanLeaveTargetPendingWithoutAStorageFailure() throws Exception {
         var earlier = newImageApproval();
         var target = newImageApproval();
         long earlierId = enqueue(earlier).path("id").longValue();
         long targetId = enqueue(target).path("id").longValue();
+        makeFixtureDue(targetId);
         db.update("UPDATE SUBMISSION_IMAGE_APPROVAL_JOB SET due_at=UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE WHERE id=?", earlierId);
         var queue = db.queryForList("""
                 SELECT id,due_at,attempts,generation FROM SUBMISSION_IMAGE_APPROVAL_JOB
@@ -2223,13 +2229,15 @@ class UgcMySqlTests {
 
         imageWorker.runOnce();
         assertEquals("COMPLETED", jobView(target).path("state").asString(), queue.toString());
+        System.out.println("Ordered fixture: "+queue+" -> "+jobTiming(targetId));
     }
 
     @ParameterizedTest
     @ValueSource(strings={"STAGING_MISSING","STAGING_DAMAGED","DELIVERY_DAMAGED"})
     void permanentMediaFailureNeedsReviewAndNeverOverwrites(String reason) throws Exception {
         var fixture = newImageApproval();
-        enqueue(fixture);
+        long job = enqueue(fixture).path("id").longValue();
+        makeFixtureDue(job);
         String key = db.queryForObject("SELECT object_key FROM IMAGE_OBJECT WHERE asset_id=? AND storage_area='STAGING'",
                 String.class,fixture.asset());
         var original = staging.objects.get(key);
@@ -2244,10 +2252,85 @@ class UgcMySqlTests {
         int writes = delivery.writeRequests.get();
         imageWorker.runOnce();
         var review = jobView(fixture);
-        assertEquals("REQUIRES_REVIEW",review.path("state").asString(),review.toString());
+        assertEquals("REQUIRES_REVIEW",review.path("state").asString(),() -> jobTiming(job));
         assertEquals(reason,review.path("failureCode").asString());
         assertEquals(writes,delivery.writeRequests.get());
         assertEquals(0,countCatalogName(fixture.name()));
+        System.out.println("Permanent media fixture "+reason+": "+jobTiming(job));
+    }
+
+    @RepeatedTest(9)
+    void repeatsDeliveryDamageInAnIsolatedQueue() throws Exception {
+        permanentMediaFailureNeedsReviewAndNeverOverwrites("DELIVERY_DAMAGED");
+    }
+
+    private void makeFixtureDue(long job) {
+        assertEquals(1,db.update("""
+                UPDATE SUBMISSION_IMAGE_APPROVAL_JOB SET due_at=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND
+                WHERE id=? AND state IN ('PENDING','RETRYABLE_FAILURE')
+                """,job));
+    }
+
+    private String jobTiming(long job) {
+        return db.queryForList("""
+                SELECT j.id,j.state,j.created_at,j.due_at,j.attempts,j.generation,
+                       j.last_attempt_at,UTC_TIMESTAMP(6) AS db_now
+                FROM SUBMISSION_IMAGE_APPROVAL_JOB j
+                WHERE j.id=? OR j.due_at IS NOT NULL ORDER BY j.due_at,j.id LIMIT 16
+                """,job).toString();
+    }
+
+    @Test
+    void futureDueBusyPermitShutdownAndStaleHintLeaveTheRealJobUnclaimed() throws Exception {
+        var fixture = newImageApproval();
+        long job = enqueue(fixture).path("id").longValue();
+        String postpone = "UPDATE SUBMISSION_IMAGE_APPROVAL_JOB SET due_at=UTC_TIMESTAMP(6)+INTERVAL 1 HOUR WHERE id=?";
+        db.update(postpone,job);
+        assertFalse(imageJobs.hasDueWork());
+        imageWorker.runOnce();
+        assertUnclaimed(job);
+
+        makeFixtureDue(job);
+        try (var permit = images.admit()) {
+            assertTrue(imageJobs.hasDueWork());
+            imageWorker.runOnce();
+            assertUnclaimed(job);
+        }
+
+        var closed = new ImageApprovalWorker(imageJobs,imageApprovals,images,manager,true);
+        closed.stopClaiming();
+        closed.runOnce();
+        assertUnclaimed(job);
+
+        var shifted = new ImageApprovalJobs(org.springframework.jdbc.core.simple.JdbcClient.create(db)) {
+            @Override boolean hasDueWork() {
+                String before = jobTiming(job);
+                assertTrue(super.hasDueWork(),before);
+                // Change only the test-owned job between the hint and the authoritative claim.
+                db.update(postpone,job);
+                System.out.println("Due boundary fixture: "+before+" -> "+jobTiming(job));
+                return true;
+            }
+
+            @Override Optional<Job> claim() {
+                var actual = super.claim();
+                assertTrue(actual.isEmpty(),() -> jobTiming(job));
+                return actual;
+            }
+        };
+        new ImageApprovalWorker(shifted,imageApprovals,images,manager,true).runOnce();
+        assertUnclaimed(job);
+        makeFixtureDue(job);
+        imageWorker.runOnce();
+        assertEquals("COMPLETED",jobView(fixture).path("state").asString(),() -> jobTiming(job));
+    }
+
+    private void assertUnclaimed(long job) {
+        var pending = imageJobs.byId(job).orElseThrow();
+        assertEquals(0,pending.attempts(),() -> jobTiming(job));
+        assertEquals(0,pending.generation(),() -> jobTiming(job));
+        assertEquals("PENDING",db.queryForObject(
+                "SELECT state FROM SUBMISSION_IMAGE_APPROVAL_JOB WHERE id=?",String.class,job));
     }
 
     @Test

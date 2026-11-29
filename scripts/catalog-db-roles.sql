@@ -1,6 +1,14 @@
--- Template for an already migrated catalog. Replace __CATALOG_SCHEMA__ with a reviewed schema identifier.
+-- Replace __CATALOG_SCHEMA__ with a reviewed schema identifier.
 -- Bind these roles to separate, host-restricted accounts and make only the intended role default.
 CREATE ROLE 'catalog_reader', 'catalog_guide_writer', 'catalog_backend_runtime', 'catalog_migrator';
+-- Schema-wide grants (apply before Flyway).
+-- Full application DML within its schema. Never grant these credentials to a batch.
+GRANT SELECT, INSERT, UPDATE, DELETE ON `__CATALOG_SCHEMA__`.* TO 'catalog_backend_runtime';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES,
+      CREATE TEMPORARY TABLES, CREATE VIEW, SHOW VIEW
+    ON `__CATALOG_SCHEMA__`.* TO 'catalog_migrator';
+
+-- Table-specific grants (apply after Flyway).
 GRANT SELECT ON `__CATALOG_SCHEMA__`.SAKE TO 'catalog_reader';
 GRANT SELECT ON `__CATALOG_SCHEMA__`.BREWERY TO 'catalog_reader';
 GRANT SELECT ON `__CATALOG_SCHEMA__`.BRAND TO 'catalog_reader';
@@ -25,8 +33,3 @@ GRANT INSERT (brewery_no,source_system,external_key), UPDATE (brewery_no)
     ON `__CATALOG_SCHEMA__`.BREWERY_SOURCE TO 'catalog_guide_writer';
 GRANT INSERT (brand_no,source_system,external_key), UPDATE (brand_no)
     ON `__CATALOG_SCHEMA__`.BRAND_SOURCE TO 'catalog_guide_writer';
-
--- Full application DML within its schema. Never grant these credentials to a batch.
-GRANT SELECT, INSERT, UPDATE, DELETE ON `__CATALOG_SCHEMA__`.* TO 'catalog_backend_runtime';
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES
-    ON `__CATALOG_SCHEMA__`.* TO 'catalog_migrator';

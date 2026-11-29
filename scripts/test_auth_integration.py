@@ -128,18 +128,27 @@ def verify_test_reports(module, task, exit_code):
         raise RuntimeError(f"Required tests missing or unsuccessful: {module}/{task}")
 
 
-def setup_catalog_roles(compose, env):
+def catalog_role_sql(compose, env, phase):
     template = (ROOT / "scripts/catalog-db-roles.sql").read_text(encoding="utf-8")
-    statements = [template.replace("__CATALOG_SCHEMA__", "sakezuki_auth_it")]
-    for role, user in (("reader", "reader"), ("guide_writer", "guide"), ("backend_runtime", "backend"),
-                       ("migrator", "migrator"), ("guide_writer", "legacy")):
-        password = secrets.token_urlsafe(32)
-        env[f"AUTH_TEST_CATALOG_{user.upper()}_PASSWORD"] = password
-        account = f"'catalog_it_{user}'@'%'"
-        statements.extend((f"CREATE USER {account} IDENTIFIED BY '{password}';",
-                           f"GRANT 'catalog_{role}' TO {account};",
-                           f"SET DEFAULT ROLE 'catalog_{role}' TO {account};"))
-    statements.append("ALTER USER 'catalog_it_legacy'@'%' ACCOUNT LOCK;")
+    bootstrap, table_grants = template.split("-- Table-specific grants (apply after Flyway).")
+    if phase == "tables":
+        statements = [table_grants.replace("__CATALOG_SCHEMA__", "sakezuki_auth_it"),
+                      "ALTER USER 'catalog_it_migrator'@'%' ACCOUNT LOCK;"]
+    else:
+        _, schema_grants = bootstrap.split("-- Schema-wide grants (apply before Flyway).")
+        statements = ["CREATE DATABASE sakezuki_roles_it;",
+                      bootstrap.replace("__CATALOG_SCHEMA__", "sakezuki_auth_it"),
+                      schema_grants.replace("__CATALOG_SCHEMA__", "sakezuki_roles_it")]
+
+        for role, user in (("reader", "reader"), ("guide_writer", "guide"), ("backend_runtime", "backend"),
+                           ("migrator", "migrator"), ("guide_writer", "legacy")):
+            password = secrets.token_urlsafe(32)
+            env[f"AUTH_TEST_CATALOG_{user.upper()}_PASSWORD"] = password
+            account = f"'catalog_it_{user}'@'%'"
+            statements.extend((f"CREATE USER {account} IDENTIFIED BY '{password}';",
+                               f"GRANT 'catalog_{role}' TO {account};",
+                               f"SET DEFAULT ROLE 'catalog_{role}' TO {account};"))
+        statements.append("ALTER USER 'catalog_it_legacy'@'%' ACCOUNT LOCK;")
     subprocess.run(compose + ["exec", "-T", "mysql-auth-test", "sh", "-c",
                               'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root'],
                    env=env, cwd=ROOT, input="\n".join(statements), text=True, check=True, capture_output=True)
@@ -180,6 +189,7 @@ def main():
                        input="CREATE DATABASE IF NOT EXISTS sakezuki_catalog_it;\n"
                              "GRANT ALL ON sakezuki_catalog_it.* TO 'auth_it'@'%';\n",
                        text=True, check=True)
+        catalog_role_sql(compose, env, "bootstrap")
         # 저장소 wrapper의 실행 비트와 관계없이 Linux에서도 동일한 검증을 실행한다.
         wrapper = [str(ROOT / "backend" / "gradlew.bat")] if os.name == "nt" else ["bash", str(ROOT / "backend" / "gradlew")]
         gradle = wrapper + ["cleanTest", "cleanAuthIntegrationTest", "test", "authIntegrationTest", "--no-daemon"]
@@ -188,7 +198,7 @@ def main():
             verify_test_reports("backend", task, result)
         if result:
             return result
-        setup_catalog_roles(compose, env)
+        catalog_role_sql(compose, env, "tables")
         tools_dir = ROOT / "tools"
         tools_wrapper = ([str(tools_dir / "gradlew.bat")] if os.name == "nt"
                          else ["bash", str(tools_dir / "gradlew")])

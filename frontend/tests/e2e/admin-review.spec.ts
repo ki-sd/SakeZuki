@@ -171,6 +171,23 @@ test("real image approval, storage failure, retry and public image rendering", a
     const toggle = (fail: boolean) => setDeliveryFailure(request, fixture.attachmentId, fail);
     try {
         await toggle(true);
+        const endpoint = "/api/admin/e2e-delivery";
+        const asset = fixture.attachmentId!;
+        expect((await request.post(endpoint, { params: { asset, fail: false } })).status()).toBe(401);
+        const member = await bearer(request, "LOGIN");
+        expect((await request.post(endpoint, { params: { asset, fail: false }, headers: member })).status()).toBe(403);
+        const admin = await bearer(request, "ADMIN");
+        const malformed: Record<string, string>[] = [
+            { asset: "invalid", fail: "false" },
+            { fail: "false" },
+            { asset },
+            { asset, fail: "invalid" },
+        ];
+        for (const params of malformed) {
+            expect((await request.post(endpoint, { params, headers: admin })).status()).toBe(400);
+        }
+        // A rejected request must leave the attached asset's failure active.
+        await setDeliveryFailure(request, crypto.randomUUID(), false);
         await login(page, "ADMIN", path + "/" + fixture.id);
         await button(page, "비공개 이미지 미리보기").click();
         await expect(page.getByAltText("관리자용 비공개 제보 이미지")).toHaveAttribute("src", /^blob:/);

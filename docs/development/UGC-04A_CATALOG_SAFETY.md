@@ -21,7 +21,7 @@ UGC는 원래 V9를 획득하고 기존 Guide 행까지 검사했다. Guide는 �
 | 경우 | 결정 |
 | --- | --- |
 | 기존 정확한 외부 키·소유 관계 | 내부 번호와 Guide 출처를 보존한다. 기존 키 표기는 그대로 둔다. 기존 동일 이름은 빠른 경로로 갱신한다. |
-| 기존 Guide 이름 변경 | 출처 없는 행 및 승인 이름 키가 있는 행의 충돌을 검사한다. 역사적 Guide 동명이품을 일반 갱신 때문에 합치지 않는다. |
+| 기존 Guide 이름 변경 | 자기 PK를 제외한 Guide·UGC·출처 없는 행을 모두 비교한다. 역사적 Guide 동명이품의 동일 원문 재수집을 유지하고 개명 충돌은 검수로 보낸다. |
 | 새로운 외부 키 | 기존 모든 같은 범위 카탈로그 이름을 비교한다. 복수 후보, 정규화·ai_ci 충돌, 관계가 다른 외부 키는 검수 필요다. 용량과 변형 차이가 있어도 v1 충돌을 자동 해제하지 않는다. |
 | 충돌 | `[CATALOG_REVIEW]` 뒤 JSON으로 출처, 엔티티, 외부 키, 관련 양조장·브랜드 번호, 원문, 결정적 후보 번호 순서, 정책 버전, 사유와 결과를 출력한다. 원본 카탈로그·UGC 출처나 승인 원장에 자동 연결하거나 승인을 거치지 않고 수정하지 않는다. 그래프 트랜잭션은 실패 전체를 롤백한다. |
 
@@ -35,7 +35,7 @@ V9를 확보한 이후 잠금 읽기로 REPEATABLE READ의 이전 스냅샷을 �
 
 ## 계정 분리 및 전환
 
-[권한 템플릿](../../scripts/catalog-db-roles.sql)은 이미 생성된 스키마에 검토된 이름을 적용한다. Guide는 카탈로그·출처·Flyway 조회와 필요한 추가·갱신 및 V9 행 잠금만 허용한다. Backend 런타임의 스키마 DML과 마이그레이션 DDL 계정을 분리한다. Backend 역할은 서버 전체 권한을 갖지 않으며 현재 애플리케이션의 해당 스키마 전반 DML을 허용한다. 권한 템플릿은 카탈로그 쓰기 전에 V9를 획득했는지 증명할 수 없다.
+[권한 템플릿](../../scripts/catalog-db-roles.sql)은 대상 스키마에 검토된 이름을 적용한다. 스키마 GRANT 후 Migrator로 Flyway를 실행하고 테이블별 GRANT를 적용한다. Guide는 카탈로그·출처·Flyway 조회와 필요한 추가·갱신 및 V9 행 잠금만 허용한다. Backend 런타임의 스키마 DML과 마이그레이션 DDL 계정을 분리한다. Backend 역할은 서버 전체 권한을 갖지 않으며 현재 애플리케이션의 해당 스키마 전반 DML을 허용한다. 권한 템플릿은 카탈로그 쓰기 전에 V9를 획득했는지 증명할 수 없다.
 
 1. 쓰기를 중지하고 백업 및 복구 계획, 실제 Flyway 이력, V9 행과 출처 제약을 검토한다. 새 계정은 호스트 제한과 TLS를 적용하고 읽기·Guide·Backend·마이그레이션을 독립 자격증명으로 구성한다.
 2. 구계정을 잠그거나 폐기하고 이전 세션도 종료한다. 같은 넓은 계정의 자격증명을 기존 바이너리에 제공하면 버전 검사가 우회될 수 있으므로 폐기 및 회전을 별도로 검증한다.
@@ -47,7 +47,7 @@ V9를 확보한 이후 잠금 읽기로 REPEATABLE READ의 이전 스냅샷을 �
 ## 검증 및 독립 재현
 
 - `python3 scripts/test_auth_integration.py --e2e`는 로컬 MySQL 3308과 격리 Docker 프로젝트를 만든다. Backend 공식 JUnit은 스키마·테스트 DDL을 허용하는 합성 계정, Chromium 실행의 실제 Backend는 마이그레이션을 끈 런타임 전용 합성 계정, Tools 권한 프로브는 각각 제한된 합성 계정을 사용한다.
-- `GuideCatalogMySqlTests`에서 V9 아래 이전 스냅샷을 가진 Tools가 제출 스타일의 새 확정 행을 검수 대상으로 반환하는지 확인한다. 반대 사례는 `UgcMySqlTests`의 실제 HTTP 승인과 V9 아래 JDBC로 준비한 Guide 커밋을 사용한다. 두 실제 애플리케이션의 양방향 동시 구동과 장애 복구 재현은 UGC-04B로 이어간다.
+- `GuideCatalogMySqlTests`에서 V9 아래 이전 스냅샷을 가진 Tools가 제출 스타일의 새 확정 행을 검수 대상으로 반환하는지 확인한다. 반대 사례는 `UgcMySqlTests`의 실제 HTTP 승인과 V9 아래 JDBC로 준비한 Guide 커밋을 사용한다. 최초 HEAD의 실제 두 JVM 검증은 Antigravity R5 11/11로 기록하고 장시간 경합은 UGC-04B로 이어간다. [독립 QA 및 후속](UGC-04A_QA_PR22.md)
 - E2E Object Storage 실패는 첨부 UUID에만 적용한다. 활성 요청도 try/finally 안에 담는다. 실패·브라우저 종료로 복구 요청이 생략되어도 다른 첨부에는 상속되지 않는다. 실제 Fake Storage의 PUT 실패와 Worker 상태 전이는 유지한다.
 - `earlierDueJobCanLeaveTargetPendingWithoutAStorageFailure`는 앞선 작업 ID·due_at·시도·세대를 기록하여 대기 중인 다른 작업이 먼저 처리되는 동일 증상을 재현한다. 실패·정상 테스트가 만든 첨부의 비종결 작업만 종료 처리한다. 이전 독립 실패에서 실제 선택된 ID는 확보되지 않았으므로 과거 사건과의 인과관계는 단정할 수 없다.
 - Linux 프로세스 그룹과 Windows Job Object 경계는 기존 하네스를 따른다. 정상·실패·예외·SIGINT/TERM·자식 시간제한은 cleanup 경로를 갖는다. SIGKILL이나 외부 강제 종료는 cleanup 실행을 보장할 수 없다. 하네스가 출력한 정확한 프로젝트와 Compose 파일을 보존하고, 해당 실행 종료 및 `com.docker.compose.project` 라벨을 확인한 뒤 해당 프로젝트만 `docker compose -p <기록한-프로젝트> -f compose.auth-test.yaml down`으로 정리한다. 소유 프로세스의 PGID와 명령행을 확인하지 못하면 종료하지 않는다. 광범위한 프로세스·Docker 이름 검색 삭제나 prune은 사용하지 않는다.
@@ -62,3 +62,5 @@ V9를 확보한 이후 잠금 읽기로 REPEATABLE READ의 이전 스냅샷을 �
 - MySQL 8.4, 기존 seed와 양조장 한 곳에 512건 추가. 실제 쿼리의 `EXPLAIN ANALYZE`는 `uq_sake_approval_name`의 `brewery_no` 인덱스 조회 512행, 약 0.12–0.43ms였다. 같은 범위의 JDBC 읽기 및 NFKC 적용 25표본 중앙값 1.805ms, p95 2.073ms. 경합을 포함한 전체 V9 보유 시간과 구버전 대비 운영 처리량은 별도로 측정해야 한다. 기존 Tools의 실제 1205 복구와 다중 수집 스레드 회귀도 통과했다.
 - 로컬 `python3 scripts/test_public_containers.py`는 빌드 컨테이너가 `services.gradle.org`를 해석하지 못해 Backend 이미지 빌드에서 중단됐다. Linux Docker HTTP/HTTPS는 동일 HEAD의 원격 CI 결과를 참조한다.
 - 운영 버전의 계정 회전·배포·쓰기 활성화는 아직 하지 않았다. OCI ARM64 및 Windows Job Object 실기, 실제 Backend와 Tools의 서로 독립된 프로세스에서 교차 경합·처리량을 재측정하는 검증을 UGC-04B로 넘긴다.
+
+[PR #22 독립 QA 후속](UGC-04A_QA_PR22.md)에 제한 Migrator, 뷰 DEFINER 수명, Guide 개명 검사 및 Worker 진단 계약을 정리했다.

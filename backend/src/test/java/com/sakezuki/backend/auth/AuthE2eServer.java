@@ -161,9 +161,19 @@ public class AuthE2eServer {
 
         @PostMapping("/api/admin/e2e-delivery")
         @ResponseStatus(HttpStatus.NO_CONTENT)
-        void failDelivery(@RequestParam UUID asset, @RequestParam boolean fail) {
-            if (fail) deliveryFailure.assets().add(asset);
-            else deliveryFailure.assets().remove(asset);
+        void failDelivery(@RequestParam(required=false) String asset, @RequestParam(required=false) String fail) {
+            if (asset == null || !("true".equals(fail) || "false".equals(fail))) {
+                throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST);
+            }
+            UUID id;
+            try {
+                id = UUID.fromString(asset);
+                if (!id.toString().equalsIgnoreCase(asset)) throw new IllegalArgumentException();
+            } catch (IllegalArgumentException invalid) {
+                throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST);
+            }
+            if ("true".equals(fail)) deliveryFailure.assets().add(id);
+            else deliveryFailure.assets().remove(id);
         }
 
         @PostMapping("/api/admin/e2e-restore-admin")

@@ -23,6 +23,7 @@ enum GuideCatalogSource {
     private final String lockRequestedOwners;
     private final String register;
     private final String verifyOwner;
+    private final String anySource;
 
     GuideCatalogSource(String table, String foreignKey, String indexSuffix, boolean legacyTextId) {
         textKey = legacyTextId;
@@ -36,6 +37,7 @@ enum GuideCatalogSource {
         // A current read avoids using an older REPEATABLE READ snapshot after an upsert.
         verifyOwner = "SELECT 1 FROM " + table + " JOIN " + table + "_SOURCE src ON " + sameIdentity
                 + " WHERE " + table + ".no = ? FOR SHARE";
+        anySource = "SELECT 1 FROM " + table + "_SOURCE WHERE " + foreignKey + "=? LIMIT 1 FOR SHARE";
         String keyColumn = legacyTextId ? "legacy_key" : "external_key";
         String index = legacyTextId ? "ix_" + indexSuffix + "_source_legacy_key"
                 : "uq_" + indexSuffix + "_source_external";
@@ -156,6 +158,7 @@ enum GuideCatalogSource {
         String name = CatalogName.normalize(draft.nameJa());
         if (name == null || name.isEmpty()) throw required(key, draft, List.of(), "NAME_REQUIRED");
         Long owner = null;
+        String previousName = null;
         String relations = this == BREWERY ? "NULL,NULL" : this == BRAND ? "brewery_no,NULL" : "brewery_no,brand_no";
         try (var lookup = connection.prepareStatement("SELECT no,name_ja," + relations
                 + ",approval_name_key IS NOT NULL FROM " + name() + " WHERE source_id=? FOR SHARE")) {
@@ -171,7 +174,7 @@ enum GuideCatalogSource {
                             || !Objects.equals(draft.brandNo(), row.getObject(4, Long.class))) {
                         throw required(key, draft, List.of(owner), "EXTERNAL_KEY_RELATION_MISMATCH");
                     }
-                    if (Objects.equals(draft.nameJa(), row.getString(2))) return;
+                    previousName = row.getString(2);
                 }
             }
         }
@@ -181,19 +184,29 @@ enum GuideCatalogSource {
                 lookup.setLong(1, draft.brandNo());
                 lookup.setLong(2, draft.breweryNo());
                 try (var row = lookup.executeQuery()) {
-                    if (!row.next()) throw required(key, draft, List.of(), "BRAND_BREWERY_MISMATCH");
+                    if (!row.next()) throw required(key, draft, owner == null ? List.of() : List.of(owner), "BRAND_BREWERY_MISMATCH");
                 }
             }
         }
 
+        if (owner != null) {
+            // Keep the legacy backfill only for a row with no source evidence at all.
+            if (!sourceExists(connection, verifyOwner, owner) && sourceExists(connection, anySource, owner)) {
+                throw required(key, draft, List.of(owner), "EXTERNAL_KEY_PROTECTED_OWNER");
+            }
+            if (Objects.equals(draft.nameJa(), previousName)) return;
+        }
+
         var matches = new ArrayList<Long>();
-        try (var statement = connection.prepareStatement(candidateSql(owner != null))) {
+        try (var statement = connection.prepareStatement(candidateSql())) {
             statement.setString(1, draft.nameJa());
             if (this != BREWERY) statement.setLong(2, draft.breweryNo());
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
-                    if (rows.getBoolean(3) || name.equals(CatalogName.normalize(rows.getString(2)))) {
-                        matches.add(rows.getLong(1));
+                    long candidate = rows.getLong(1);
+                    if (!Objects.equals(owner, candidate)
+                            && (rows.getBoolean(3) || name.equals(CatalogName.normalize(rows.getString(2))))) {
+                        matches.add(candidate);
                     }
                 }
             }
@@ -203,11 +216,18 @@ enum GuideCatalogSource {
         }
     }
 
-    String candidateSql(boolean renaming) {
-        // Recrawls keep historical Guide homonyms, while a rename must still respect reviewed rows.
-        String reviewed = "source_id IS NULL OR approval_name_key IS NOT NULL";
-        String scope = this == BREWERY ? (renaming ? " WHERE " + reviewed : "")
-                : " WHERE brewery_no=?" + (renaming ? " AND (" + reviewed + ")" : "");
+    private static boolean sourceExists(Connection connection, String sql, long owner) throws SQLException {
+        try (var lookup = connection.prepareStatement(sql)) {
+            lookup.setLong(1, owner);
+            try (var result = lookup.executeQuery()) {
+                return result.next();
+            }
+        }
+    }
+
+    String candidateSql() {
+        // Every actual rename is reviewed against other rows, including spelling changes in a legacy group.
+        String scope = this == BREWERY ? "" : " WHERE brewery_no=?";
         return "SELECT no,name_ja,name_ja=? AS collated_match FROM " + name() + scope + " ORDER BY no FOR SHARE";
     }
 

@@ -22,4 +22,4 @@
 
 ## 새 에이전트에 전달할 시작 문장
 
-> [UGC-04A](UGC-04A_CATALOG_SAFETY.md)의 V9 동시성, 격리 DB 계정과 첨부별 장애 주입을 재현한다. UGC-04B는 Windows 정리 실기, 실제 두 실행 경로의 교차 경합, 운영 전환 체크리스트 검증을 이어간다.
+> [UGC-04A](UGC-04A_CATALOG_SAFETY.md)의 V9 동시성, 격리 DB 계정과 첨부별 장애 주입을 재현한다. [PR #22 QA 후속](UGC-04A_QA_PR22.md)의 제한 Migrator·Guide 개명·Worker 진단부터 재현한다. UGC-04B는 장시간 교차 경합, Windows 정리 실기 및 운영 전환 리허설을 이어간다.

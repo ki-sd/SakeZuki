@@ -19,9 +19,9 @@
 | UGC-02B / 이미지 없는 승인 | DONE | main / feat/ugc-02b-catalog-approval | [카탈로그·V9·추천 프로필](UGC-02B_CATALOG_APPROVAL.md) |
 | UGC-02C / 이미지 권리·승격 | DONE | UGC-02B | [저장·임대·작업 세대·복구](UGC-02C_IMAGE_APPROVAL.md) |
 | UGC-03A / 사용자 제보 화면 | DONE | main / [PR #20](https://github.com/ki-sd/SakeZuki/pull/20) | [입력 및 읽기 계약](UGC-03A_SUBMISSION_UI.md) |
-| UGC-03B / 관리자 검수 화면 | MERGED | main / feat/ugc-03b-admin-review-ui / [PR #21](https://github.com/ki-sd/SakeZuki/pull/21) | [검수·권리·승인 Worker UI](UGC-03B_ADMMERGED_UI.md) · [독립 QA 후속](UGC-03B_QA_PR21.md) |
+| UGC-03B / 관리자 검수 화면 | MERGED | main / feat/ugc-03b-admin-review-ui / [PR #21](https://github.com/ki-sd/SakeZuki/pull/21) | [검수·권리·승인 Worker UI](UGC-03B_ADMIN_REVIEW_UI.md) · [독립 QA 후속](UGC-03B_QA_PR21.md) |
 | UGC-04A / 카탈로그 안전장치 | IN_REVIEW | main / feat/ugc-04a-catalog-safety | [계약 및 재현](UGC-04A_CATALOG_SAFETY.md) |
-| UGC-04B / 통합 QA | PLANNED | UGC-04A 이후 | 교차 실행, Windows, 운영 전환 리허설 |
+| UGC-04B / 통합 QA | PLANNED | UGC-04A 이후 | 장시간 교차 실행, Windows, 운영 전환 리허설 |
 | UI-01 / 탐색 UI | PLANNED / 미배정 | main / 미생성 / 미등록 | frontend / 합성 이미지 사용 / 이미지 DTO·공통 컴포넌트·lockfile 조율 |
 
 IMG-03B 및 UGC 작업은 [공통 설계](UGC_CATALOG_ARCHITECTURE.md)를 기준으로 조율한다.
