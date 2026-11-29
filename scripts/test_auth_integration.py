@@ -108,7 +108,7 @@ def main():
             return result.returncode
         # The second fixture only receives a fresh login. A stale write must not affect its rows or quota.
         counts = subprocess.run(compose + ["exec", "-T", "mysql-auth-test", "sh", "-c",
-                                'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root -N -B sakezuki_auth_it'],
+                                'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root --default-character-set=utf8mb4 -N -B sakezuki_auth_it'],
                                 env=env, cwd=ROOT, capture_output=True, text=True, check=True, input=f"""
             SELECT (SELECT COUNT(*) FROM CATALOG_SUBMISSION WHERE owner_no=m.no),
                    (SELECT COUNT(*) FROM SUBMISSION_ATTACHMENT WHERE owner_no=m.no),
@@ -120,9 +120,9 @@ def main():
             raise RuntimeError("Cross-session fixture data changed")
         print("Cross-session fixture: submissions=0, attachments=0, reserved_bytes=0, unchanged_credit=10", flush=True)
         admins = subprocess.run(compose + ["exec", "-T", "mysql-auth-test", "sh", "-c",
-                                'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root -N -B sakezuki_auth_it'],
+                                'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root --default-character-set=utf8mb4 -N -B sakezuki_auth_it'],
                                 env=env, cwd=ROOT, capture_output=True, text=True, check=True, input=f"""
-            SELECT r.payload->>'$.sake.ko',
+            SELECT r.payload->>'$.notes',
                    (SELECT COUNT(*) FROM SUBMISSION_APPROVAL a WHERE a.submission_id=s.id),
                    (SELECT COUNT(*) FROM SUBMISSION_APPROVAL a JOIN MEMBER m ON m.no=a.actor_no
                         WHERE a.submission_id=s.id AND m.email='{env["AUTH_TEST_ADMIN_EMAIL"]}'),
@@ -136,12 +136,12 @@ def main():
                    (SELECT COUNT(*) FROM SUBMISSION_EVENT e WHERE e.submission_id=s.id AND e.actor_role='ADMIN')
             FROM CATALOG_SUBMISSION s JOIN SUBMISSION_REVISION r
                 ON r.submission_id=s.id AND r.revision_no=s.current_revision_no
-            WHERE r.payload->>'$.sake.ko' IN ('지연 카탈로그 승인 검증','지연 승인 작업 검증','만료 관리자 승인 검증');
+            WHERE r.payload->>'$.notes' IN ('E2E_ADMIN_DELAYED_200','E2E_ADMIN_DELAYED_202','E2E_ADMIN_EXPIRED_401');
             """)
         expected = {
-            "지연 카탈로그 승인 검증": ["1", "1", "0", "0", "0", "0", "1"],
-            "지연 승인 작업 검증": ["0", "0", "1", "1", "1", "1", "0"],
-            "만료 관리자 승인 검증": ["0", "0", "0", "0", "0", "0", "0"],
+            "E2E_ADMIN_DELAYED_200": ["1", "1", "0", "0", "0", "0", "1"],
+            "E2E_ADMIN_DELAYED_202": ["0", "0", "1", "1", "1", "1", "0"],
+            "E2E_ADMIN_EXPIRED_401": ["0", "0", "0", "0", "0", "0", "0"],
         }
         actual = dict((parts[0], parts[1:]) for parts in
                       (row.split("\t") for row in admins.stdout.strip().splitlines()))

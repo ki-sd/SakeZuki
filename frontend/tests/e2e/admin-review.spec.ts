@@ -25,7 +25,7 @@ async function bearer(request: APIRequestContext, account: Account) {
     return { Authorization: "Bearer " + (await response.json()).accessToken };
 }
 
-async function create(request: APIRequestContext, name: string, image: boolean, owner: Account = "LOGIN") {
+async function create(request: APIRequestContext, name: string, image: boolean, owner: Account = "LOGIN", auditTag?: string) {
     const headers = await bearer(request, owner);
     let attachmentId: string | undefined;
     if (image) {
@@ -39,7 +39,7 @@ async function create(request: APIRequestContext, name: string, image: boolean, 
     const data = {
         sake: { ja: "管理検証酒 " + name, ko: name },
         brewery: { existingNo: 1 },
-        variant: "검수 한정", capacityMl: 720,
+        variant: "검수 한정", capacityMl: 720, notes: auditTag,
         ...(attachmentId ? { attachmentId, imageRights: "합성 이미지 제공 근거", imageConsent: true } : {}),
     };
     const response = await request.post("/api/user/sake-submissions", {
@@ -194,7 +194,7 @@ async function switchAccount(page: Page, account: Account, url: string) {
 for (const image of [false, true]) {
     test(`a real delayed ${image ? 202 : 200} cannot finish in a different browser account`, async ({ page, request }) => {
         test.setTimeout(80000);
-        const fixture = await create(request, image ? "지연 승인 작업 검증" : "지연 카탈로그 승인 검증", image, "ADMIN");
+        const fixture = await create(request, image ? "지연 승인 작업 검증" : "지연 카탈로그 승인 검증", image, "ADMIN", image ? "E2E_ADMIN_DELAYED_202" : "E2E_ADMIN_DELAYED_200");
         const url = path + "/" + fixture.id;
         const gate = await bearer(request, "ADMIN");
         const delivery = async (fail: boolean) => expect((await request.post("/api/admin/e2e-delivery", {
@@ -245,7 +245,7 @@ for (const image of [false, true]) {
 
 test("actual expired JWT denial already on the wire is not replayed across accounts", async ({ page, context, request }) => {
     test.setTimeout(145000);
-    const fixture = await create(request, "만료 관리자 승인 검증", false, "ADMIN");
+    const fixture = await create(request, "만료 관리자 승인 검증", false, "ADMIN", "E2E_ADMIN_EXPIRED_401");
     const url = path + "/" + fixture.id;
     const initialAccess = page.waitForRequest(req => new URL(req.url()).pathname === api + "/access");
     await login(page, "ADMIN", url);
