@@ -128,7 +128,6 @@ class Isolated:
             self.env[f"AUTH_TEST_{actor}_PASSWORD"] = secrets.token_urlsafe(25)
         self.passwords = {role: secrets.token_urlsafe(32) for role in ("backend","migrator","guide","reader","legacy","definer")}
         self.children = []
-        self.apps = []
         self.console = []
         self.backend = None
         self.guide = None
@@ -220,7 +219,6 @@ class Isolated:
         self.backend = self.java("backend","com.sakezuki.backend.auth.AuthE2eServer","--operational",
                                  schema=schema,worker=worker)
         wait_http(BASE+"/api/health/ready",self.backend)
-        self.apps.append(self.backend)
         return self.backend
 
     def stop(self, child, crash=False):
@@ -684,6 +682,17 @@ def recover(f,facts):
     copied=clone/"delivery"/"asset"/broken/object_path.relative_to(object_path.parents[1])
     expect(copied.exists(),True,"restored unreferenced delivery")
     Client().call("/api/images/sakes/1/"+broken,404)
+    no_rights=f.sql("""
+        SELECT a.asset_id FROM SUBMISSION_ATTACHMENT a
+        JOIN SUBMISSION_REVISION r ON r.attachment_id=a.id
+        WHERE r.payload->>'$.sake.ja'='Ops definer staging'
+        ""","restored")
+    expect(f.sql(f"SELECT COUNT(*) FROM IMAGE_RIGHTS_EVENT WHERE asset_id='{no_rights}'","restored"),"0","unreviewed rights")
+    path=next((clone/"staging"/"asset"/no_rights).glob("*/*"))
+    ungranted=clone/"delivery"/path.relative_to(clone/"staging")
+    ungranted.parent.mkdir(parents=True)
+    shutil.copyfile(path,ungranted)
+    Client().call("/api/images/sakes/1/"+no_rights,404)
 
     workload=f.sql("""
         SELECT CONCAT('/api/images/sakes/', p.sake_no, '/', p.asset_id)
@@ -710,7 +719,11 @@ def recover(f,facts):
     f.stop(f.backend)
     f.start_backend(schema="restored",worker=True)
     user,admin=actors(f)
-    expect(admin.call(f"{ADMIN}/{pending}/approval-job")["attempts"],1,"unexpired lease after restart")
+    retry_job=admin.call(f"{ADMIN}/{retry_sub}/approval-job")
+    if retry_job["state"]=="RETRYABLE_FAILURE":
+        admin.call(f"{ADMIN}/{retry_sub}/approval-job/{retry['id']}/retry",method="POST")
+    job(admin,retry_sub,"COMPLETED")
+    expect(admin.call(f"{ADMIN}/{pending}/approval-job")["attempts"],1,"unexpired lease after another job completes")
     # Expedite only the fixture's persisted lease using DB time; no change to Worker lease policy.
     f.sql(f"UPDATE SUBMISSION_IMAGE_APPROVAL_JOB SET due_at=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND WHERE id={current['id']} AND state='PROCESSING'","restored")
     complete=job(admin,pending,"COMPLETED")
@@ -727,10 +740,6 @@ def recover(f,facts):
     approve(admin,vanished_sub,asset=vanished,status=202)
     expect(job(admin,vanished_sub,"REQUIRES_REVIEW")["failureCode"],"STAGING_MISSING","missing staging review")
 
-    retry_job=admin.call(f"{ADMIN}/{retry_sub}/approval-job")
-    if retry_job["state"]=="RETRYABLE_FAILURE":
-        admin.call(f"{ADMIN}/{retry_sub}/approval-job/{retry['id']}/retry",method="POST")
-    job(admin,retry_sub,"COMPLETED")
     audit(f,"restored")
     f.sql((ROOT/"scripts/ugc-operational-checks.sql").read_text(),"restored")
     report("recovery",preserved_tables=len(before),interrupted_job=current["id"],generation=2,
