@@ -1,7 +1,7 @@
 """Linux-only UGC rehearsal. Each run owns one local MySQL container and disposable files."""
 import argparse
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import http.cookiejar
 import json
@@ -15,6 +15,7 @@ import signal
 import socket
 import subprocess
 import tempfile
+from threading import Event
 import struct
 import zlib
 import time
@@ -116,6 +117,11 @@ class Isolated:
         self.root = directory
         self.project = f"sakezuki-ops-it-{os.getpid()}-{secrets.token_hex(4)}"
         self.env = os.environ.copy()
+        local_docker = "unix:///var/run/docker.sock"
+        endpoint = subprocess.check_output(
+            ["docker","context","inspect","--format","{{.Endpoints.docker.Host}}"],text=True,timeout=10).strip()
+        if endpoint!=local_docker or self.env.get("DOCKER_HOST",local_docker)!=local_docker:
+            raise RuntimeError("The rehearsal requires the local Docker socket")
         self.env.update(OPS_ROOT_PASSWORD=secrets.token_urlsafe(32), OPS_FIXTURE_DIR=str(directory / "objects"))
         for actor in ("LOGIN","SECOND","ADMIN","OTHER_ADMIN","LOAD0","LOAD1","LOAD2","LOAD3","LOAD4"):
             self.env[f"AUTH_TEST_{actor}_EMAIL"] = secrets.token_hex(12)+"@example.invalid"
@@ -472,24 +478,25 @@ def load(f,durations):
         cpu=[]
         metrics=[]
         engine_before=engine_status(f)
+        stopped=Event()
         started=time.monotonic()
         deadline=started+duration
 
         def public():
-            while time.monotonic()<deadline:
+            while not stopped.is_set() and time.monotonic()<deadline:
                 start=time.monotonic()
                 read.call("/api/sake/list?fd=Ops&size=8")
                 events["public"].append((time.monotonic()-start)*1000)
                 start=time.monotonic()
                 read.call("/api/sake/1")
                 events["public_detail"].append((time.monotonic()-start)*1000)
-                time.sleep(gap)
+                stopped.wait(gap)
 
         def writes():
             nonlocal write_counter
             next_write=started
             writes_left=8 if label=="mixed" and duration>=60 else 1
-            while time.monotonic()<deadline:
+            while not stopped.is_set() and time.monotonic()<deadline:
                 if writes_left and time.monotonic()>=next_write:
                     writes_left-=1
                     write_counter+=1
@@ -518,11 +525,11 @@ def load(f,durations):
                 start=time.monotonic()
                 admin.call("/api/admin/ops-candidates?type=OPS_SYNTHETIC")
                 events["recommend_candidates"].append((time.monotonic()-start)*1000)
-                time.sleep(gap*2)
+                stopped.wait(gap*2)
 
         def guide():
             nonlocal guide_counter
-            while time.monotonic()<deadline:
+            while not stopped.is_set() and time.monotonic()<deadline:
                 guide_counter+=1
                 variant=guide_counter%5
                 key=900001
@@ -540,10 +547,10 @@ def load(f,durations):
                 events["v9_wait"].append(wait)
                 events["v9_hold"].append(held)
                 events["retry"].append(retries)
-                time.sleep(gap)
+                stopped.wait(gap)
 
         def sample():
-            while time.monotonic()<deadline:
+            while not stopped.is_set() and time.monotonic()<deadline:
                 current = f.sql("""
                     SELECT COUNT(*),COALESCE(MAX(GREATEST(0,TIMESTAMPDIFF(MICROSECOND,due_at,UTC_TIMESTAMP(6)))),0)
                     FROM SUBMISSION_IMAGE_APPROVAL_JOB WHERE active_submission IS NOT NULL
@@ -553,12 +560,15 @@ def load(f,durations):
                                                   "-o","pid=,rss=,cputimes="],text=True)
                 cpu.append([line.split() for line in processes.splitlines()])
                 metrics.append(metrics_client.call("/api/admin/ops-metrics"))
-                time.sleep(min(5,max(0,deadline-time.monotonic())))
+                stopped.wait(min(5,max(0,deadline-time.monotonic())))
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             tasks=[pool.submit(fn) for fn in (public,writes,guide,sample)]
-            for task in tasks:
-                task.result()
+            try:
+                for task in as_completed(tasks):
+                    task.result()
+            finally:
+                stopped.set()
         elapsed=time.monotonic()-started
         counts={name:len(values) for name,values in events.items() if not name.startswith("v9_") and name not in ("retry","wait_completion")}
         engine_after=engine_status(f)
