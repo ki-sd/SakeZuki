@@ -19,6 +19,8 @@
 
 목록 SQL은 기존 LIMIT 파생 테이블의 행과 순서를 유지한다. 양조장·브랜드 PK 조인과 최신 작업 ID 탐색은 최대 한 페이지와 다음 페이지 확인 행에 적용한다. 리비전 표시는 이미 읽는 리비전 목록에서 조인하며 승인 영수증은 APPROVED 상세의 PK 한 건을 읽는다. V9 카탈로그 잠금, V14 임대·세대, V1–V14 및 사용자 API 계약을 유지한다.
 
+격리 MySQL에서 합성 제보 200건으로 기존과 변경 후 51행의 ID·정렬이 같은 것을 확인했다. `EXPLAIN ANALYZE`에서 양조장과 브랜드는 LIMIT 바깥에서 PRIMARY 단건 조회를 사용했다. 동일 JDBC 환경에서 전체 결과를 25회 읽은 중앙값은 기존 1.146 ms, 관계 표시 포함 1.566 ms였다. 측정은 이 합성 페이지의 조회 비용이며 운영 부하와 특정 제보에 이력이 몰린 경우의 MAX 비용은 별도 검증 대상이다.
+
 ## 권한과 응답 수명
 
 JWT의 관리자 역할을 먼저 확인하고 backend 현재 상태 검증이 성공한 세대만 화면을 마운트한다. 관리자 영역 전용 query cache는 권한 오류·경로 종료·계정 변경 때 취소·폐기한다. Axios가 요청과 응답의 원래 회원과 세대를 검증한다. 다른 탭의 명시적 계정 변경 알림에는 역할·회원 번호·토큰이 없다. 앱 외부에서 쿠키를 바꾼 경우 기존 refresh 후보 검증을 적용한다. 권한 확인은 관리자 영역에서 15초 간격과 페이지 초점 복귀 때 수행한다. 미리보기 요청은 직접 취소하며 Blob 주소는 전환·해제 시 폐기한다.
@@ -29,4 +31,4 @@ JWT의 관리자 역할을 먼저 확인하고 backend 현재 상태 검증이 �
 
 Cloud에서는 `source /workspace/sakezuki-dev/activate.sh`를 적용한다. `frontend`의 `npm ci`, `npm run test:auth`, `npx tsc --noEmit`, `npm run lint`, `npm audit --audit-level=low`, `npm run build`를 사용한다. `python3 scripts/test_auth_integration.py --e2e`는 MySQL, 실제 Spring·Next 프록시·Chromium과 합성 계정을 기동한다. `admin-review.spec.ts`는 실제 작업과 원장을 쓰고 장애 주입은 격리 서버의 Fake Delivery와 Playwright 응답 지연으로 수행한다. E2E 전용 Spring 클래스는 운영 JAR 밖에 있으며 미리보기·승인 캡처는 합성 첨부만 사용한다. `tools`의 `bash ./gradlew --no-daemon :image-core:cleanTest cleanTest test`, `backend`의 `bash ./gradlew --no-daemon bootJar`, 루트의 `python3 scripts/test_public_containers.py`를 별도로 실행한다.
 
-검증 개수·정확한 HEAD·원격 CI는 PR에 남긴다. 독립 QA는 실제 401과 지연된 200·202 순서, 승인 원장·권리·감사 숫자, 역할 철회 동안 Blob·polling 처리, 복수 관리자 stale 확인과 상태 새로고침을 집중 검증한다. 운영 활성화 전에는 기존 추천 SQL, 구버전 Tools 제어, V9 잠금과 V14 Worker 운영·자격증명 최소화 조건을 검토한다. 실제 R2·OCI 및 운영 DB는 별도 검증 범위다.
+검증 개수·정확한 HEAD·원격 CI는 [PR #21](https://github.com/ki-sd/SakeZuki/pull/21)에 남긴다. 독립 QA는 실제 401과 지연된 200·202 순서, 승인 원장·권리·감사 숫자, 역할 철회 동안 Blob·polling 처리, 복수 관리자 stale 확인과 상태 새로고침을 집중 검증한다. 운영 활성화 전에는 기존 추천 SQL, 구버전 Tools 제어, V9 잠금과 V14 Worker 운영·자격증명 최소화 조건을 검토한다. 실제 R2·OCI 및 운영 DB는 별도 검증 범위다.

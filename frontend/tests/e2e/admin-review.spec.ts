@@ -88,6 +88,8 @@ test("admin authorization, immutable edits, member revision and text-only approv
     await login(page, "ADMIN", path);
     await expect(heading(page, "사케 제보 검수")).toBeVisible();
     await expect(page.getByRole("link", { name: "관리자 텍스트 승인", exact: true })).toBeVisible();
+    await assertViewport(page, 320);
+    await assertViewport(page, 1280);
     await page.screenshot({ path: info.outputPath("admin-queue.png"), fullPage: true });
     await page.getByRole("link", { name: "관리자 텍스트 승인", exact: true }).click();
     await expect(heading(page, "리비전 1 검토")).toBeVisible();
@@ -289,15 +291,36 @@ test("shared cookie change discards a delayed image and current DB role revocati
     } finally { release(); }
 
     await page.unrouteAll();
-    await login(page, "OTHER_ADMIN", route);
-    await button(page, "비공개 이미지 미리보기").click();
-    const blob = await page.getByAltText("관리자용 비공개 제보 이미지").getAttribute("src");
-    expect(blob).toMatch(/^blob:/);
-    const headers = await bearer(request, "OTHER_ADMIN");
-    expect((await request.post("/api/admin/e2e-revoke", { headers })).status()).toBe(204);
-    await expect(page.getByRole("alert").filter({ hasText: "현재 계정에 이 작업의 관리자 권한이 없습니다." })).toBeVisible({ timeout: 20000 });
-    await expect(page.getByAltText("관리자용 비공개 제보 이미지")).toHaveCount(0);
-    expect(await page.evaluate(async url => {
-        try { await fetch(url!); return false; } catch { return true; }
-    }, blob)).toBe(true);
+    const toggle = async (fail: boolean) => {
+        const admin = await bearer(request, "ADMIN");
+        expect((await request.post("/api/admin/e2e-delivery", { params: { fail }, headers: admin })).status()).toBe(204);
+    };
+    await toggle(true);
+    try {
+        await login(page, "OTHER_ADMIN", route);
+        await prepareApproval(page, true);
+        await button(page, "검수 작업 확정").click();
+        await expect(page.getByText("DELIVERY_PUT_IO", { exact: true })).toBeVisible({ timeout: 15000 });
+        await button(page, "비공개 이미지 미리보기").click();
+        const image = page.getByAltText("관리자용 비공개 제보 이미지");
+        await expect(image).toHaveAttribute("src", /^blob:/);
+        const blob = await image.getAttribute("src");
+        let polls = 0;
+        page.on("request", outgoing => {
+            if (outgoing.method() === "GET" && new URL(outgoing.url()).pathname.startsWith(api + "/" + fixture.id + "/approval-job/")) polls++;
+        });
+        await expect.poll(() => polls, { timeout: 12000 }).toBeGreaterThan(0);
+        const headers = await bearer(request, "OTHER_ADMIN");
+        expect((await request.post("/api/admin/e2e-revoke", { headers })).status()).toBe(204);
+        await expect(page.getByRole("alert").filter({ hasText: "현재 계정에 이 작업의 관리자 권한이 없습니다." })).toBeVisible({ timeout: 20000 });
+        await expect(image).toHaveCount(0);
+        expect(await page.evaluate(async url => {
+            try { await fetch(url!); return false; } catch { return true; }
+        }, blob)).toBe(true);
+        const afterDenial = polls;
+        // Advance the page clock across another job interval. The private query has been unmounted.
+        await page.clock.install();
+        await page.clock.fastForward(6000);
+        expect(polls).toBe(afterDenial);
+    } finally { await toggle(false); }
 });

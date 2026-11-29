@@ -51,12 +51,12 @@ export default function ReviewList() {
             <ul className="divide-y divide-stone-200" aria-label="검수 제보 목록">
                 {result.data.items.map(item => <li key={item.id} className="grid min-w-0 gap-2 py-3 text-sm first:pt-0 last:pb-0 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.1fr)_minmax(0,1fr)]">
                     <div className="min-w-0 space-y-1 break-words">
-                        <Link href={`${adminPath}/${item.id}`} className="font-semibold underline underline-offset-4">{item.nameKo || item.nameJa || "이름 없음"}</Link>
-                        {item.nameKo && item.nameJa && <p>{item.nameJa}</p>}
+                        <Link href={`${adminPath}/${item.id}`} className="line-clamp-2 font-semibold underline underline-offset-4">{item.nameKo || item.nameJa || "이름 없음"}</Link>
+                        {item.nameKo && item.nameJa && <p className="line-clamp-2">{item.nameJa}</p>}
                         <p className="break-all font-mono text-xs text-stone-600">{item.id}</p>
                     </div>
                     <div className="min-w-0 space-y-1 break-words">
-                        <p>양조장 {relationName(item.brewery)}</p><p>브랜드 {relationName(item.brand)}</p>
+                        <p className="line-clamp-2">양조장 {relationName(item.brewery)}</p><p className="line-clamp-2">브랜드 {relationName(item.brand)}</p>
                         <p className="text-stone-600">회원 #{item.owner} · 리비전 {item.revision} · {item.hasAttachment ? "이미지 첨부" : "첨부 없음"}</p>
                     </div>
                     <div className="space-y-1">

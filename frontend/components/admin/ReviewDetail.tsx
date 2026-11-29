@@ -180,6 +180,12 @@ function DetailWorkspace({ detail, commit, stored, busy, clear }: {
             <p className="break-all font-mono text-xs">{submission.id}</p>
             <p>{reviewLabels[submission.status]}{summary?.active && " · 승인 진행 중"} · 회원 #{submission.owner} · 버전 {submission.version}</p>
             <p className="text-sm">등록 {submissionDate(submission.createdAt)} · 수정 {submissionDate(submission.updatedAt)}</p>
+            <nav aria-label="검수 상세 이동" className="flex flex-wrap gap-x-4 gap-y-2 pt-2 text-sm underline underline-offset-4">
+                <Link href="#revision-title">리비전 검토</Link>
+                {summary && <Link href="#job-title">승격 작업</Link>}
+                {actions.edit && <Link href="#actions">검수 처리</Link>}
+                {approval && <Link href="#receipt">승인 영수증</Link>}
+            </nav>
         </header>
         {submission.status === "APPROVED" && !approval && <p role="alert" className="ui-state">최종 승인 영수증을 확인할 수 없습니다.</p>}
         {approval && <section className="ui-panel space-y-2 p-4 sm:p-6" aria-labelledby="receipt">
