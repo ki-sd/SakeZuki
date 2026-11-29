@@ -28,6 +28,10 @@ QA에서 이미지 업로드가 201 대신 503을 반환한 테스트 2건을 �
 - `scripts/test_auth_integration.py`는 이번 실행만의 Docker 프로젝트를 생성한다. Linux는 직접 실행한 명령의 세션 그룹을 TERM 후 필요하면 KILL로 닫으며, Windows는 전용 Job Object에 등록한 런처가 자식 실행을 시작한다. `python3 scripts/test_auth_harness_cleanup.py`로 부모 성공·오류 후 고아, 제한 시간, SIGTERM, 관련 없는 소켓 보존을 확인한다. 독립 QA에서도 시스템 전체 `pkill` 및 이름 패턴 Docker 삭제 대신 이 하네스와 출력된 정확한 실행 프로젝트만 사용한다.
 - MySQL 8.4 엔트리포인트의 임시 서버는 `--skip-networking`으로 실행된다. Unix 소켓만 검사하면 임시 서버와 재시작 구간을 구분하지 못한다. Compose에서 테스트 계정·스키마의 TCP SELECT를 확인하고 호스트 3308에서 실제 MySQL 핸드셰이크를 제한 시간 안에 확인한다. Playwright 시작 전에 Next 개발 서버의 `/login`과 `/account`를 HTTP로 준비한다. 기존 브라우저 URL 단언을 유지한다.
 
+## 실행 중 확인한 테스트 결함
+
+첫 구현 확인에서는 Spring의 repository 프록시를 Mockito spy로 감싼 테스트 두 개가 설정 단계에서 실패했다. 실제 JdbcClient를 호출하는 별도 테스트 repository에 latch를 두어 SQL과 permit의 순서를 제어한다. 첫 Chromium 전체 실행에서는 새 JPEG 검수 사례와 기존 사용자 제보 사례가 같은 일일 쿼터를 소비하여 기존 테스트 1건이 429를 받았다. JPEG 표본의 소유자를 다른 격리 계정으로 분리했다. 운영 쿼터와 기존 201 단언을 유지한다.
+
 ## 독립 재검증
 
 격리 루트에서 `python3 scripts/test_auth_integration.py --e2e`를 단독 실행한다. R1.2, 동일 쿼리 키의 포커스 복귀, 늦은 204와 계정 전환을 우선 본다. 별도 JVM 경쟁과 만기 처리, 250ms 빈 조회와 실제 저장소 점유 시 기존 503, UNCERTAIN 키 재사용과 종료 작업을 교차 확인한다. 종료 후 3308·8081·3001 재사용과 실행 프로젝트의 제거를 확인한다. 실제 R2, OCI ARM64, 운영 Worker 활성화, 추천 SQL 및 구버전 Tools 운영 통제는 별도 과제다. 수정 HEAD의 Antigravity 판정과 main 병합은 대기 상태다.

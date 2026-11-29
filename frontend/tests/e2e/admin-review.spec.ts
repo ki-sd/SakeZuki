@@ -314,8 +314,11 @@ test("actual permission recheck never opens private queries before a current 204
         await route.fulfill({ response }).catch(() => {});
     });
     let privateReads = 0;
+    let accessRequests = 0;
     page.on("request", outgoing => {
-        if (new URL(outgoing.url()).pathname.startsWith(api + "/" + fixture.id)) privateReads++;
+        const pathname = new URL(outgoing.url()).pathname;
+        if (pathname.startsWith(api + "/" + fixture.id)) privateReads++;
+        if (pathname === api + "/access") accessRequests++;
     });
     const check = button(page, "관리자 권한 다시 확인");
     const accessError = page.getByRole("alert").filter({ hasText: "현재 계정에 이 작업의 관리자 권한이 없습니다." });
@@ -357,6 +360,7 @@ test("actual permission recheck never opens private queries before a current 204
         await forbidden;
         await expect(accessError).toBeVisible();
         const deniedReads = privateReads;
+        const beforeRecheck = accessRequests;
         const denied = hold(403);
         await check.evaluate((node: HTMLButtonElement) => { node.click(); node.click(); });
         const start = await denied.started;
@@ -364,6 +368,7 @@ test("actual permission recheck never opens private queries before a current 204
         await new Promise(resolve => setTimeout(resolve, 750));
         expect(Date.now() - start).toBeGreaterThanOrEqual(700);
         expect(privateReads).toBe(deniedReads);
+        expect(accessRequests).toBe(beforeRecheck + 1);
         await expect(detail).toHaveCount(0);
         await expect(check).toHaveCount(0);
         denied.release();
@@ -399,7 +404,7 @@ test("actual permission recheck never opens private queries before a current 204
 
 test("preview format errors and resolved approval warnings follow the current UI state", async ({ page, request }) => {
     test.setTimeout(85000);
-    const fixture = await create(request, "관리자 미리보기 경계", "jpeg");
+    const fixture = await create(request, "관리자 미리보기 경계", "jpeg", "OTHER_ADMIN");
     await page.addInitScript(() => {
         const create = URL.createObjectURL;
         URL.createObjectURL = function(blob) {
