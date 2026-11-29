@@ -73,66 +73,86 @@ async function assertViewport(page: Page, width: number) {
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
 
-test("admin authorization, immutable edits, member revision and text-only approval against Spring and MySQL", async ({ page, request }, info) => {
+test("admin authorization, immutable edits, member revision and text-only approval against Spring and MySQL", async ({ page, browser, baseURL }, info) => {
     test.setTimeout(95000);
-    const fixture = await create(request, "관리자 텍스트 승인", false);
-    const url = path + "/" + fixture.id;
-    let detailRequests = 0;
-    page.on("request", outgoing => { if (new URL(outgoing.url()).pathname === api + "/" + fixture.id) detailRequests++; });
-    await page.goto(url);
-    await expect(page.getByText("관리자 화면은 로그인이 필요합니다.")).toBeVisible();
-    await login(page, "LOGIN", url);
-    await expect(page.getByRole("alert").filter({ hasText: "관리자 권한이 필요합니다." })).toBeVisible();
-    expect(detailRequests).toBe(0);
+    const member = await browser.newPage({ baseURL });
+    try {
+        await login(member, "LOGIN", "/account/submissions/new");
+        await member.getByLabel("사케 일본어 이름 (필수)").fill("管理検証酒 관리자 텍스트 승인");
+        await member.getByLabel("사케 한국어 이름 (필수)").fill("관리자 텍스트 승인");
+        await member.getByLabel("새 양조장 제안").check();
+        await member.getByLabel("양조장 일본어 이름 (필수)").fill("合成管理醸造社");
+        await member.getByLabel("양조장 한국어 이름 (필수)").fill("합성 검수 양조장");
+        await member.getByText("상품 세부 정보 (선택)", { exact: true }).click();
+        await member.getByLabel("용량 (ml)").fill("720");
+        await button(member, "제보 제출").click();
+        await expect(member).toHaveURL(/\/account\/submissions\/[0-9a-f-]{36}$/);
+        const memberPath = new URL(member.url()).pathname;
+        const id = memberPath.split("/").at(-1)!;
+        const url = path + "/" + id;
+        let detailRequests = 0;
+        page.on("request", outgoing => { if (new URL(outgoing.url()).pathname === api + "/" + id) detailRequests++; });
+        await page.goto(url);
+        await expect(page.getByText("관리자 화면은 로그인이 필요합니다.")).toBeVisible();
+        await login(page, "LOGIN", url);
+        await expect(page.getByRole("alert").filter({ hasText: "관리자 권한이 필요합니다." })).toBeVisible();
+        expect(detailRequests).toBe(0);
 
-    await login(page, "ADMIN", path);
-    await expect(heading(page, "사케 제보 검수")).toBeVisible();
-    await expect(page.getByRole("link", { name: "관리자 텍스트 승인", exact: true })).toBeVisible();
-    await assertViewport(page, 320);
-    await assertViewport(page, 1280);
-    await page.screenshot({ path: info.outputPath("admin-queue.png"), fullPage: true });
-    await page.getByRole("link", { name: "관리자 텍스트 승인", exact: true }).click();
-    await expect(heading(page, "리비전 1 검토")).toBeVisible();
-    for (const width of [320, 390, 768, 1280, 1440]) await assertViewport(page, width);
+        await login(page, "ADMIN", path);
+        await expect(heading(page, "사케 제보 검수")).toBeVisible();
+        await expect(page.getByRole("link", { name: "관리자 텍스트 승인", exact: true })).toBeVisible();
+        await assertViewport(page, 320);
+        await assertViewport(page, 1280);
+        await page.screenshot({ path: info.outputPath("admin-queue.png"), fullPage: true });
+        await page.getByRole("link", { name: "관리자 텍스트 승인", exact: true }).click();
+        await expect(heading(page, "리비전 1 검토")).toBeVisible();
+        for (const width of [320, 390, 768, 1280, 1440]) await assertViewport(page, width);
 
-    await button(page, "관리자 리비전 수정").click();
-    await page.getByLabel("사케 한국어 이름 (필수)").fill("관리자 텍스트 수정");
-    await page.getByLabel("관리자 수정 사유").fill("표기를 정리했습니다.");
-    await button(page, "관리자 리비전 확인").click();
-    await button(page, "검수 작업 확정").click();
-    await expect(heading(page, "리비전 2 검토")).toBeVisible();
-    await expect(page.getByText("이전 · 관리자 텍스트 승인")).toBeVisible();
-    await button(page, "보완 요청").click();
-    await page.getByLabel("처리 사유").fill("용량을 확인해 주세요.");
-    await button(page, "확인 화면 열기").click();
-    await button(page, "검수 작업 확정").click();
-    await expect(button(page, "보완 요청")).toHaveCount(0);
+        await button(page, "관리자 리비전 수정").click();
+        await page.getByLabel("사케 한국어 이름 (필수)").fill("관리자 텍스트 수정");
+        await page.getByLabel("관리자 수정 사유").fill("표기를 정리했습니다.");
+        await button(page, "관리자 리비전 확인").click();
+        await button(page, "검수 작업 확정").click();
+        await expect(heading(page, "리비전 2 검토")).toBeVisible();
+        await expect(page.getByText("이전 · 관리자 텍스트 승인")).toBeVisible();
+        await button(page, "보완 요청").click();
+        await page.getByLabel("처리 사유").fill("용량을 확인해 주세요.");
+        await button(page, "확인 화면 열기").click();
+        await button(page, "검수 작업 확정").click();
+        await expect(button(page, "보완 요청")).toHaveCount(0);
 
-    const member = await bearer(request, "LOGIN");
-    const revision = await request.post(`/api/user/sake-submissions/${fixture.id}/revisions`, {
-        headers: member, data: { expectedVersion: 2, data: { ...fixture.data, capacityMl: 750 } },
-    });
-    expect(revision.status()).toBe(201);
-    await page.reload();
-    await expect(heading(page, "리비전 3 검토")).toBeVisible();
-    await prepareApproval(page, false);
-    await assertViewport(page, 320);
-    await page.screenshot({ path: info.outputPath("admin-confirmation-mobile.png"), fullPage: true });
-    const writes: { key?: string; body: string | null }[] = [];
-    await page.route(`**${api}/${fixture.id}/approvals`, async intercepted => {
-        writes.push({ key: intercepted.request().headers()["idempotency-key"], body: intercepted.request().postData() });
-        if (writes.length === 1) await intercepted.abort();
-        else await intercepted.continue();
-    });
-    await button(page, "검수 작업 확정").click();
-    await expect(page.getByText("이전 응답이 확정되지 않았습니다.", { exact: false })).toBeVisible();
-    await button(page, "같은 요청 다시 확인").click();
-    await expect(heading(page, "승인 영수증")).toBeVisible();
-    expect(writes[0].key).toBeTruthy();
-    expect(writes).toEqual([writes[0],writes[0]]);
-    await expect(page.getByRole("link", { name: /공개 상품 #/ })).toHaveAttribute("href", /^\/sake\/\d+$/);
-    await page.getByRole("link", { name: /공개 상품 #/ }).click();
-    await expect(heading(page, "관리자 텍스트 승인")).toBeVisible();
+        await member.goto(memberPath);
+        await expect(member.getByText("용량을 확인해 주세요.", { exact: true })).toBeVisible();
+        await button(member, "보완하기").click();
+        await member.getByLabel("사케 한국어 이름 (필수)").fill("관리자 텍스트 승인");
+        await member.getByText("상품 세부 정보 (선택)", { exact: true }).click();
+        await member.getByLabel("용량 (ml)").fill("750");
+        const revised = member.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/${id}/revisions`) && response.status() === 201);
+        await button(member, "보완 제출").click();
+        await revised;
+        await page.reload();
+        await expect(heading(page, "리비전 3 검토")).toBeVisible();
+        await prepareApproval(page, false);
+        await assertViewport(page, 320);
+        await page.screenshot({ path: info.outputPath("admin-confirmation-mobile.png"), fullPage: true });
+        const writes: { key?: string; body: string | null }[] = [];
+        await page.route(`**${api}/${id}/approvals`, async intercepted => {
+            writes.push({ key: intercepted.request().headers()["idempotency-key"], body: intercepted.request().postData() });
+            if (writes.length === 1) await intercepted.abort();
+            else await intercepted.continue();
+        });
+        await button(page, "검수 작업 확정").click();
+        await expect(page.getByText("이전 응답이 확정되지 않았습니다.", { exact: false })).toBeVisible();
+        await button(page, "같은 요청 다시 확인").click();
+        await expect(heading(page, "승인 영수증")).toBeVisible();
+        expect(writes[0].key).toBeTruthy();
+        expect(writes).toEqual([writes[0],writes[0]]);
+        await expect(page.getByRole("link", { name: /공개 상품 #/ })).toHaveAttribute("href", /^\/sake\/\d+$/);
+        await page.getByRole("link", { name: /공개 상품 #/ }).click();
+        await expect(heading(page, "관리자 텍스트 승인")).toBeVisible();
+    } finally {
+        await member.close();
+    }
 });
 
 test("real image approval, storage failure, retry and public image rendering", async ({ page, request }, info) => {
