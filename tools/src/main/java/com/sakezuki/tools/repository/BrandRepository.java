@@ -23,7 +23,8 @@ public class BrandRepository {
             BrandData brand,
             long breweryNo
     ) throws SQLException {
-        return GuideCatalogSource.BRAND.save(conn, brand.getSourceId(), () -> saveLegacy(brand, breweryNo));
+        return GuideCatalogSource.BRAND.save(conn, brand.getSourceId(),
+                new GuideCatalogSource.Draft(brand.getNameJa(), breweryNo, null), () -> saveLegacy(brand, breweryNo));
     }
 
     private long saveLegacy(

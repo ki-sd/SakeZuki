@@ -22,7 +22,8 @@ public class BreweryRepository {
     public long save(
             BreweryData brewery
     ) throws SQLException {
-        return GuideCatalogSource.BREWERY.save(conn, brewery.getSourceId(), () -> saveLegacy(brewery));
+        return GuideCatalogSource.BREWERY.save(conn, brewery.getSourceId(),
+                new GuideCatalogSource.Draft(brewery.getNameJa(), null, null), () -> saveLegacy(brewery));
     }
 
     private long saveLegacy(

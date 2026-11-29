@@ -106,14 +106,6 @@ public class SakeImageUpdater {
     }
 
     public static void main(String[] args) {
-        System.setOut(
-                new PrintStream(
-                        System.out,
-                        true,
-                        StandardCharsets.UTF_8
-                )
-        );
-        SakeImageUpdater updater=new SakeImageUpdater();
-        updater.run();
+        throw new IllegalStateException("Legacy batch disabled: it does not implement the V9 catalog write contract.");
     }
 }

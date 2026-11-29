@@ -26,16 +26,21 @@ public class SakeRepository {
             long breweryNo,
             long brandNo
     ) throws SQLException {
+        return save(sake, breweryNo, Long.valueOf(brandNo));
+    }
+
+    public long save(SakeData sake, long breweryNo, Long brandNo) throws SQLException {
         if (sake.getSourceId() == null || sake.getSourceId() <= 0) {
             throw new SQLException("SAKE_GUIDE source ID is required");
         }
-        return GuideCatalogSource.SAKE.save(conn, sake.getSourceId().toString(), () -> saveLegacy(sake, breweryNo, brandNo));
+        return GuideCatalogSource.SAKE.save(conn, sake.getSourceId().toString(),
+                new GuideCatalogSource.Draft(sake.getNameJa(), breweryNo, brandNo), () -> saveLegacy(sake, breweryNo, brandNo));
     }
 
     private long saveLegacy(
             SakeData sake,
             long breweryNo,
-            long brandNo
+            Long brandNo
     ) throws SQLException {
 
         String sql = """
@@ -89,10 +94,7 @@ public class SakeRepository {
                     breweryNo
             );
 
-            ps.setLong(
-                    3,
-                    brandNo
-            );
+            ps.setObject(3, brandNo, java.sql.Types.BIGINT);
 
             ps.setString(
                     4,

@@ -5,7 +5,9 @@ import com.sakezuki.backend.security.CustomUserDetails;
 import com.sakezuki.backend.security.jwt.JwtTokenProvider;
 import com.sakezuki.imagecore.ImageStorage;
 import com.sakezuki.imagecore.ImageTransform;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -73,6 +75,19 @@ class UgcMySqlTests {
     @Autowired PlatformTransactionManager manager;
     @Autowired com.sakezuki.backend.recommend.mapper.RecommendMapper recommendations;
     private final HttpClient http = HttpClient.newHttpClient();
+    private final Set<String> imageApprovalFixtures = new HashSet<>();
+
+    @AfterEach
+    void releaseFixtureJobs() {
+        for (String submission : imageApprovalFixtures) {
+            db.update("""
+                    UPDATE SUBMISSION_IMAGE_APPROVAL_JOB
+                    SET state='CANCELLED', due_at=NULL, generation=generation+1,
+                        cancelled_by=actor_no, failure_code='FIXTURE_CLEANUP'
+                    WHERE active_submission=?
+                    """, submission);
+        }
+    }
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
@@ -1335,6 +1350,53 @@ class UgcMySqlTests {
     }
 
     @Test
+    void recommendationCandidatesKeepNullZeroRangePrecisionAndStableTies() throws Exception {
+        var admin = member("ROLE_ADMIN");
+        String type = "合成比較型"+UUID.randomUUID();
+        var expected = new ArrayList<Long>();
+        for (String kind : List.of("empty","zero","range","range")) {
+            var draft = catalogDraft("推薦比較");
+            draft.put("designation",type);
+            for (String field : List.of("sakeMeter","acidity","polishingPercent","alcoholPercent")) draft.remove(field);
+            if (kind.equals("empty")) {
+                draft.put("brewery",proposed("無銘蔵"+UUID.randomUUID(),"무브랜드 양조장"));
+            } else {
+                long brand = db.queryForObject("SELECT MIN(no) FROM BRAND WHERE brewery_no=1",Long.class);
+                draft.put("brand",Map.of("existingNo",brand));
+                if (kind.equals("zero")) {
+                    draft.put("sakeMeter", Map.of("min",0));
+                } else {
+                    draft.put("sakeMeter", Map.of("min",new java.math.BigDecimal("-999.123"),"max",-950));
+                    draft.put("acidity", Map.of("min",new java.math.BigDecimal("99.123")));
+                    draft.put("polishingPercent", Map.of("min",new java.math.BigDecimal("1.123")));
+                }
+            }
+            var response = approve(admin,submit(member("ROLE_USER"),draft),UUID.randomUUID(),0,1);
+            assertEquals(200,response.statusCode(),string(response));
+            expected.add(node(response).path("sakeNo").longValue());
+        }
+        var condition = new com.sakezuki.backend.recommend.dto.SakeRecommendCondition();
+        condition.setSakeTypes(List.of(type));
+        assertEquals(expected,recommendations.getSakeRecommendCandidates(condition).stream()
+                .filter(candidate -> type.equals(candidate.getSakeType())).map(candidate -> candidate.getNo()).toList());
+        condition.setSakeMeterMin(-999.123);
+        condition.setSakeMeterMax(-999.123);
+        condition.setAcidityMin(99.123);
+        condition.setAcidityMax(99.123);
+        condition.setPolishingRatioMin(1.123);
+        condition.setPolishingRatioMax(1.123);
+        var matches = recommendations.getSakeRecommendCandidates(condition);
+        assertEquals(40,matches.size());
+        assertEquals(expected.subList(2,4),matches.stream().limit(2).map(candidate -> candidate.getNo()).toList());
+        assertNull(db.queryForObject("SELECT sake_meter_min FROM SAKE_RECOMMEND_PROFILE WHERE sake_no=?",
+                java.math.BigDecimal.class,expected.get(0)));
+        assertEquals("0.000",db.queryForObject("SELECT CAST(sake_meter_min AS CHAR) FROM SAKE_RECOMMEND_PROFILE WHERE sake_no=?",
+                String.class,expected.get(1)));
+        assertEquals("-999.123",db.queryForObject("SELECT CAST(sake_meter_min AS CHAR) FROM SAKE_RECOMMEND_PROFILE WHERE sake_no=?",
+                String.class,expected.get(2)));
+    }
+
+    @Test
     void preservesImageHistoryAndRequiresAnExplicitlyImageFreeAdminRevision() throws Exception {
         var owner = member("ROLE_USER");
         var admin = member("ROLE_ADMIN");
@@ -1379,6 +1441,43 @@ class UgcMySqlTests {
         assertEquals(200,approve(admin,differentOwner,UUID.randomUUID(),0,1).statusCode());
         proposedBrand.put("brand",Map.of("existingNo",existingBrand.get("no")));
         assertEquals(422,post(member("ROLE_USER"),ROOT,UUID.randomUUID(),proposedBrand).statusCode());
+    }
+
+    @Test
+    void guideCommitWhileApprovalWaitsPreventsDuplicateAndLeavesNoApprovalArtifacts() throws Exception {
+        var admin = member("ROLE_ADMIN");
+        var draft = catalogDraft("同時案内");
+        String name = ((Map<?,?>) draft.get("sake")).get("ja").toString();
+        String id = submit(member("ROLE_USER"), draft);
+        long guideKey = 9_000_004_021L;
+        var tx = new org.springframework.transaction.support.TransactionTemplate(manager);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var approval = tx.execute(status -> {
+                db.queryForObject("SELECT id FROM GUIDE_CATALOG_WRITE_MUTEX WHERE id=1 FOR UPDATE", Integer.class);
+                db.update("INSERT INTO SAKE(source_id,brewery_no,name_ja) VALUES(?,1,?)", guideKey, name);
+                db.update("""
+                        INSERT INTO SAKE_SOURCE(sake_no,source_system,external_key)
+                        SELECT no,'SAKE_GUIDE',CAST(source_id AS CHAR) FROM SAKE WHERE source_id=?
+                        """, guideKey);
+                var future = pool.submit(() -> approve(admin,id,UUID.randomUUID(),0,1));
+                String waiting = """
+                        SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE DB=DATABASE()
+                          AND ID<>CONNECTION_ID() AND INFO='SELECT id FROM GUIDE_CATALOG_WRITE_MUTEX WHERE id=1 FOR UPDATE'
+                        """;
+                long deadline = System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while (db.queryForObject(waiting,Integer.class)==0 && System.nanoTime()<deadline) {
+                    java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+                }
+                assertEquals(1,db.queryForObject(waiting,Integer.class));
+                return future;
+            });
+            assertNotNull(approval);
+            assertEquals(409,approval.get(10,TimeUnit.SECONDS).statusCode());
+            assertEquals(1,countCatalogName(name));
+            assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM SUBMISSION_APPROVAL WHERE submission_id=?",Integer.class,id));
+            assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM SUBMISSION_EVENT WHERE submission_id=? AND next_status='APPROVED'",
+                    Integer.class,id));
+        }
     }
 
     @Test
@@ -1543,15 +1642,6 @@ class UgcMySqlTests {
         return db.queryForObject("SELECT COUNT(*) FROM SAKE WHERE name_ja=?",Integer.class,name);
     }
 
-    @org.junit.jupiter.api.AfterEach
-    void clearRunnableFixtureJobs() {
-        // Keep history, while isolating global queue polling from a failed test's pending work.
-        db.update("""
-                UPDATE SUBMISSION_IMAGE_APPROVAL_JOB SET state='CANCELLED',generation=generation+1,due_at=NULL,
-                    failure_code='TEST_TEARDOWN',cancelled_by=actor_no WHERE active_submission IS NOT NULL
-                """);
-    }
-
     @Test
     void imageApprovalIsPrivateUntilAtomicPublicationAndReplaysApproval() throws Exception {
         var fixture = newImageApproval();
@@ -1625,10 +1715,12 @@ class UgcMySqlTests {
         assertEquals(403,post(fixture.admin(),approvalPath,fixture.key(),fixture.input()).statusCode());
     }
 
-    @Test
+    @RepeatedTest(10)
     void lostDeliveryPutResponseReusesTheSameBytesAndObjectOnRetry() throws Exception {
         var fixture = newImageApproval();
         long job = enqueue(fixture).path("id").longValue();
+        makeFixtureDue(job);
+        String before = jobTiming(job);
         delivery.afterWrite = () -> { throw new IOException("synthetic lost response"); };
         try {
             imageWorker.runOnce();
@@ -1636,12 +1728,13 @@ class UgcMySqlTests {
             delivery.afterWrite = () -> {};
         }
         var failed = jobView(fixture);
-        assertEquals("RETRYABLE_FAILURE",failed.path("state").asString(),failed.toString());
+        assertEquals("RETRYABLE_FAILURE",failed.path("state").asString(),() -> "Before: "+before+" / After: "+jobTiming(job));
         assertEquals("DELIVERY_PUT_IO",failed.path("failureCode").asString());
         assertEquals(0,countCatalogName(fixture.name()));
         imageWorker.runOnce();
         assertEquals(1,jobView(fixture).path("attempts").intValue());
         assertEquals(200,post(fixture.admin(),jobPath(fixture)+"/"+job+"/retry",null,Map.of()).statusCode());
+        makeFixtureDue(job);
         imageWorker.runOnce();
         var complete = jobView(fixture);
         assertEquals("COMPLETED",complete.path("state").asString(),complete.toString());
@@ -1650,6 +1743,7 @@ class UgcMySqlTests {
         String objectKey = db.queryForObject("SELECT object_key FROM IMAGE_OBJECT WHERE id=?",
                 String.class,complete.path("deliveryObjectId").longValue());
         assertEquals(1,delivery.writes.get(objectKey));
+        System.out.println("Lost PUT fixture: "+before+" -> "+jobTiming(job));
     }
 
     @ParameterizedTest
@@ -2112,11 +2206,38 @@ class UgcMySqlTests {
         assertEquals("CANCELLED",node(history).path("state").asString());
     }
 
+    @RepeatedTest(10)
+    void earlierDueJobCanLeaveTargetPendingWithoutAStorageFailure() throws Exception {
+        var earlier = newImageApproval();
+        var target = newImageApproval();
+        long earlierId = enqueue(earlier).path("id").longValue();
+        long targetId = enqueue(target).path("id").longValue();
+        makeFixtureDue(targetId);
+        db.update("UPDATE SUBMISSION_IMAGE_APPROVAL_JOB SET due_at=UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE WHERE id=?", earlierId);
+        var queue = db.queryForList("""
+                SELECT id,due_at,attempts,generation FROM SUBMISSION_IMAGE_APPROVAL_JOB
+                WHERE id IN (?,?) ORDER BY due_at,id
+                """, earlierId, targetId);
+        assertEquals(earlierId, ((Number) queue.getFirst().get("id")).longValue(), queue.toString());
+
+        imageWorker.runOnce();
+        assertEquals("COMPLETED", jobView(earlier).path("state").asString(), queue.toString());
+        var stillPending = jobView(target);
+        assertEquals("PENDING", stillPending.path("state").asString(), queue.toString());
+        assertEquals(0, stillPending.path("attempts").intValue());
+        assertEquals(0L, db.queryForObject("SELECT generation FROM SUBMISSION_IMAGE_APPROVAL_JOB WHERE id=?", Long.class, targetId));
+
+        imageWorker.runOnce();
+        assertEquals("COMPLETED", jobView(target).path("state").asString(), queue.toString());
+        System.out.println("Ordered fixture: "+queue+" -> "+jobTiming(targetId));
+    }
+
     @ParameterizedTest
     @ValueSource(strings={"STAGING_MISSING","STAGING_DAMAGED","DELIVERY_DAMAGED"})
     void permanentMediaFailureNeedsReviewAndNeverOverwrites(String reason) throws Exception {
         var fixture = newImageApproval();
-        enqueue(fixture);
+        long job = enqueue(fixture).path("id").longValue();
+        makeFixtureDue(job);
         String key = db.queryForObject("SELECT object_key FROM IMAGE_OBJECT WHERE asset_id=? AND storage_area='STAGING'",
                 String.class,fixture.asset());
         var original = staging.objects.get(key);
@@ -2131,10 +2252,85 @@ class UgcMySqlTests {
         int writes = delivery.writeRequests.get();
         imageWorker.runOnce();
         var review = jobView(fixture);
-        assertEquals("REQUIRES_REVIEW",review.path("state").asString(),review.toString());
+        assertEquals("REQUIRES_REVIEW",review.path("state").asString(),() -> jobTiming(job));
         assertEquals(reason,review.path("failureCode").asString());
         assertEquals(writes,delivery.writeRequests.get());
         assertEquals(0,countCatalogName(fixture.name()));
+        System.out.println("Permanent media fixture "+reason+": "+jobTiming(job));
+    }
+
+    @RepeatedTest(9)
+    void repeatsDeliveryDamageInAnIsolatedQueue() throws Exception {
+        permanentMediaFailureNeedsReviewAndNeverOverwrites("DELIVERY_DAMAGED");
+    }
+
+    private void makeFixtureDue(long job) {
+        assertEquals(1,db.update("""
+                UPDATE SUBMISSION_IMAGE_APPROVAL_JOB SET due_at=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND
+                WHERE id=? AND state IN ('PENDING','RETRYABLE_FAILURE')
+                """,job));
+    }
+
+    private String jobTiming(long job) {
+        return db.queryForList("""
+                SELECT j.id,j.state,j.created_at,j.due_at,j.attempts,j.generation,
+                       j.last_attempt_at,UTC_TIMESTAMP(6) AS db_now
+                FROM SUBMISSION_IMAGE_APPROVAL_JOB j
+                WHERE j.id=? OR j.due_at IS NOT NULL ORDER BY j.due_at,j.id LIMIT 16
+                """,job).toString();
+    }
+
+    @Test
+    void futureDueBusyPermitShutdownAndStaleHintLeaveTheRealJobUnclaimed() throws Exception {
+        var fixture = newImageApproval();
+        long job = enqueue(fixture).path("id").longValue();
+        String postpone = "UPDATE SUBMISSION_IMAGE_APPROVAL_JOB SET due_at=UTC_TIMESTAMP(6)+INTERVAL 1 HOUR WHERE id=?";
+        db.update(postpone,job);
+        assertFalse(imageJobs.hasDueWork());
+        imageWorker.runOnce();
+        assertUnclaimed(job);
+
+        makeFixtureDue(job);
+        try (var permit = images.admit()) {
+            assertTrue(imageJobs.hasDueWork());
+            imageWorker.runOnce();
+            assertUnclaimed(job);
+        }
+
+        var closed = new ImageApprovalWorker(imageJobs,imageApprovals,images,manager,true);
+        closed.stopClaiming();
+        closed.runOnce();
+        assertUnclaimed(job);
+
+        var shifted = new ImageApprovalJobs(org.springframework.jdbc.core.simple.JdbcClient.create(db)) {
+            @Override boolean hasDueWork() {
+                String before = jobTiming(job);
+                assertTrue(super.hasDueWork(),before);
+                // Change only the test-owned job between the hint and the authoritative claim.
+                db.update(postpone,job);
+                System.out.println("Due boundary fixture: "+before+" -> "+jobTiming(job));
+                return true;
+            }
+
+            @Override Optional<Job> claim() {
+                var actual = super.claim();
+                assertTrue(actual.isEmpty(),() -> jobTiming(job));
+                return actual;
+            }
+        };
+        new ImageApprovalWorker(shifted,imageApprovals,images,manager,true).runOnce();
+        assertUnclaimed(job);
+        makeFixtureDue(job);
+        imageWorker.runOnce();
+        assertEquals("COMPLETED",jobView(fixture).path("state").asString(),() -> jobTiming(job));
+    }
+
+    private void assertUnclaimed(long job) {
+        var pending = imageJobs.byId(job).orElseThrow();
+        assertEquals(0,pending.attempts(),() -> jobTiming(job));
+        assertEquals(0,pending.generation(),() -> jobTiming(job));
+        assertEquals("PENDING",db.queryForObject(
+                "SELECT state FROM SUBMISSION_IMAGE_APPROVAL_JOB WHERE id=?",String.class,job));
     }
 
     @Test
@@ -2313,6 +2509,7 @@ class UgcMySqlTests {
         var input = Map.<String,Object>of("expectedVersion",0,"revisionNo",1,"reason","합성 제보 승인","identityConfirmed",true,
                 "attachmentId",asset,"rights",Map.of("decision","GRANTED","scope","PUBLIC_WEB","evidence","합성 자료의 공개 근거",
                         "validFrom","2020-01-01T00:00:00Z"));
+        imageApprovalFixtures.add(id);
         return new ImageApprovalFixture(owner,admin,name,id,asset,UUID.randomUUID(),input);
     }
 

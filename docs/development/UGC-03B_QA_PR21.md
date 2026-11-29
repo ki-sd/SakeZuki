@@ -35,3 +35,10 @@ QA에서 이미지 업로드가 201 대신 503을 반환한 테스트 2건을 �
 ## 독립 재검증
 
 격리 루트에서 `python3 scripts/test_auth_integration.py --e2e`를 단독 실행한다. R1.2, 동일 쿼리 키의 포커스 복귀, 늦은 204와 계정 전환을 우선 본다. 별도 JVM 경쟁과 만기 처리, 250ms 빈 조회와 실제 저장소 점유 시 기존 503, UNCERTAIN 키 재사용과 종료 작업을 교차 확인한다. 종료 후 3308·8081·3001 재사용과 실행 프로젝트의 제거를 확인한다. 실제 R2, OCI ARM64, 운영 Worker 활성화, 추천 SQL 및 구버전 Tools 운영 통제는 별도 과제다. 수정 HEAD의 Antigravity 판정과 main 병합은 대기 상태다.
+
+
+## 최종 독립 QA와 병합
+
+사용자 제공 Antigravity 결과는 `7ca8e518c291276352fd666cff34863ec343b791`의 CONDITIONAL PASS였다. P0/P1/P2 제품 결함 0건, Backend 집중 프로브 64/64이며 기존 P2 2건과 P3-1~3을 해결했다. P3-4는 Linux 핵심을 확인했고 Windows는 미실행이었다. 공식 독립 JVM은 3회 243/243 이후 추가 실행에서 DELIVERY_DAMAGED 간헐 실패 1건을 확인했다. 독립 공식 Chromium은 렌더러 크래시와 실행 상한으로 단일 무중단 전체 성공을 확인하지 못했다.
+
+구현 에이전트의 31/31 세 차례와 같은 HEAD의 GitHub Actions 31/31은 독립 실행과 별개 증거다. 사용자 승인 후 원격 main의 `d445948f3372f5878bba62cce0507c16e5d5b23f`로 병합됐다. [PR #21](https://github.com/ki-sd/SakeZuki/pull/21) · [동일 HEAD 원격 CI](https://github.com/ki-sd/SakeZuki/actions/runs/46225966192) · [UGC-04A 격리 개선](UGC-04A_CATALOG_SAFETY.md)

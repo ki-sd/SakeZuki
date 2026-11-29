@@ -10,6 +10,8 @@ COPY settings.gradle .
 COPY src src
 COPY image-core/build.gradle image-core/settings.gradle image-core/
 COPY image-core/src/main image-core/src/main
+COPY catalog-identity/build.gradle catalog-identity/settings.gradle catalog-identity/
+COPY catalog-identity/src/main catalog-identity/src/main
 
 RUN chmod +x gradlew
 RUN ./gradlew bootJar --no-daemon

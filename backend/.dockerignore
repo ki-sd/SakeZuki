@@ -5,3 +5,5 @@ build
 *.log
 image-core/.gradle
 image-core/build
+catalog-identity/.gradle
+catalog-identity/build

@@ -1,14 +1,18 @@
 package com.sakezuki.tools.repository;
 
+import com.sakezuki.catalog.CatalogName;
 import com.sakezuki.tools.model.BrandData;
 import com.sakezuki.tools.model.BreweryData;
 import com.sakezuki.tools.model.SakeData;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -18,6 +22,422 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag("mysql-integration")
 class GuideCatalogMySqlTests {
     private static final long GUIDE_ID = 7_000_000_001L;
+
+    @Test
+    void preflightRejectsRealIndexAndKeyDrift() throws Exception {
+        try (var db = connect(); var guide = role("guide")) {
+            GuideWritePreflight.verify(guide);
+            String drop = "ALTER TABLE SAKE_SOURCE DROP INDEX uq_sake_source_external";
+            String restore = "ALTER TABLE SAKE_SOURCE ADD UNIQUE INDEX uq_sake_source_external(source_system,external_key)";
+            execute(db, "ALTER TABLE SAKE_SOURCE ALTER INDEX uq_sake_source_external INVISIBLE");
+            try {
+                assertThrows(SQLException.class, () -> GuideWritePreflight.verify(guide));
+            } finally {
+                execute(db, "ALTER TABLE SAKE_SOURCE ALTER INDEX uq_sake_source_external VISIBLE");
+            }
+            for (String definition : List.of("", "UNIQUE INDEX uq_sake_source_external(source_system,sake_no)",
+                    "UNIQUE INDEX uq_sake_source_external(external_key,source_system)",
+                    "INDEX uq_sake_source_external(source_system,external_key)",
+                    "UNIQUE INDEX uq_sake_source_external(source_system,external_key(64))")) {
+                execute(db, drop + (definition.isEmpty() ? "" : ", ADD " + definition));
+                try {
+                    assertThrows(SQLException.class, () -> GuideWritePreflight.verify(guide), definition);
+                } finally {
+                    execute(db, definition.isEmpty() ? restore : drop + ", ADD UNIQUE INDEX uq_sake_source_external(source_system,external_key)");
+                }
+            }
+            String legacy = "ALTER TABLE BRAND_SOURCE MODIFY legacy_key VARCHAR(255) COLLATE utf8mb4_0900_ai_ci GENERATED ALWAYS AS (%s) VIRTUAL";
+            execute(db, legacy.formatted("LOWER(external_key)"));
+            try {
+                assertThrows(SQLException.class, () -> GuideWritePreflight.verify(guide));
+            } finally {
+                execute(db, legacy.formatted("external_key"));
+            }
+            db.setAutoCommit(false);
+            try {
+                execute(db, "UPDATE flyway_schema_history SET success=0 WHERE version='14'");
+                assertThrows(SQLException.class, () -> GuideWritePreflight.verify(db));
+                db.rollback();
+                execute(db, "DELETE FROM GUIDE_CATALOG_WRITE_MUTEX WHERE id=1");
+                assertThrows(SQLException.class, () -> GuideWritePreflight.verify(db));
+            } finally {
+                db.rollback();
+                db.setAutoCommit(true);
+            }
+            GuideWritePreflight.verify(guide);
+        }
+    }
+
+    @Test
+    void existingAndNewSakeBothCheckBrandBeforeAnyNameShortcut() throws Exception {
+        try (var db = connect()) {
+            db.setAutoCommit(false);
+            try {
+                long brand = scalar(db, "SELECT MIN(no) FROM BRAND");
+                long brewery = scalar(db, "SELECT brewery_no FROM BRAND WHERE no=" + brand);
+                long other = scalar(db, "SELECT MIN(no) FROM BREWERY WHERE no<>" + brewery);
+                var repository = new SakeRepository(db);
+                var damaged = SakeData.builder().sourceId(GUIDE_ID+940).nameJa("Damaged Brand Sake").build();
+                long record = repository.save(damaged,brewery,brand);
+                execute(db,"UPDATE SAKE SET brewery_no="+other+" WHERE no="+record);
+                assertEquals("BRAND_BREWERY_MISMATCH",assertThrows(GuideReviewRequired.class,
+                        () -> repository.save(damaged,other,brand)).finding().reason());
+                var fresh = SakeData.builder().sourceId(GUIDE_ID+941).nameJa("Fresh Wrong Brand Sake").build();
+                assertEquals("BRAND_BREWERY_MISMATCH",assertThrows(GuideReviewRequired.class,
+                        () -> repository.save(fresh,other,brand)).finding().reason());
+                long brandless = repository.save(fresh,other,null);
+                fresh.setRice("Fixture rice");
+                assertEquals(brandless,repository.save(fresh,other,null));
+                assertEquals(1,scalar(db,"SELECT COUNT(*) FROM SAKE WHERE no="+brandless+" AND brand_no IS NULL AND rice='Fixture rice'"));
+            } finally {
+                db.rollback();
+            }
+        }
+    }
+
+    @Test
+    void exactHistoricalHomonymsSurviveButRenamesCannotJoinOtherIdentities() throws Exception {
+        try (var db = connect()) {
+            db.setAutoCommit(false);
+            try {
+                long brewery = scalar(db,"SELECT MIN(no) FROM BREWERY");
+                long other = scalar(db,"SELECT MIN(no) FROM BREWERY WHERE no<>"+brewery);
+                var repo = new SakeRepository(db);
+                var existing = SakeData.builder().sourceId(GUIDE_ID+950).nameJa("Historical Sake").build();
+                long no = repo.save(existing,brewery,null);
+                execute(db,"INSERT INTO SAKE(source_id,brewery_no,name_ja) VALUES(7000000952,"+brewery+",'Historical Sake')");
+                long historical = scalar(db,"SELECT LAST_INSERT_ID()");
+                var historicalDraft = SakeData.builder().sourceId(7000000952L).nameJa("Historical Sake").build();
+                assertEquals(historical,repo.save(historicalDraft,brewery,null));
+                assertEquals(no,repo.save(existing,brewery,null));
+                assertEquals(1,scalar(db,"SELECT COUNT(*) FROM SAKE_SOURCE WHERE sake_no="+historical+" AND external_key='7000000952'"));
+
+                var different = SakeData.builder().sourceId(GUIDE_ID+956).nameJa("Different Guide Sake").build();
+                long differentNo = repo.save(different,brewery,null);
+                different.setNameJa("Historical Sake");
+                var multiple = assertThrows(GuideReviewRequired.class, () -> repo.save(different,brewery,null)).finding();
+                assertEquals("AMBIGUOUS_NAME",multiple.reason());
+                assertEquals(List.of(no,historical),multiple.candidateNos());
+                assertEquals(1,scalar(db,"SELECT COUNT(*) FROM SAKE WHERE no="+differentNo+" AND name_ja='Different Guide Sake'"));
+
+                execute(db,"INSERT INTO SAKE(brewery_no,name_ja) VALUES("+brewery+",'Approved User Sake')");
+                long approved = scalar(db,"SELECT LAST_INSERT_ID()");
+                execute(db,"INSERT INTO SAKE_SOURCE(sake_no,source_system) VALUES("+approved+",'USER_SUBMISSION')");
+                different.setNameJa("Approved User Sake");
+                assertEquals(List.of(approved),assertThrows(GuideReviewRequired.class,
+                        () -> repo.save(different,brewery,null)).finding().candidateNos());
+
+                for (String rename : List.of("Ｈistorical Sake","Historicál Sake")) {
+                    existing.setNameJa(rename);
+                    assertEquals(List.of(historical),assertThrows(GuideReviewRequired.class,
+                            () -> repo.save(existing,brewery,null)).finding().candidateNos());
+                }
+                execute(db,"INSERT INTO SAKE(brewery_no,name_ja) VALUES("+brewery+",'Keyless Collision')");
+                long keyless = scalar(db,"SELECT LAST_INSERT_ID()");
+                existing.setNameJa("Keyless Collision");
+                assertEquals(List.of(keyless),assertThrows(GuideReviewRequired.class,
+                        () -> repo.save(existing,brewery,null)).finding().candidateNos());
+
+                existing.setNameJa("Revised Unique Sake");
+                assertEquals(no,repo.save(existing,brewery,null));
+                existing.setNameJa("Ｒevised Unique Sake");
+                assertEquals(no,repo.save(existing,brewery,null)); // only its own row matches
+                var distinct = SakeData.builder().sourceId(GUIDE_ID+953).nameJa(existing.getNameJa()).build();
+                assertNotEquals(no,repo.save(distinct,other,null));
+
+                execute(db,"INSERT INTO SAKE_SOURCE(sake_no,source_system) VALUES("+keyless+",'ADMIN')");
+                execute(db,"UPDATE SAKE SET source_id=7000000955 WHERE no="+keyless);
+                var protectedDraft = SakeData.builder().sourceId(7000000955L).nameJa("Keyless Collision").build();
+                assertEquals("EXTERNAL_KEY_PROTECTED_OWNER",assertThrows(GuideReviewRequired.class,
+                        () -> repo.save(protectedDraft,brewery,null)).finding().reason());
+                assertEquals(0,scalar(db,"SELECT COUNT(*) FROM SAKE_SOURCE WHERE sake_no="+keyless+" AND source_system='SAKE_GUIDE'"));
+            } finally {
+                db.rollback();
+            }
+        }
+    }
+
+    @Test
+    void competingRenamesReadTheWinningNameAfterV9Wait() throws Exception {
+        try (var first = connect(); var second = connect(); var observer = connect();
+             var executor = Executors.newSingleThreadExecutor()) {
+            long brewery = scalar(first, "SELECT MIN(no) FROM BREWERY");
+            var a = SakeData.builder().sourceId(GUIDE_ID+960).nameJa("Concurrent Rename First").build();
+            var b = SakeData.builder().sourceId(GUIDE_ID+961).nameJa("Concurrent Rename Second").build();
+            long aNo = new SakeRepository(first).save(a,brewery,null);
+            long bNo = new SakeRepository(second).save(b,brewery,null);
+            try {
+                first.setAutoCommit(false);
+                second.setAutoCommit(false);
+                assertEquals(0,scalar(second,"SELECT COUNT(*) FROM SAKE WHERE name_ja='Concurrent Rename Target'"));
+                a.setNameJa("Concurrent Rename Target");
+                b.setNameJa(a.getNameJa());
+                assertEquals(aNo,new SakeRepository(first).save(a,brewery,null));
+
+                var entered = new CountDownLatch(1);
+                var loser = executor.submit(() -> {
+                    entered.countDown();
+                    return assertThrows(GuideReviewRequired.class, () -> new SakeRepository(second).save(b,brewery,null));
+                });
+                try {
+                    assertTrue(entered.await(5,TimeUnit.SECONDS));
+                    assertThrows(java.util.concurrent.TimeoutException.class, () -> loser.get(150,TimeUnit.MILLISECONDS));
+                    first.commit();
+                } finally {
+                    first.rollback();
+                }
+                var finding = loser.get(10,TimeUnit.SECONDS).finding();
+                assertEquals("NAME_COLLISION",finding.reason());
+                assertEquals(List.of(aNo),finding.candidateNos());
+                assertEquals(1,scalar(observer,"SELECT COUNT(*) FROM SAKE WHERE name_ja='Concurrent Rename Target'"));
+                assertEquals(1,scalar(observer,"SELECT COUNT(*) FROM SAKE WHERE no="+bNo+" AND name_ja='Concurrent Rename Second'"));
+                assertEquals(2,scalar(observer,"SELECT COUNT(*) FROM SAKE_SOURCE WHERE sake_no IN ("+aNo+","+bNo+")"));
+            } finally {
+                first.rollback();
+                second.rollback();
+                execute(observer,"DELETE FROM SAKE_SOURCE WHERE sake_no IN ("+aNo+","+bNo+")");
+                execute(observer,"DELETE FROM SAKE WHERE no IN ("+aNo+","+bNo+")");
+            }
+        }
+    }
+
+    @Test
+    void restrictedRolesAllowOnlyTheirIntendedWork() throws Exception {
+        assertThrows(IllegalArgumentException.class, () -> GuideWritePreflight.requireMode(new String[0]));
+        assertThrows(IllegalArgumentException.class, () -> GuideWritePreflight.requireMode(new String[]{"--read-only"}));
+        assertDoesNotThrow(() -> GuideWritePreflight.requireMode(new String[]{"--write-guide-v1"}));
+        try (var reader = role("reader"); var guide = role("guide"); var backend = role("backend")) {
+            assertTrue(scalar(reader, "SELECT COUNT(*) FROM SAKE") >= 10_337);
+            denied(reader, "INSERT INTO BREWERY(name_ja) VALUES('Role fixture')");
+            denied(reader, "UPDATE SAKE SET name_ja=name_ja WHERE no=1");
+            denied(reader, "DELETE FROM SAKE WHERE no=-1");
+            denied(guide, "SELECT no FROM MEMBER LIMIT 1");
+            denied(guide, "SELECT * FROM CREDIT_LEDGER LIMIT 1");
+            denied(guide, "SELECT * FROM AUTH_REFRESH_TOKEN LIMIT 1");
+            denied(guide, "UPDATE SUBMISSION_APPROVAL SET reason='denied' WHERE sake_no=-1");
+            denied(guide, "DELETE FROM CATALOG_SUBMISSION WHERE version=-1");
+            denied(backend, "CREATE TABLE fixture_backend_ddl(id INT)");
+            denied(guide, "CREATE TABLE fixture_guide_ddl(id INT)");
+            assertEquals(0,scalar(backend,"SELECT COUNT(*) FROM sakezuki_roles_it.IMAGE_CURRENT_PUBLIC_GRANT"));
+            assertEquals(0,scalar(backend,"SELECT COUNT(*) FROM sakezuki_roles_it.UGC_VERIFIED_STAGING"));
+
+            GuideWritePreflight.verify(guide);
+            assertThrows(SQLException.class, () -> GuideWritePreflight.verify(reader));
+            guide.setAutoCommit(false);
+            try {
+                long brewery = new BreweryRepository(guide).save(BreweryData.builder()
+                        .sourceId("RoleFixtureBrewery").nameJa("Role Fixture Brewery").build());
+                long brand = new BrandRepository(guide).save(BrandData.builder()
+                        .sourceId("RoleFixtureBrand").nameJa("Role Fixture Brand").build(), brewery);
+                long sake = new SakeRepository(guide).save(SakeData.builder()
+                        .sourceId(GUIDE_ID + 900).nameJa("Role Fixture Sake").build(), brewery, brand);
+                assertEquals(sake, scalar(guide, "SELECT sake_no FROM SAKE_SOURCE WHERE external_key='7000000901'"));
+            } finally {
+                guide.rollback();
+            }
+        }
+        var locked = assertThrows(SQLException.class, () -> {
+            try (var ignored = role("legacy")) {
+                fail("Locked legacy account connected");
+            }
+        });
+        assertEquals(3118, locked.getErrorCode());
+        var migratorLocked = assertThrows(SQLException.class, () -> {
+            try (var ignored = role("migrator")) {
+                fail("Locked view definer connected");
+            }
+        });
+        assertEquals(3118, migratorLocked.getErrorCode());
+    }
+
+    @Test
+    void reviewReportsNormalizedBreweryCollatedBrandAndAmbiguousSakeWithoutWrites() throws Exception {
+        try (var db = connect()) {
+            db.setAutoCommit(false);
+            try {
+                execute(db, "INSERT INTO BREWERY(name_ja) VALUES('逆順 ＡＢＣ　蔵')");
+                long brewery = scalar(db, "SELECT LAST_INSERT_ID()");
+                execute(db, "INSERT INTO BREWERY_SOURCE(brewery_no,source_system) VALUES("+brewery+",'USER_SUBMISSION')");
+                var b = assertThrows(GuideReviewRequired.class, () -> new BreweryRepository(db).save(
+                        BreweryData.builder().sourceId("ReverseBreweryFixture").nameJa("逆順 abc 蔵").build())).finding();
+                assertEquals("NAME_COLLISION", b.reason());
+                assertEquals("REVIEW_REQUIRED", b.result());
+                assertEquals("SAKE_GUIDE", b.sourceSystem());
+                assertEquals(CatalogName.VERSION, b.policy());
+                assertEquals(List.of(brewery), b.candidateNos());
+
+                execute(db, "INSERT INTO BRAND(brewery_no,name_ja) VALUES("+brewery+",'Reverse Café')");
+                long brand = scalar(db, "SELECT LAST_INSERT_ID()");
+                execute(db, "INSERT INTO BRAND_SOURCE(brand_no,source_system) VALUES("+brand+",'USER_SUBMISSION')");
+                var r = assertThrows(GuideReviewRequired.class, () -> new BrandRepository(db).save(
+                        BrandData.builder().sourceId("ReverseBrandFixture").nameJa("Reverse Cafe").build(), brewery)).finding();
+                assertEquals("NAME_COLLISION", r.reason());
+                assertEquals(List.of(brand), r.candidateNos());
+                assertEquals(brewery, r.breweryNo());
+
+                execute(db, "INSERT INTO SAKE(brewery_no,name_ja) VALUES("+brewery+",'逆順 酒'),("+brewery+",'逆順　酒')");
+                long first = scalar(db, "SELECT LAST_INSERT_ID()");
+                execute(db, "INSERT INTO SAKE_SOURCE(sake_no,source_system) VALUES("+first+",'USER_SUBMISSION')");
+                var s = assertThrows(GuideReviewRequired.class, () -> new SakeRepository(db).save(
+                        SakeData.builder().sourceId(GUIDE_ID+910).nameJa("逆順 酒").build(), brewery, brand)).finding();
+                assertEquals("AMBIGUOUS_NAME", s.reason());
+                assertEquals(List.of(first, first+1), s.candidateNos());
+                assertEquals(brand, s.brandNo());
+                assertEquals(0, scalar(db, "SELECT COUNT(*) FROM SAKE WHERE source_id=7000000911"));
+                assertEquals(0, scalar(db, "SELECT COUNT(*) FROM BRAND WHERE source_id='ReverseBrandFixture'"));
+                assertEquals(0, scalar(db, "SELECT COUNT(*) FROM BREWERY WHERE source_id='ReverseBreweryFixture'"));
+            } finally {
+                db.rollback();
+            }
+        }
+    }
+
+    @Test
+    void guideUsesCurrentCatalogAfterConcurrentSubmissionCommitUnderV9() throws Exception {
+        try (var approving = connect(); var guide = connect(); var observer = connect();
+             var executor = Executors.newSingleThreadExecutor()) {
+            long brewery = scalar(approving, "SELECT MIN(no) FROM BREWERY");
+            long brand = scalar(approving, "SELECT MIN(no) FROM BRAND WHERE brewery_no="+brewery);
+            approving.setAutoCommit(false);
+            guide.setAutoCommit(false);
+            long sake = 0;
+            try {
+                assertEquals(0, scalar(guide, "SELECT COUNT(*) FROM SAKE WHERE name_ja='Reverse Racing Sake'"));
+                scalar(approving, "SELECT id FROM GUIDE_CATALOG_WRITE_MUTEX WHERE id=1 FOR UPDATE");
+                execute(approving, "INSERT INTO SAKE(brewery_no,name_ja) VALUES("+brewery+",'Reverse Racing Sake')");
+                sake = scalar(approving, "SELECT LAST_INSERT_ID()");
+                execute(approving, "INSERT INTO SAKE_SOURCE(sake_no,source_system) VALUES("+sake+",'USER_SUBMISSION')");
+                var started = new CountDownLatch(1);
+                var result = executor.submit(() -> {
+                    started.countDown();
+                    return assertThrows(GuideReviewRequired.class, () -> new SakeRepository(guide).save(
+                            SakeData.builder().sourceId(GUIDE_ID+920).nameJa(" Reverse Racing Sake ").build(), brewery, brand));
+                });
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                assertThrows(java.util.concurrent.TimeoutException.class, () -> result.get(150, TimeUnit.MILLISECONDS));
+                approving.commit();
+                assertEquals(List.of(sake), result.get(10, TimeUnit.SECONDS).finding().candidateNos());
+                assertEquals(0, scalar(observer, "SELECT COUNT(*) FROM SAKE WHERE source_id=7000000921"));
+                assertEquals(1, scalar(observer, "SELECT COUNT(*) FROM SAKE_SOURCE WHERE sake_no="+sake+" AND source_system='USER_SUBMISSION'"));
+            } finally {
+                approving.rollback();
+                guide.rollback();
+                if (sake != 0) {
+                    execute(observer, "DELETE FROM SAKE_SOURCE WHERE sake_no="+sake);
+                    execute(observer, "DELETE FROM SAKE WHERE no="+sake);
+                }
+            }
+        }
+    }
+
+    @Test
+    void sakeNameConflictRollsBackNewParentAndKeepsSubmissionSource() throws Exception {
+        try (var fixture = connect()) {
+            long brewery = scalar(fixture,"SELECT MIN(no) FROM BREWERY");
+            execute(fixture,"INSERT INTO SAKE(brewery_no,name_ja) VALUES("+brewery+",'Rollback Reverse Sake')");
+            long sake = scalar(fixture,"SELECT LAST_INSERT_ID()");
+            try {
+                execute(fixture,"INSERT INTO SAKE_SOURCE(sake_no,source_system) VALUES("+sake+",'USER_SUBMISSION')");
+                var rejected = assertThrows(GuideReviewRequired.class, () ->
+                        CatalogTransaction.run(GuideCatalogMySqlTests::connect, db -> {
+                            long brand = new BrandRepository(db).save(BrandData.builder()
+                                    .sourceId("ReverseRollbackBrand").nameJa("Rollback Reverse Brand").build(),brewery);
+                            new SakeRepository(db).save(SakeData.builder().sourceId(GUIDE_ID+930)
+                                    .nameJa("Rollback Reverse Sake").build(),brewery,brand);
+                        }, attempt -> fail("Permanent conflict retried")));
+                assertEquals(List.of(sake),rejected.finding().candidateNos());
+                assertEquals(0,scalar(fixture,"SELECT COUNT(*) FROM BRAND WHERE source_id='ReverseRollbackBrand'"));
+                assertEquals(0,scalar(fixture,"SELECT COUNT(*) FROM BRAND_SOURCE WHERE external_key='ReverseRollbackBrand'"));
+                assertEquals(0,scalar(fixture,"SELECT COUNT(*) FROM SAKE WHERE source_id=7000000931"));
+                assertEquals(1,scalar(fixture,"SELECT COUNT(*) FROM SAKE_SOURCE WHERE sake_no="+sake+" AND source_system='USER_SUBMISSION'"));
+            } finally {
+                execute(fixture,"DELETE FROM SAKE_SOURCE WHERE sake_no="+sake);
+                execute(fixture,"DELETE FROM SAKE WHERE no="+sake);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints={128,512,2048})
+    void measuresGuideWritesUnderV9WithConcentratedCatalog(int size) throws Exception {
+        try (var db = connect()) {
+            long universe = scalar(db, "SELECT COUNT(*) FROM BREWERY");
+            execute(db, "INSERT INTO BREWERY(name_ja) VALUES('Scoped Performance Brewery')");
+            long brewery = scalar(db, "SELECT LAST_INSERT_ID()");
+            long key = GUIDE_ID + 980;
+            var repo = new SakeRepository(db);
+            try {
+                execute(db, """
+                        INSERT INTO SAKE(brewery_no,name_ja)
+                        SELECT %d, CONCAT('Scoped Performance Sake ',no) FROM SAKE ORDER BY no LIMIT %d
+                        """.formatted(brewery,size-1));
+                var current = SakeData.builder().sourceId(key).nameJa("Performance Exact").build();
+                long owner = repo.save(current,brewery,null);
+                String collision = "Scoped Performance Sake 1";
+
+                try (var explain = db.prepareStatement("EXPLAIN ANALYZE "+GuideCatalogSource.SAKE.candidateSql())) {
+                    explain.setString(1,collision);
+                    explain.setLong(2,brewery);
+                    try (var rows = explain.executeQuery()) {
+                        assertTrue(rows.next());
+                        String plan = rows.getString(1);
+                        assertTrue(plan.contains("rows="+size) && plan.contains("Index lookup"),plan);
+                        System.out.println("Guide collision plan ("+size+" / breweries "+universe+"): "+plan);
+                    }
+                }
+
+                for (String mode : List.of("exact","insert","rename","conflict")) {
+                    var samples = new java.util.ArrayList<Long>();
+                    long sourceId = mode.equals("insert") ? key+1 : key;
+                    String name = switch (mode) {
+                        case "exact" -> current.getNameJa();
+                        case "conflict" -> collision;
+                        default -> "Alternative Performance Name";
+                    };
+                    var draft = SakeData.builder().sourceId(sourceId).nameJa(name).build();
+                    for (int sample=0; sample<18; sample++) {
+                        db.setAutoCommit(false);
+                        try {
+                            scalar(db,"SELECT id FROM GUIDE_CATALOG_WRITE_MUTEX WHERE id=1 FOR UPDATE");
+                            long start = System.nanoTime();
+                            if (mode.equals("conflict")) {
+                                assertEquals("NAME_COLLISION",assertThrows(GuideReviewRequired.class,
+                                        () -> repo.save(draft,brewery,null)).finding().reason());
+                            } else if (mode.equals("insert")) {
+                                assertNotEquals(owner,repo.save(draft,brewery,null));
+                            } else {
+                                assertEquals(owner,repo.save(draft,brewery,null));
+                            }
+                            db.rollback();
+                            if (sample>=3) samples.add(System.nanoTime()-start);
+                        } finally {
+                            db.rollback();
+                            db.setAutoCommit(true);
+                        }
+                    }
+                    samples.sort(Long::compare);
+                    System.out.printf(java.util.Locale.ROOT,
+                            "V9 %d %s (15 samples, includes rollback): median %.3f ms, p95 %.3f ms%n",
+                            size,mode,samples.get(7)/1e6,samples.getLast()/1e6);
+                }
+            } finally {
+                execute(db,"DELETE FROM SAKE_SOURCE WHERE sake_no IN (SELECT no FROM SAKE WHERE brewery_no="+brewery+")");
+                execute(db,"DELETE FROM SAKE WHERE brewery_no="+brewery);
+                execute(db,"DELETE FROM BREWERY WHERE no="+brewery);
+            }
+        }
+    }
+
+    private static Connection role(String name) throws SQLException {
+        return DriverManager.getConnection(System.getenv("AUTH_TEST_JDBC_URL"), "catalog_it_"+name,
+                System.getenv("AUTH_TEST_CATALOG_"+name.toUpperCase(java.util.Locale.ROOT)+"_PASSWORD"));
+    }
+
+    private static void denied(Connection connection, String sql) throws SQLException {
+        try (var statement = connection.createStatement()) {
+            assertEquals(1142, assertThrows(SQLException.class, () -> statement.execute(sql)).getErrorCode(), sql);
+        }
+    }
 
     @Test
     void recrawlRetainsInternalIdsAndOriginalGuideKeySpelling() throws Exception {
@@ -46,6 +466,34 @@ class GuideCatalogMySqlTests {
                 assertEquals(1, scalar(connection, "SELECT COUNT(*) FROM SAKE WHERE source_id=7000000001 AND name_ja='合成酒更新'"));
             } finally {
                 connection.rollback();
+            }
+        }
+    }
+
+    @Test
+    void existingGuideKeyCannotMoveToAnotherBreweryOrOverwriteApprovalIdentity() throws Exception {
+        try (var db = connect()) {
+            db.setAutoCommit(false);
+            try {
+                long first = scalar(db,"SELECT MIN(no) FROM BREWERY");
+                long other = scalar(db,"SELECT MIN(no) FROM BREWERY WHERE no<>"+first);
+                var brands = new BrandRepository(db);
+                var brand = BrandData.builder().sourceId("ReviewRelationsFixture").nameJa("合成関係確認").build();
+                long no = brands.save(brand, first);
+                var mismatch = assertThrows(GuideReviewRequired.class, () -> brands.save(brand,other)).finding();
+                assertEquals("EXTERNAL_KEY_RELATION_MISMATCH", mismatch.reason());
+                assertEquals(List.of(no), mismatch.candidateNos());
+                assertEquals(first, scalar(db,"SELECT brewery_no FROM BRAND WHERE no="+no));
+
+                try (var statement = db.prepareStatement("UPDATE BRAND SET approval_name_key=? WHERE no=?")) {
+                    statement.setBytes(1,CatalogName.key(CatalogName.normalize(brand.getNameJa())));
+                    statement.setLong(2,no);
+                    assertEquals(1,statement.executeUpdate());
+                }
+                assertEquals("EXTERNAL_KEY_PROTECTED_OWNER", assertThrows(GuideReviewRequired.class,
+                        () -> brands.save(brand,first)).finding().reason());
+            } finally {
+                db.rollback();
             }
         }
     }
@@ -203,7 +651,7 @@ class GuideCatalogMySqlTests {
                 var repository = new BrandRepository(connection);
                 for (String[] keys : new String[][]{{"CaféFixture", "CafeFixture"}, {"がFixture", "かFixture"},
                         {"ガUnicodeFixture", "カ\u3099UnicodeFixture"}}) {
-                    long owner = repository.save(BrandData.builder().sourceId(keys[0]).nameJa("OriginalBrand").build(), brewery);
+                    long owner = repository.save(BrandData.builder().sourceId(keys[0]).nameJa("OriginalBrand " + keys[0]).build(), brewery);
                     execute(connection, "INSERT INTO BRAND(brewery_no,name_ja) VALUES(" + brewery + ",'DetachedBrand')");
                     long detached = scalar(connection, "SELECT MAX(no) FROM BRAND");
                     try (var insert = connection.prepareStatement(
@@ -214,7 +662,7 @@ class GuideCatalogMySqlTests {
                     }
                     assertThrows(SQLException.class, () -> repository.save(
                             BrandData.builder().sourceId(keys[1]).nameJa("OverwriteBrand").build(), brewery));
-                    assertEquals(1, scalar(connection, "SELECT COUNT(*) FROM BRAND WHERE no=" + owner + " AND name_ja='OriginalBrand'"));
+                    assertEquals(1, scalar(connection, "SELECT COUNT(*) FROM BRAND WHERE no=" + owner + " AND name_ja LIKE 'OriginalBrand %'"));
                 }
             } finally {
                 connection.rollback();
@@ -299,7 +747,9 @@ class GuideCatalogMySqlTests {
                 });
                 assertTrue(starting.await(5, TimeUnit.SECONDS));
                 owner.commit();
-                assertTrue(result.get(10, TimeUnit.SECONDS).getMessage().contains("conflicts"));
+                var conflict = assertInstanceOf(GuideReviewRequired.class, result.get(10, TimeUnit.SECONDS));
+                assertEquals("EXTERNAL_KEY_OWNER_MISMATCH", conflict.finding().reason());
+                assertEquals(List.of(no), conflict.finding().candidateNos());
                 assertEquals(1, scalar(contender, "SELECT COUNT(*) FROM BREWERY WHERE name_ja='QaCallerWork'"));
                 assertEquals(0, scalar(observer, "SELECT COUNT(*) FROM BREWERY WHERE name_ja IN ('QaCallerWork','OverwriteRace')"));
                 assertFalse(contender.getAutoCommit());
@@ -351,7 +801,8 @@ class GuideCatalogMySqlTests {
         try (var connection = connect(); var observer = connect()) {
             var failure = new AssertionError("fixture error");
             assertSame(failure, assertThrows(AssertionError.class, () ->
-                    GuideCatalogSource.BREWERY.save(connection, "QaErrorFixture", () -> {
+                    GuideCatalogSource.BREWERY.save(connection, "QaErrorFixture",
+                            new GuideCatalogSource.Draft("QaErrorFixture", null, null), () -> {
                         execute(connection, "INSERT INTO BREWERY(name_ja) VALUES('QaErrorFixture')");
                         throw failure;
                     })));
