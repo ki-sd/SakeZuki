@@ -14,6 +14,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 from threading import Event
 import struct
@@ -464,6 +465,20 @@ def engine_status(f):
 
 
 def load(f,durations):
+    stopped=Event()
+    # Do not raise asynchronously while ThreadPoolExecutor is registering a new worker.
+    handlers={sig:signal.signal(sig,lambda _signum,_frame: stopped.set())
+              for sig in (signal.SIGINT,signal.SIGTERM)}
+    try:
+        exercise_load(f,durations,stopped)
+        if stopped.is_set():
+            raise KeyboardInterrupt
+    finally:
+        for sig,handler in handlers.items():
+            signal.signal(sig,handler)
+
+
+def exercise_load(f,durations,stopped):
     read=Client()
     _,admin=actors(f)
     load_users=[Client().login(f.env,"LOAD"+str(i)) for i in range(5)]
@@ -471,12 +486,13 @@ def load(f,durations):
     guide_counter=0
     write_counter=0
     for label,duration,gap in zip(("baseline","mixed","burst"),durations,(.9,.45,.14),strict=True):
+        if stopped.is_set():
+            raise KeyboardInterrupt
         events=defaultdict(list)
         queue=[]
         cpu=[]
         metrics=[]
         engine_before=engine_status(f)
-        stopped=Event()
         started=time.monotonic()
         deadline=started+duration
 
@@ -561,12 +577,15 @@ def load(f,durations):
                 stopped.wait(min(5,max(0,deadline-time.monotonic())))
 
         with ThreadPoolExecutor(max_workers=4) as pool:
-            tasks=[pool.submit(fn) for fn in (public,writes,guide,sample)]
             try:
+                tasks=[pool.submit(fn) for fn in (public,writes,guide,sample)]
                 for task in as_completed(tasks):
                     task.result()
-            finally:
+            except BaseException:
                 stopped.set()
+                raise
+        if stopped.is_set():
+            raise KeyboardInterrupt
         elapsed=time.monotonic()-started
         counts={name:len(values) for name,values in events.items() if not name.startswith("v9_") and name not in ("retry","wait_completion")}
         engine_after=engine_status(f)
@@ -751,7 +770,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds",type=int,nargs=3,default=(300,900,180),metavar=("BASELINE","MIXED","BURST"))
     args=parser.parse_args()
-    if os.name!="posix" or any(not 1<=value<=1200 for value in args.seconds) or sum(args.seconds)>1500:
+    if not sys.platform.startswith("linux") or any(not 1<=value<=1200 for value in args.seconds) or sum(args.seconds)>1500:
         parser.error("Linux and three phases of 1–1,200 seconds, at most 1,500 in total, required")
     with tempfile.TemporaryDirectory(prefix="sakezuki-ugc-ops-") as directory:
         fixture=Isolated(Path(directory))
@@ -767,7 +786,9 @@ def main():
             swap_definers(fixture,facts)
             load(fixture,args.seconds)
             recover(fixture,facts)
-        except BaseException:
+        except KeyboardInterrupt:
+            raise
+        except Exception:
             # Keep only bounded, sanitized line summaries; the fixture directory may contain DB fixtures.
             for log in fixture.console:
                 log.flush()
@@ -785,4 +806,7 @@ def main():
 
 if __name__=="__main__":
     signal.signal(signal.SIGTERM,interrupt)
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        raise SystemExit(130)

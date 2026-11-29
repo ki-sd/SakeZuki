@@ -46,6 +46,7 @@ jobs:
         run: python3 scripts/test_auth_integration.py --e2e
       - name: 격리 UGC 운영 전환과 복구 스모크
         run: |
+          python3 -B scripts/test_ugc_operational_control.py
           (cd backend && bash ./gradlew --no-daemon authE2eClasspath)
           (cd tools && bash ./gradlew --no-daemon ugcOperationalClasspath)
           python3 -B scripts/test_ugc_operational.py --seconds 2 3 2
