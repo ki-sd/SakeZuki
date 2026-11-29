@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import sharp from "sharp";
 
 const api = "/api/admin/sake-submissions";
 const path = "/admin/submissions";
@@ -25,13 +26,15 @@ async function bearer(request: APIRequestContext, account: Account) {
     return { Authorization: "Bearer " + (await response.json()).accessToken };
 }
 
-async function create(request: APIRequestContext, name: string, image: boolean, owner: Account = "LOGIN", auditTag?: string) {
+async function create(request: APIRequestContext, name: string, image: boolean | "jpeg", owner: Account = "LOGIN", auditTag?: string) {
     const headers = await bearer(request, owner);
     let attachmentId: string | undefined;
     if (image) {
         const response = await request.post("/api/user/sake-submissions/uploads", {
             headers: { ...headers, "Idempotency-Key": crypto.randomUUID() },
-            multipart: { file: { name: "synthetic.png", mimeType: "image/png", buffer: images } },
+            multipart: { file: image === "jpeg"
+                ? { name: "synthetic.jpg", mimeType: "image/jpeg", buffer: await sharp(images).jpeg().toBuffer() }
+                : { name: "synthetic.png", mimeType: "image/png", buffer: images } },
         });
         expect(response.status()).toBe(201);
         attachmentId = (await response.json()).attachmentId;
@@ -279,6 +282,159 @@ test("actual expired JWT denial already on the wire is not replayed across accou
         await expect(page.getByText("검수 요청을 처리했습니다.")).toHaveCount(0);
         expect(attempts).toBe(1);
     } finally { release(); }
+});
+
+test("actual permission recheck never opens private queries before a current 204", async ({ page, request }) => {
+    test.setTimeout(95000);
+    const fixture = await create(request, "권한 재확인 경쟁 검증", false, "ADMIN");
+    const url = path + "/" + fixture.id;
+    const gates: { status: number; entered: (time: number) => void; ready: Promise<void> }[] = [];
+    const releases: (() => void)[] = [];
+    function hold(status: number) {
+        let entered!: (time: number) => void;
+        let release!: () => void;
+        const started = new Promise<number>(resolve => { entered = resolve; });
+        const ready = new Promise<void>(resolve => { release = resolve; });
+        releases.push(release);
+        gates.push({ status, entered, ready });
+        return { started, release };
+    }
+    await page.clock.install();
+    await page.route(`**${api}/access`, async route => {
+        const gate = gates.shift();
+        if (!gate) return route.continue();
+        const response = await route.fetch();
+        expect(response.status()).toBe(gate.status);
+        gate.entered(Date.now());
+        await gate.ready;
+        await route.fulfill({ response }).catch(() => {});
+    });
+    let privateReads = 0;
+    page.on("request", outgoing => {
+        if (new URL(outgoing.url()).pathname.startsWith(api + "/" + fixture.id)) privateReads++;
+    });
+    const check = button(page, "관리자 권한 다시 확인");
+    const accessError = page.getByRole("alert").filter({ hasText: "현재 계정에 이 작업의 관리자 권한이 없습니다." });
+    const detail = heading(page, "리비전 1 검토");
+    async function revoke() {
+        const headers = await bearer(request, "ADMIN");
+        expect((await request.post("/api/admin/e2e-revoke", { headers })).status()).toBe(204);
+    }
+    async function restore() {
+        const headers = await bearer(request, "OTHER_ADMIN");
+        expect((await request.post("/api/admin/e2e-restore-admin", { headers })).status()).toBe(204);
+    }
+    try {
+        const initial = hold(204);
+        await login(page, "ADMIN", url);
+        await initial.started;
+        expect(privateReads).toBe(0);
+        await expect(detail).toHaveCount(0);
+        initial.release();
+        await expect(detail).toBeVisible();
+        await button(page, "관리자 리비전 수정").click();
+        const reason = page.getByLabel("관리자 수정 사유");
+        await reason.fill("백그라운드 검사 동안 보존");
+        const heartbeat = hold(204);
+        await page.clock.fastForward(15100);
+        await heartbeat.started;
+        await expect(reason).toHaveValue("백그라운드 검사 동안 보존");
+        const heartbeatResponse = page.waitForResponse(response => new URL(response.url()).pathname === api + "/access" && response.status() === 204);
+        heartbeat.release();
+        await heartbeatResponse;
+        await expect(reason).toHaveValue("백그라운드 검사 동안 보존");
+
+        await revoke();
+        const forbidden = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/duplicates") && response.status() === 403);
+        await button(page, "중복 후보 확인").click();
+        await forbidden;
+        await expect(accessError).toBeVisible();
+        const deniedReads = privateReads;
+        const denied = hold(403);
+        await check.evaluate((node: HTMLButtonElement) => { node.click(); node.click(); });
+        const start = await denied.started;
+        // Hold the real 403 past the independent QA reproduction window.
+        await new Promise(resolve => setTimeout(resolve, 750));
+        expect(Date.now() - start).toBeGreaterThanOrEqual(700);
+        expect(privateReads).toBe(deniedReads);
+        await expect(detail).toHaveCount(0);
+        await expect(check).toHaveCount(0);
+        denied.release();
+        await expect(accessError).toBeVisible();
+        expect(privateReads).toBe(deniedReads);
+
+        await restore();
+        const restored = hold(204);
+        await check.click();
+        await restored.started;
+        expect(privateReads).toBe(deniedReads);
+        restored.release();
+        await expect(detail).toBeVisible();
+        await expect(reason).toHaveCount(0);
+
+        await revoke();
+        await button(page, "중복 후보 확인").click();
+        await expect(accessError).toBeVisible();
+        await restore();
+        const stale = hold(204);
+        await check.click();
+        await stale.started;
+        const previousReads = privateReads;
+        await switchAccount(page, "SECOND", url);
+        stale.release();
+        await expect(page.getByRole("alert").filter({ hasText: "관리자 권한이 필요합니다." })).toBeVisible();
+        await expect(detail).toHaveCount(0);
+        expect(privateReads).toBe(previousReads);
+    } finally {
+        releases.forEach(release => release());
+    }
+});
+
+test("preview format errors and resolved approval warnings follow the current UI state", async ({ page, request }) => {
+    test.setTimeout(85000);
+    const fixture = await create(request, "관리자 미리보기 경계", "jpeg");
+    await page.addInitScript(() => {
+        const create = URL.createObjectURL;
+        URL.createObjectURL = function(blob) {
+            document.documentElement.dataset.adminBlobCreated = "true";
+            return create.call(URL, blob);
+        };
+    });
+    await login(page, "ADMIN", path + "/" + fixture.id);
+    const image = page.getByAltText("관리자용 비공개 제보 이미지");
+    const preview = `**${api}/${fixture.id}/attachments/${fixture.attachmentId}`;
+    for (const mime of ["image/svg+xml", "application/octet-stream"]) {
+        await page.route(preview, route => route.fulfill({ contentType: mime, body: "<svg xmlns='http://www.w3.org/2000/svg'/>" }));
+        await button(page, "비공개 이미지 미리보기").click();
+        await expect(page.getByRole("alert").filter({ hasText: "이미지 형식을 확인할 수 없습니다." })).toBeVisible();
+        await expect(image).toHaveCount(0);
+        expect(await page.locator("html").getAttribute("data-admin-blob-created")).toBeNull();
+        await button(page, "미리보기 닫기").click();
+        await page.unroute(preview);
+    }
+    await button(page, "비공개 이미지 미리보기").click();
+    await expect(image).toHaveAttribute("src", /^blob:/);
+    await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+
+    await prepareApproval(page, true);
+    await button(page, "확인 닫기").click();
+    const from = page.getByLabel("권리 시작 (UTC)", { exact: true });
+    await from.fill("2099-01-01T00:00");
+    await button(page, "확인 화면 열기").click();
+    const dateError = page.getByText("권리가 현재 유효하도록 UTC 시작과 종료 시각을 확인해 주세요.");
+    await expect(dateError).toBeVisible();
+    await from.fill("2020-01-02T00:00");
+    await button(page, "확인 화면 열기").click();
+    await expect(dateError).toHaveCount(0);
+
+    await page.route(`**${api}/${fixture.id}/image-approvals`, async route => {
+        const response = await route.fetch();
+        expect(response.status()).toBe(202);
+        await route.abort();
+    });
+    await button(page, "검수 작업 확정").click();
+    await expect(heading(page, "승인 영수증")).toBeVisible({ timeout: 18000 });
+    await expect(page.getByText("서버에 연결할 수 없습니다.", { exact: false })).toHaveCount(0);
 });
 
 test("shared cookie change discards a delayed image and current DB role revocation clears private state", async ({ page, context, request }) => {

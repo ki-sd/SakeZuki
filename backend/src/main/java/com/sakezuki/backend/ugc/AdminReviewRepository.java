@@ -68,11 +68,10 @@ class AdminReviewRepository {
             CAST(NULLIF(r.payload->>'$.brand.existingNo','null') AS UNSIGNED) AS brand_no
             """;
     private static final String PROPOSED_NAMES = """
-            CASE WHEN JSON_TYPE(r.payload->'$.brewery.proposed.ja')='STRING' THEN r.payload->>'$.brewery.proposed.ja' END AS brewery_proposed_ja,
-            r.payload->>'$.brewery.proposed.ko' AS brewery_proposed_ko,
-            CASE WHEN JSON_TYPE(r.payload->'$.brand.proposed.ja')='STRING' THEN r.payload->>'$.brand.proposed.ja' END AS brand_proposed_ja,
-            r.payload->>'$.brand.proposed.ko' AS brand_proposed_ko
-            """;
+            %s AS brewery_proposed_ja, %s AS brewery_proposed_ko,
+            %s AS brand_proposed_ja, %s AS brand_proposed_ko
+            """.formatted(jsonText("brewery.proposed.ja"),jsonText("brewery.proposed.ko"),
+                          jsonText("brand.proposed.ja"),jsonText("brand.proposed.ko"));
     private static final String RELATION_NAMES = """
             br.name_ja AS brewery_ja,br.name_ko AS brewery_ko,
             bd.name_ja AS brand_ja,bd.name_ko AS brand_ko
@@ -115,7 +114,11 @@ class AdminReviewRepository {
     }
 
     private static String jsonName(String field) {
-        String value = "JSON_EXTRACT(r.payload,'$.sake." + field + "')";
+        return jsonText("sake." + field);
+    }
+
+    private static String jsonText(String field) {
+        String value = "JSON_EXTRACT(r.payload,'$." + field + "')";
         return "CASE WHEN JSON_TYPE(" + value + ")='STRING' THEN JSON_UNQUOTE(" + value + ") END";
     }
 
@@ -277,8 +280,9 @@ class AdminReviewRepository {
 
     private static Relation relation(ResultSet rs, String label) throws SQLException {
         String proposed = rs.getString(label + "_proposed_ja");
-        if (proposed != null) {
-            return new Relation(new Names(proposed,rs.getString(label + "_proposed_ko")),true);
+        String proposedKo = rs.getString(label + "_proposed_ko");
+        if (proposed != null || proposedKo != null) {
+            return new Relation(new Names(proposed,proposedKo),true);
         }
         String name = rs.getString(label + "_ja");
         String korean = rs.getString(label + "_ko");

@@ -47,7 +47,10 @@ export const adminPath = "/admin/submissions";
 
 export const statusCode = (error: unknown) => axios.isAxiosError(error) ? error.response?.status : undefined;
 export const accessDenied = (error: unknown) => [401, 403].includes(statusCode(error) ?? 0);
+class UnsupportedPreviewFormat extends Error {}
+
 export function reviewError(error: unknown) {
+    if (error instanceof UnsupportedPreviewFormat) return "이미지 형식을 확인할 수 없습니다.";
     switch (statusCode(error)) {
         case 401: return "관리자 인증이 만료되었거나 계정을 이용할 수 없습니다.";
         case 403: return "현재 계정에 이 작업의 관리자 권한이 없습니다.";
@@ -79,7 +82,7 @@ export async function readAdminImage(id: string, attachment: string, signal: Abo
     const { data } = await api.get<Blob>(submission(id) + "/attachments/" + encodeURIComponent(attachment), {
         signal, responseType: "blob",
     });
-    if (data.type !== "image/jpeg" && data.type !== "image/png") throw new Error("이미지 형식을 확인할 수 없습니다.");
+    if (data.type !== "image/jpeg" && data.type !== "image/png") throw new UnsupportedPreviewFormat();
     return data;
 }
 

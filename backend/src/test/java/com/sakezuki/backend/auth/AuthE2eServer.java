@@ -155,6 +155,15 @@ public class AuthE2eServer {
             deliveryFailure.set(fail);
         }
 
+        @PostMapping("/api/admin/e2e-restore-admin")
+        @ResponseStatus(HttpStatus.NO_CONTENT)
+        void restoreFixtureAdmin() {
+            db.update("""
+                    INSERT INTO MEMBER_AUTHORITY(member_no,authority)
+                    SELECT no,'ROLE_ADMIN' FROM MEMBER WHERE email=?
+                    """,System.getenv("AUTH_TEST_ADMIN_EMAIL"));
+        }
+
         @PostMapping("/api/admin/e2e-revoke")
         @ResponseStatus(HttpStatus.NO_CONTENT)
         void revoke(@AuthenticationPrincipal Jwt jwt) {

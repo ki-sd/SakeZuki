@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-    readDuplicates, readJob, readReview, reviewError, statusCode, writeReview,
+    accessDenied, readDuplicates, readJob, readReview, reviewError, statusCode, writeReview,
     type ApprovalJob, type Duplicates, type ReviewDetail as Detail, type ReviewWrite,
 } from "@/app/api/admin-review";
 import { useSessionGuard } from "@/components/auth/AuthProvider";
@@ -98,6 +98,7 @@ function ActionForm({ mode, detail, reviewed, open }: { mode: Exclude<Mode, "edi
             ...base, identityConfirmed,
             ...(rights ? { attachmentId: current.attachment?.id, rights: { ...rights, decision: "GRANTED", scope: "PUBLIC_WEB" } } : {}),
         } : { ...base, decision: mode === "revision" ? "REQUEST_REVISION" : "REJECT" };
+        setError("");
         open({ title: names[mode], reason, rights, write: keyedWrite(path, body) });
     }
     return <form onSubmit={prepare} className="space-y-4">
@@ -254,7 +255,7 @@ function DetailWorkspace({ detail, commit, stored, busy, clear }: {
             <summary className="cursor-pointer font-semibold">검수 및 수정 이력</summary>
             <ol className="space-y-2 text-sm">{detail.events.map((event, index) => <li key={index} className="break-words [overflow-wrap:anywhere]">
                 {submissionDate(event.createdAt)} · {event.role} #{event.actor} · 리비전 {event.revision} · {reviewLabels[event.to as keyof typeof reviewLabels] ?? event.to}
-                {event.reason && <p>{event.reason}</p>}
+                {event.reason && <p className="whitespace-pre-wrap">{event.reason}</p>}
             </li>)}</ol>
         </details>
     </>;
@@ -268,12 +269,10 @@ export default function ReviewDetail({ id }: { id: string }) {
     const pending = useRef(false);
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState("");
-    const [stored, setStored] = useState<{ confirmation: Confirmation; version: number; jobId?: number } | null>(null);
+    const [stored, setStored] = useState<{ confirmation: Confirmation; version: number; jobId?: number; jobState?: string } | null>(null);
     const refresh = useCallback(async () => {
-        await Promise.all([
-            cache.invalidateQueries({ queryKey: ["review", id] }),
-            cache.invalidateQueries({ queryKey: ["job", id] }),
-        ]);
+        await cache.invalidateQueries({ queryKey: ["review", id] }, { throwOnError: true });
+        await cache.invalidateQueries({ queryKey: ["job", id] }, { throwOnError: true });
     }, [cache, id]);
     useLayoutEffect(() => {
         const controller = new AbortController();
@@ -292,23 +291,28 @@ export default function ReviewDetail({ id }: { id: string }) {
         const signal = scope.current.signal;
         const version = detail.data.submission.version;
         const jobId = detail.data.submission.approvalJob?.id;
+        const jobState = detail.data.submission.approvalJob?.state;
         pending.current = true;
         setBusy(true);
         setNotice("");
         try {
-            await writeReview(id, confirmation.write, signal);
-            if (!valid() || signal.aborted) return;
-            setStored(null);
-            setNotice(confirmation.write.path === "/image-approvals" ? "이미지 승인 작업이 접수되었습니다." : "검수 요청을 처리했습니다.");
+            try {
+                await writeReview(id, confirmation.write, signal);
+                if (!valid() || signal.aborted) return;
+                setStored(null);
+                setNotice(confirmation.write.path === "/image-approvals" ? "이미지 승인 작업이 접수되었습니다." : "검수 요청을 처리했습니다.");
+            } catch (error) {
+                if (!valid() || signal.aborted) return;
+                if (accessDenied(error)) { deny(error); return; }
+                const code = statusCode(error);
+                if (code === undefined || code >= 500) setStored({ confirmation, version, jobId, jobState });
+                else setStored(null);
+                setNotice(reviewError(error));
+            }
             await refresh();
         } catch (error) {
-            if (!valid() || signal.aborted) return;
-            deny(error);
-            const code = statusCode(error);
-            if (code === undefined || code >= 500) setStored({ confirmation, version, jobId });
-            else setStored(null);
-            setNotice(reviewError(error));
-            await refresh();
+            // The query displays the reload error. Keep any unresolved mutation and its key.
+            if (valid() && !signal.aborted && accessDenied(error)) deny(error);
         } finally {
             pending.current = false;
             if (valid() && !signal.aborted) setBusy(false);
@@ -318,16 +322,28 @@ export default function ReviewDetail({ id }: { id: string }) {
         <button className="underline" onClick={() => void detail.refetch()}>다시 불러오기</button></div>;
     if (!detail.data) return <p role="status" className="ui-state">제보 상세를 불러오는 중…</p>;
     const head = detail.data.submission;
-    const uncertain = stored && sameReview(stored, head.version, head.approvalJob?.id) ? stored.confirmation : null;
+    const currentScope = !!stored && sameReview(stored, head.version, head.approvalJob?.id)
+        && stored.jobState === head.approvalJob?.state;
+    const uncertain = currentScope ? stored.confirmation : null;
     async function clear() {
+        if (!stored || pending.current) return;
+        pending.current = true;
+        const valid = guard();
+        const signal = scope.current?.signal;
         setBusy(true);
-        await refresh();
-        if (scope.current?.signal.aborted !== false) return;
-        setStored(null);
-        setBusy(false);
+        try {
+            await refresh();
+            if (valid() && signal?.aborted === false) setNotice("");
+        } catch (error) {
+            if (valid() && signal?.aborted === false && accessDenied(error)) deny(error);
+        } finally {
+            pending.current = false;
+            if (valid() && signal?.aborted === false) setBusy(false);
+        }
     }
+    const visibleNotice = stored && !currentScope ? "" : notice;
     return <>
-        {notice && <p role="status" className="ui-panel p-4">{notice}</p>}
+        {visibleNotice && <p role="status" className="ui-panel p-4">{visibleNotice}</p>}
         <DetailWorkspace key={`${head.version}:${head.approvalJob?.id}:${head.approvalJob?.active}`} detail={detail.data}
             commit={value => void commit(value)} stored={uncertain} busy={busy} clear={() => void clear()} />
     </>;

@@ -10,7 +10,7 @@
 - [카탈로그 제보·IMG-03B 설계](UGC_CATALOG_ARCHITECTURE.md)에서 제보와 공개 카탈로그 분리, IMG-03C와 UGC의 공통 자산 계약, UGC-01/02/03의 구현 범위를 제안했다. [IMG-03B-2 공통 모듈](IMG-03B-2_IMAGE_CORE.md)은 병합됐다. [IMG-03B-3](IMG-03B-3_IMAGE_ASSETS.md)은 V10, 검증 저장, 공개 게이트웨이와 URL 호환을 구현했다. [독립 QA PASS](IMG-03B-3_QA_PR15.md#최종-독립-qa-및-병합)를 확인했다. [UGC-01 제보 API](UGC-01_SUBMISSIONS.md)는 병합됐다. [UGC-02A 관리자 검수](UGC-02A_ADMIN_REVIEW.md)는 [최종 독립 QA PASS 후 병합](UGC-02A_QA_PR17.md#최종-독립-qa와-병합)됐다. [UGC-02B 공개 승인](UGC-02B_CATALOG_APPROVAL.md)은 이미지 없이 공개할 수 있는 리비전의 승인 원장과 V9 카탈로그 쓰기 계약을 구현한다.
 - 운영 장애, 본인확인/PG·이미지 권리, 운영 SHA는 [현재 상태](PROJECT_STATE.md)에서 확인한다. 실키, 외부 API 호출, R2 실제 업로드, 배포 등은 [승인 범위](../../AGENTS.md)를 따른다.
 
-- [UGC-03B 관리자 화면](UGC-03B_ADMIN_REVIEW_UI.md)의 경로·API·독립 검증 절차를 확인한다. 별도 승인 전까지 운영 선행 조건과 이미지 Worker 기본 비활성 정책을 유지한다.
+- [UGC-03B 관리자 화면](UGC-03B_ADMIN_REVIEW_UI.md)의 경로·API·독립 검증 절차를 확인한다. [PR #21 독립 QA 후속](UGC-03B_QA_PR21.md)에서 권한 재확인과 빈 polling을 재현한다. 별도 승인 전까지 운영 선행 조건과 이미지 Worker 기본 비활성 정책을 유지한다.
 
 ## 중단 시 체크포인트
 

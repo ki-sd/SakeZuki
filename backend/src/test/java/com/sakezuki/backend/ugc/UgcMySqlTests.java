@@ -720,6 +720,39 @@ class UgcMySqlTests {
     }
 
     @Test
+    void relationNamesPreserveLiteralNullAndIgnoreMissingOrNonStringJson() throws Exception {
+        var admin = member("ROLE_ADMIN");
+        for (String korean : List.of("null", "missing", "number", "literal")) {
+            var owner = member("ROLE_USER");
+            var draft = draft(null);
+            String name = "relation-" + UUID.randomUUID();
+            draft.put("sake",Map.of("ja",name,"ko",name));
+            var names = Map.of("proposed",Map.of("ja","合成","ko","합성"));
+            draft.put("brewery",names);
+            draft.put("brand",names);
+            String id = submit(owner,draft);
+            String changed = switch (korean) {
+                case "null" -> "JSON_SET(payload,'$.brewery.proposed.ko',CAST('null' AS JSON),'$.brand.proposed.ko',CAST('null' AS JSON))";
+                case "missing" -> "JSON_REMOVE(payload,'$.brewery.proposed.ko','$.brand.proposed.ko')";
+                case "number" -> "JSON_SET(payload,'$.brewery.proposed.ko',7,'$.brand.proposed.ko',JSON_ARRAY('test'))";
+                default -> "JSON_SET(payload,'$.brewery.proposed.ko','null','$.brand.proposed.ko','null')";
+            };
+            db.update("UPDATE SUBMISSION_REVISION SET payload="+changed+" WHERE submission_id=?",id);
+            var detail = node(get(admin,adminPath(id)));
+            var list = node(get(admin,ADMIN+"?q="+name)).path("items").get(0);
+            for (String relation : List.of("brewery","brand")) {
+                var selected = detail.path("current").path(relation);
+                assertEquals(selected,detail.path("original").path(relation));
+                assertEquals(selected,list.path(relation));
+                assertTrue(selected.path("proposed").booleanValue());
+                assertEquals("合成",selected.path("names").path("ja").asString());
+                if ("literal".equals(korean)) assertEquals("null",selected.path("names").path("ko").asString());
+                else assertTrue(selected.path("names").path("ko").isNull(),selected.toString());
+            }
+        }
+    }
+
+    @Test
     void administratorRevisionPreservesOriginalAndCannotInventConsentOrMoveAttachments() throws Exception {
         var owner = member("ROLE_USER");
         var other = member("ROLE_USER");
@@ -1688,13 +1721,220 @@ class UgcMySqlTests {
     }
 
     @Test
+    void emptyWorkerPollingLeavesThePermitFreeEvenWhileReadingMySql() throws Exception {
+        var fixture = newImageApproval();
+        long id = enqueue(fixture).path("id").longValue();
+        db.update("UPDATE SUBMISSION_IMAGE_APPROVAL_JOB SET due_at=UTC_TIMESTAMP(6)+INTERVAL 1 HOUR WHERE id=?",id);
+        try {
+            assertFalse(imageJobs.hasDueWork());
+            // Control: the old order holds the same permit around an empty claim.
+            var owner = member("ROLE_USER");
+            var slotTaken = new CountDownLatch(1);
+            var exitOldOrder = new CountDownLatch(1);
+            var tx = new org.springframework.transaction.support.TransactionTemplate(manager);
+            try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                var oldOrder = pool.submit(() -> {
+                    try (var permit = images.admit()) {
+                        slotTaken.countDown();
+                        await(exitOldOrder);
+                        assertTrue(tx.execute(status -> imageJobs.claim()).isEmpty());
+                    }
+                    return null;
+                });
+                try {
+                    assertTrue(slotTaken.await(10,TimeUnit.SECONDS));
+                    int writes = staging.writeRequests.get();
+                    var response = upload(owner,UUID.randomUUID(),"image/jpeg",image("jpeg"));
+                    assertEquals(503,response.statusCode(),string(response));
+                    assertEquals(writes,staging.writeRequests.get());
+                    assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM SUBMISSION_ATTACHMENT WHERE owner_no=?",
+                            Integer.class,owner.no()));
+                } finally { exitOldOrder.countDown(); }
+                oldOrder.get(10,TimeUnit.SECONDS);
+            }
+            String plan = db.queryForObject("EXPLAIN ANALYZE "+ImageApprovalJobs.DUE_WORK_SQL,String.class);
+            assertNotNull(plan);
+            assertTrue(plan.contains("idx_image_approval_poll") && plan.contains("Limit: 1"),plan);
+            System.out.println("Empty approval poll plan: "+plan.replace('\n',' '));
+            var probed = new CountDownLatch(1);
+            var finish = new CountDownLatch(1);
+            var claims = new AtomicInteger();
+            var observedJobs = new ImageApprovalJobs(org.springframework.jdbc.core.simple.JdbcClient.create(db)) {
+                @Override boolean hasDueWork() {
+                    boolean due = super.hasDueWork();
+                    probed.countDown();
+                    await(finish);
+                    return due;
+                }
+
+                @Override Optional<Job> claim() {
+                    claims.incrementAndGet();
+                    return super.claim();
+                }
+            };
+            var worker = new ImageApprovalWorker(observedJobs,imageApprovals,images,manager,true);
+            try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                var polling = pool.submit(worker::runOnce);
+                try {
+                    assertTrue(probed.await(10,TimeUnit.SECONDS));
+                    for (int i=0; i<5; i++) {
+                        var response = upload(member("ROLE_USER"),UUID.randomUUID(),"image/jpeg",image("jpeg"));
+                        assertEquals(201,response.statusCode(),string(response));
+                    }
+                } finally { finish.countDown(); }
+                polling.get(10,TimeUnit.SECONDS);
+            }
+            for (int i=0; i<20; i++) worker.runOnce();
+            assertEquals(0,claims.get());
+            var untouched = imageJobs.byId(id).orElseThrow();
+            assertEquals(0,untouched.attempts());
+            assertEquals(0,untouched.generation());
+        } finally {
+            assertEquals(200,post(fixture.admin(),jobPath(fixture)+"/"+id+"/cancel",null,Map.of()).statusCode());
+        }
+    }
+
+    @Test
+    void terminalHistoryIsExcludedFromTheIndexedDueRange() {
+        var tx = new org.springframework.transaction.support.TransactionTemplate(manager);
+        tx.executeWithoutResult(status -> {
+            db.execute("""
+                    CREATE TEMPORARY TABLE fixture_due_history (
+                        id BIGINT AUTO_INCREMENT PRIMARY KEY, due_at DATETIME(6) NULL,
+                        INDEX idx_image_approval_poll (due_at,id))
+                    """);
+            try {
+                assertEquals(20000,db.update("""
+                        INSERT INTO fixture_due_history(due_at)
+                        SELECT NULL FROM SAKE s CROSS JOIN (SELECT 1 UNION ALL SELECT 2) copy LIMIT 20000
+                        """));
+                db.update("INSERT INTO fixture_due_history(due_at) VALUES(UTC_TIMESTAMP(6)+INTERVAL 1 DAY)");
+                String query = ImageApprovalJobs.DUE_WORK_SQL.replace("SUBMISSION_IMAGE_APPROVAL_JOB","fixture_due_history");
+                String plan = db.queryForObject("EXPLAIN ANALYZE " + query,String.class);
+                assertNotNull(plan);
+                assertTrue(plan.contains("idx_image_approval_poll") && plan.contains("rows=0"),plan);
+                var nanos = new long[25];
+                for (int i=0; i<nanos.length; i++) {
+                    long start = System.nanoTime();
+                    assertTrue(db.queryForList(query).isEmpty());
+                    nanos[i] = System.nanoTime()-start;
+                }
+                Arrays.sort(nanos);
+                System.out.println("No due jobs (20000 terminal index keys), 25 query median µs="+nanos[12]/1000
+                        +" plan="+plan.replace('\n',' '));
+            } finally { db.execute("DROP TEMPORARY TABLE fixture_due_history"); }
+        });
+    }
+
+    @Test
+    void expiredExhaustedWorkFinalizesWithoutAnotherAttemptOrStorageWrite() throws Exception {
+        var fixture = newImageApproval();
+        long id = enqueue(fixture).path("id").longValue();
+        db.update("""
+                UPDATE SUBMISSION_IMAGE_APPROVAL_JOB SET state='PROCESSING',generation=4,attempts=4,
+                    last_attempt_at=UTC_TIMESTAMP(6)-INTERVAL 5 MINUTE,due_at=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND
+                WHERE id=?
+                """,id);
+        int writes = delivery.writeRequests.get();
+        assertTrue(imageJobs.hasDueWork());
+        imageWorker.runOnce();
+        var terminal = imageJobs.byId(id).orElseThrow();
+        assertEquals("REQUIRES_REVIEW",terminal.state());
+        assertEquals("ATTEMPTS_EXHAUSTED",terminal.failure());
+        assertEquals(4,terminal.attempts());
+        assertEquals(5,terminal.generation());
+        assertNull(terminal.due());
+        assertEquals(writes,delivery.writeRequests.get());
+    }
+
+    @Test
+    void anotherWorkerCanClaimAfterTheHintWithoutDuplicateExecution() throws Exception {
+        var fixture = newImageApproval();
+        long id = enqueue(fixture).path("id").longValue();
+        var waiting = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var observedJobs = new ImageApprovalJobs(org.springframework.jdbc.core.simple.JdbcClient.create(db)) {
+            @Override boolean hasDueWork() {
+                boolean due = super.hasDueWork();
+                assertTrue(due);
+                waiting.countDown();
+                await(resume);
+                return true;
+            }
+        };
+        var first = new ImageApprovalWorker(observedJobs,imageApprovals,images,manager,true);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(manager);
+        tx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+        ImageApprovalJobs.Job winner;
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var polling = pool.submit(first::runOnce);
+            try {
+                assertTrue(waiting.await(10,TimeUnit.SECONDS));
+                winner = tx.execute(status -> imageJobs.claim()).orElseThrow();
+                assertEquals(id,winner.id());
+            } finally { resume.countDown(); }
+            polling.get(10,TimeUnit.SECONDS);
+        }
+        assertEquals(1,imageJobs.byId(id).orElseThrow().attempts());
+        try (var permit = images.admit()) {
+            var prepared = permit.promote(winner.asset(),imageApprovals.promotion(winner));
+            imageApprovals.complete(winner,prepared);
+        }
+        assertEquals("COMPLETED",jobView(fixture).path("state").asString());
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM SUBMISSION_APPROVAL WHERE submission_id=?",Integer.class,fixture.submission()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints={1205,1213})
+    void pollDatabaseFailuresAndInterruptionsReleaseTheSinglePermit(int code) throws Exception {
+        var failure = new org.springframework.dao.CannotAcquireLockException("fixture",
+                new java.sql.SQLException("fixture","40001",code));
+        assertTrue(ImageApprovalWorker.isLockContention(failure));
+        var candidateJobs = org.mockito.Mockito.mock(ImageApprovalJobs.class);
+        var worker = new ImageApprovalWorker(candidateJobs,imageApprovals,images,manager,true);
+        org.mockito.Mockito.when(candidateJobs.hasDueWork()).thenThrow(failure);
+        assertSame(failure,assertThrows(org.springframework.dao.DataAccessException.class,worker::runOnce));
+        org.mockito.Mockito.verify(candidateJobs,org.mockito.Mockito.never()).claim();
+        org.mockito.Mockito.reset(candidateJobs);
+        org.mockito.Mockito.when(candidateJobs.hasDueWork()).thenReturn(true);
+        org.mockito.Mockito.when(candidateJobs.claim()).thenThrow(failure);
+        assertSame(failure,assertThrows(org.springframework.dao.DataAccessException.class,worker::runOnce));
+        try (var permit = images.admit()) {
+            assertThrows(IOException.class,images::admit);
+        }
+        org.mockito.Mockito.clearInvocations(candidateJobs);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            pool.submit(() -> {
+                Thread.currentThread().interrupt();
+                worker.runOnce();
+                assertTrue(Thread.currentThread().isInterrupted());
+            }).get(10,TimeUnit.SECONDS);
+        }
+        worker.stopClaiming();
+        worker.runOnce();
+        org.mockito.Mockito.verifyNoInteractions(candidateJobs);
+        try (var permit = images.admit()) {
+            assertThrows(IOException.class,images::admit);
+        }
+    }
+
+    @Test
     void sharedAdmissionDoesNotReserveUploadQuotaOrWorkerAttempts() throws Exception {
         var fixture = newImageApproval();
         enqueue(fixture);
-        try (var permit = images.admit()) {
-            imageWorker.runOnce();
-            assertEquals(0,jobView(fixture).path("attempts").intValue());
-        }
+        var uploadEntered = new CountDownLatch(1);
+        var uploadResume = new CountDownLatch(1);
+        var uploader = member("ROLE_USER");
+        staging.beforeWrite = () -> { uploadEntered.countDown(); await(uploadResume); };
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var uploadInProgress = pool.submit(() -> upload(uploader,UUID.randomUUID(),"image/jpeg",image("jpeg")));
+            try {
+                assertTrue(uploadEntered.await(10,TimeUnit.SECONDS));
+                imageWorker.runOnce();
+                assertEquals(0,jobView(fixture).path("attempts").intValue());
+            } finally { uploadResume.countDown(); }
+            assertEquals(201,uploadInProgress.get(10,TimeUnit.SECONDS).statusCode());
+        } finally { staging.beforeWrite = () -> {}; }
 
         var entered = new CountDownLatch(1);
         var resume = new CountDownLatch(1);
