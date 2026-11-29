@@ -288,6 +288,10 @@ test("actual permission recheck never opens private queries before a current 204
     test.setTimeout(95000);
     const fixture = await create(request, "권한 재확인 경쟁 검증", false, "ADMIN");
     const url = path + "/" + fixture.id;
+    const editor = await bearer(request, "ADMIN");
+    expect((await request.post(`${api}/${fixture.id}/revisions`, {
+        headers: editor, data: { expectedVersion: 0, reason: "비교 선택 검증용 수정", data: fixture.data },
+    })).status()).toBe(201);
     const gates: { status: number; entered: (time: number) => void; ready: Promise<void> }[] = [];
     const releases: (() => void)[] = [];
     function hold(status: number) {
@@ -315,7 +319,7 @@ test("actual permission recheck never opens private queries before a current 204
     });
     const check = button(page, "관리자 권한 다시 확인");
     const accessError = page.getByRole("alert").filter({ hasText: "현재 계정에 이 작업의 관리자 권한이 없습니다." });
-    const detail = heading(page, "리비전 1 검토");
+    const detail = heading(page, "리비전 2 검토");
     async function revoke() {
         const headers = await bearer(request, "ADMIN");
         expect((await request.post("/api/admin/e2e-revoke", { headers })).status()).toBe(204);
@@ -332,6 +336,8 @@ test("actual permission recheck never opens private queries before a current 204
         await expect(detail).toHaveCount(0);
         initial.release();
         await expect(detail).toBeVisible();
+        const compare = page.getByLabel("비교할 리비전");
+        await compare.selectOption("2");
         await button(page, "관리자 리비전 수정").click();
         const reason = page.getByLabel("관리자 수정 사유");
         await reason.fill("백그라운드 검사 동안 보존");
@@ -343,6 +349,7 @@ test("actual permission recheck never opens private queries before a current 204
         heartbeat.release();
         await heartbeatResponse;
         await expect(reason).toHaveValue("백그라운드 검사 동안 보존");
+        await expect(compare).toHaveValue("2");
 
         await revoke();
         const forbidden = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/duplicates") && response.status() === 403);
