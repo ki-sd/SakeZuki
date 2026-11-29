@@ -1,0 +1,303 @@
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+
+const api = "/api/admin/sake-submissions";
+const path = "/admin/submissions";
+const images = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGOIN+nDihiGlgQAL6xIQe9WQiYAAAAASUVORK5CYII=", "base64");
+type Account = "LOGIN" | "ADMIN" | "OTHER_ADMIN" | "SECOND";
+const email = (account: Account) => process.env[`AUTH_TEST_${account}_EMAIL`]!;
+const password = (account: Account) => process.env[`AUTH_TEST_${account}_PASSWORD`]!;
+const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
+
+async function login(page: Page, account: Account, destination: string) {
+    await page.goto("/login?returnTo=" + encodeURIComponent(destination));
+    await page.getByLabel("이메일", { exact: true }).fill(email(account));
+    await page.getByLabel("비밀번호", { exact: true }).fill(password(account));
+    await page.getByRole("button", { name: "이메일로 로그인" }).click();
+    await expect(page).toHaveURL(url => url.pathname === destination);
+}
+
+async function bearer(request: APIRequestContext, account: Account) {
+    const { token, headerName } = await (await request.get("/api/auth/csrf")).json();
+    const response = await request.post("/api/auth/login", {
+        headers: { [headerName]: token }, data: { email: email(account), password: password(account) },
+    });
+    expect(response.status()).toBe(200);
+    return { Authorization: "Bearer " + (await response.json()).accessToken };
+}
+
+async function create(request: APIRequestContext, name: string, image: boolean, owner: Account = "LOGIN") {
+    const headers = await bearer(request, owner);
+    let attachmentId: string | undefined;
+    if (image) {
+        const response = await request.post("/api/user/sake-submissions/uploads", {
+            headers: { ...headers, "Idempotency-Key": crypto.randomUUID() },
+            multipart: { file: { name: "synthetic.png", mimeType: "image/png", buffer: images } },
+        });
+        expect(response.status()).toBe(201);
+        attachmentId = (await response.json()).attachmentId;
+    }
+    const data = {
+        sake: { ja: "管理検証酒 " + name, ko: name },
+        brewery: { existingNo: 1 },
+        variant: "검수 한정", capacityMl: 720,
+        ...(attachmentId ? { attachmentId, imageRights: "합성 이미지 제공 근거", imageConsent: true } : {}),
+    };
+    const response = await request.post("/api/user/sake-submissions", {
+        headers: { ...headers, "Idempotency-Key": crypto.randomUUID() }, data,
+    });
+    expect(response.status()).toBe(201);
+    return { id: (await response.json()).id as string, attachmentId, data };
+}
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+async function prepareApproval(page: Page, image: boolean, duplicates = true) {
+    await button(page, image ? "이미지 포함 승인" : "이미지 없이 승인").click();
+    const identity = page.getByRole("checkbox", { name: "중복 후보와 상품 동일성을 검토했습니다." });
+    if (duplicates) {
+        await expect(identity).toBeDisabled();
+        await button(page, "중복 후보 확인").click();
+    }
+    await expect(identity).not.toBeChecked();
+    await identity.check();
+    await page.getByLabel("처리 사유").fill("검수 기준을 충족했습니다.");
+    if (image) {
+        await page.getByRole("checkbox", { name: "공개 웹 이용 권리를 확보했습니다." }).check();
+        await page.getByLabel("권리 근거", { exact: true }).fill("검수한 합성 fixture의 공개 이용 근거");
+        await page.getByLabel("권리 시작 (UTC)", { exact: true }).fill("2020-01-02T00:00");
+    }
+    await button(page, "확인 화면 열기").click();
+}
+
+async function assertViewport(page: Page, width: number) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+}
+
+test("admin authorization, immutable edits, member revision and text-only approval against Spring and MySQL", async ({ page, request }, info) => {
+    test.setTimeout(95000);
+    const fixture = await create(request, "관리자 텍스트 승인", false);
+    const url = path + "/" + fixture.id;
+    let detailRequests = 0;
+    page.on("request", outgoing => { if (new URL(outgoing.url()).pathname === api + "/" + fixture.id) detailRequests++; });
+    await page.goto(url);
+    await expect(page.getByText("관리자 화면은 로그인이 필요합니다.")).toBeVisible();
+    await login(page, "LOGIN", url);
+    await expect(page.getByRole("alert").filter({ hasText: "관리자 권한이 필요합니다." })).toBeVisible();
+    expect(detailRequests).toBe(0);
+
+    await login(page, "ADMIN", path);
+    await expect(heading(page, "사케 제보 검수")).toBeVisible();
+    await expect(page.getByRole("link", { name: "관리자 텍스트 승인", exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath("admin-queue.png"), fullPage: true });
+    await page.getByRole("link", { name: "관리자 텍스트 승인", exact: true }).click();
+    await expect(heading(page, "리비전 1 검토")).toBeVisible();
+    for (const width of [320, 390, 768, 1280, 1440]) await assertViewport(page, width);
+
+    await button(page, "관리자 리비전 수정").click();
+    await page.getByLabel("사케 한국어 이름 (필수)").fill("관리자 텍스트 수정");
+    await page.getByLabel("관리자 수정 사유").fill("표기를 정리했습니다.");
+    await button(page, "관리자 리비전 확인").click();
+    await button(page, "검수 작업 확정").click();
+    await expect(heading(page, "리비전 2 검토")).toBeVisible();
+    await expect(page.getByText("이전 · 관리자 텍스트 승인")).toBeVisible();
+    await button(page, "보완 요청").click();
+    await page.getByLabel("처리 사유").fill("용량을 확인해 주세요.");
+    await button(page, "확인 화면 열기").click();
+    await button(page, "검수 작업 확정").click();
+    await expect(button(page, "보완 요청")).toHaveCount(0);
+
+    const member = await bearer(request, "LOGIN");
+    const revision = await request.post(`/api/user/sake-submissions/${fixture.id}/revisions`, {
+        headers: member, data: { expectedVersion: 2, data: { ...fixture.data, capacityMl: 750 } },
+    });
+    expect(revision.status()).toBe(201);
+    await page.reload();
+    await expect(heading(page, "리비전 3 검토")).toBeVisible();
+    await prepareApproval(page, false);
+    await assertViewport(page, 320);
+    await page.screenshot({ path: info.outputPath("admin-confirmation-mobile.png"), fullPage: true });
+    const writes: { key?: string; body: string | null }[] = [];
+    await page.route(`**${api}/${fixture.id}/approvals`, async intercepted => {
+        writes.push({ key: intercepted.request().headers()["idempotency-key"], body: intercepted.request().postData() });
+        if (writes.length === 1) await intercepted.abort();
+        else await intercepted.continue();
+    });
+    await button(page, "검수 작업 확정").click();
+    await expect(page.getByText("이전 응답이 확정되지 않았습니다.", { exact: false })).toBeVisible();
+    await button(page, "같은 요청 다시 확인").click();
+    await expect(heading(page, "승인 영수증")).toBeVisible();
+    expect(writes[0].key).toBeTruthy();
+    expect(writes).toEqual([writes[0],writes[0]]);
+    await expect(page.getByRole("link", { name: /공개 상품 #/ })).toHaveAttribute("href", /^\/sake\/\d+$/);
+    await page.getByRole("link", { name: /공개 상품 #/ }).click();
+    await expect(heading(page, "관리자 텍스트 승인")).toBeVisible();
+});
+
+test("real image approval, storage failure, retry and public image rendering", async ({ page, request }, info) => {
+    test.setTimeout(80000);
+    const fixture = await create(request, "관리자 이미지 승인", true);
+    const gate = await bearer(request, "ADMIN");
+    const toggle = async (fail: boolean) => expect((await request.post("/api/admin/e2e-delivery", {
+        params: { fail }, headers: gate,
+    })).status()).toBe(204);
+    await toggle(true);
+    try {
+        await login(page, "ADMIN", path + "/" + fixture.id);
+        await button(page, "비공개 이미지 미리보기").click();
+        await expect(page.getByAltText("관리자용 비공개 제보 이미지")).toHaveAttribute("src", /^blob:/);
+        await prepareApproval(page, true);
+        await button(page, "검수 작업 확정").click();
+        await expect(page.getByText("이미지 승인 작업이 접수되었습니다.")).toBeVisible();
+        await expect(page.getByText("DELIVERY_PUT_IO", { exact: true })).toBeVisible({ timeout: 15000 });
+        await expect(heading(page, "승인 영수증")).toHaveCount(0);
+        await page.screenshot({ path: info.outputPath("admin-image-retry.png"), fullPage: true });
+    } finally { await toggle(false); }
+    await button(page, "승격 작업 재시도").click();
+    await button(page, "검수 작업 확정").click();
+    await expect(heading(page, "승인 영수증")).toBeVisible({ timeout: 18000 });
+    await expect(page.getByText("이미지 포함 승인", { exact: true })).toBeVisible();
+    await page.getByRole("link", { name: /공개 상품 #/ }).click();
+    await expect(page.getByAltText("관리자 이미지 승인", { exact: true })).toBeVisible();
+    await expect.poll(() => page.getByAltText("관리자 이미지 승인", { exact: true })
+        .evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0 && image.src.includes("/api/images/sakes/"))).toBe(true);
+});
+
+async function switchAccount(page: Page, account: Account, url: string) {
+    const signedOut = page.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/logout");
+    await button(page, "로그아웃").click();
+    expect((await signedOut).ok()).toBe(true);
+    await login(page, account, url);
+}
+
+for (const image of [false, true]) {
+    test(`a real delayed ${image ? 202 : 200} cannot finish in a different browser account`, async ({ page, request }) => {
+        test.setTimeout(80000);
+        const fixture = await create(request, image ? "지연 승인 작업 검증" : "지연 카탈로그 승인 검증", image, "ADMIN");
+        const url = path + "/" + fixture.id;
+        const gate = await bearer(request, "ADMIN");
+        const delivery = async (fail: boolean) => expect((await request.post("/api/admin/e2e-delivery", {
+            params: { fail }, headers: gate,
+        })).status()).toBe(204);
+        if (image) await delivery(true);
+        await login(page, "ADMIN", url);
+        await prepareApproval(page, image);
+        const writePath = api + "/" + fixture.id + (image ? "/image-approvals" : "/approvals");
+        let release!: () => void;
+        let processed!: () => void;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        const saved = new Promise<void>(resolve => { processed = resolve; });
+        let writes = 0;
+        await page.route(`**${writePath}`, async route => {
+            writes++;
+            const response = await route.fetch();
+            expect(response.status()).toBe(image ? 202 : 200);
+            processed();
+            await held;
+            await route.fulfill({ response }).catch(() => {});
+        });
+        try {
+            await button(page, "검수 작업 확정").evaluate((node: HTMLButtonElement) => { node.click(); node.click(); });
+            await saved;
+            await switchAccount(page, image ? "OTHER_ADMIN" : "SECOND", url);
+            if (image) {
+                await expect(page.getByText("DELIVERY_PUT_IO", { exact: true })).toBeVisible({ timeout: 15000 });
+                await expect(button(page, "승격 작업 재시도")).toHaveCount(0);
+                await button(page, "승격 작업 중단").click();
+                await button(page, "검수 작업 확정").click();
+                await expect(page.getByText("CANCELLED_BY_ADMIN", { exact: true })).toBeVisible();
+                await expect(heading(page, "승인 영수증")).toHaveCount(0);
+            } else {
+                await expect(page.getByRole("alert").filter({ hasText: "관리자 권한이 필요합니다." })).toBeVisible();
+                await expect(heading(page, "지연 카탈로그 승인 검증")).toHaveCount(0);
+            }
+            release();
+            expect(writes).toBe(1);
+            await expect(page.getByText("이미지 승인 작업이 접수되었습니다.")).toHaveCount(0);
+            if (!image) await expect(page.getByText("검수 요청을 처리했습니다.")).toHaveCount(0);
+        } finally {
+            release();
+            if (image) await delivery(false);
+        }
+    });
+}
+
+test("actual expired JWT denial already on the wire is not replayed across accounts", async ({ page, context, request }) => {
+    test.setTimeout(145000);
+    const fixture = await create(request, "만료 관리자 승인 검증", false, "ADMIN");
+    const url = path + "/" + fixture.id;
+    const initialAccess = page.waitForRequest(req => new URL(req.url()).pathname === api + "/access");
+    await login(page, "ADMIN", url);
+    const expired = (await initialAccess).headers().authorization;
+    expect(!!expired).toBe(true);
+    await prepareApproval(page, false);
+    await expect.poll(async () => (await context.request.get(api + "/access", {
+        headers: { Authorization: expired },
+    })).status(), { timeout: 75000, intervals: [1000, 2000] }).toBe(401);
+    let release!: () => void;
+    let signal!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const denied = new Promise<void>(resolve => { signal = resolve; });
+    let attempts = 0;
+    await page.route(`**${api}/${fixture.id}/approvals`, async route => {
+        attempts++;
+        // Periodic access checks can refresh the tab. Present the captured JWT to exercise a real server expiry.
+        const response = await route.fetch({ headers: { ...route.request().headers(), authorization: expired } });
+        expect(response.status()).toBe(401);
+        signal();
+        await held;
+        await route.fulfill({ response }).catch(() => {});
+    });
+    try {
+        await button(page, "검수 작업 확정").click();
+        await denied;
+        await switchAccount(page, "OTHER_ADMIN", url);
+        release();
+        await expect(heading(page, "리비전 1 검토")).toBeVisible();
+        await expect(heading(page, "승인 영수증")).toHaveCount(0);
+        await expect(page.getByText("검수 요청을 처리했습니다.")).toHaveCount(0);
+        expect(attempts).toBe(1);
+    } finally { release(); }
+});
+
+test("shared cookie change discards a delayed image and current DB role revocation clears private state", async ({ page, context, request }) => {
+    test.setTimeout(75000);
+    const fixture = await create(request, "관리 권한 전환 검증", true, "OTHER_ADMIN");
+    const route = path + "/" + fixture.id;
+    await login(page, "ADMIN", route);
+    await expect(heading(page, "리비전 1 검토")).toBeVisible();
+    let release!: () => void;
+    let captured!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const capturedRead = new Promise<void>(resolve => { captured = resolve; });
+    await page.route(`**${api}/${fixture.id}/attachments/${fixture.attachmentId}`, async intercepted => {
+        const response = await intercepted.fetch();
+        expect(response.status()).toBe(200);
+        captured();
+        await held;
+        await intercepted.fulfill({ response }).catch(() => {});
+    });
+    try {
+        await button(page, "비공개 이미지 미리보기").click();
+        await capturedRead;
+        const otherTab = await context.newPage();
+        await login(otherTab, "OTHER_ADMIN", path);
+        await expect(page.getByText("관리자 화면은 로그인이 필요합니다.")).toBeVisible();
+        release();
+        await expect(heading(page, "관리 권한 전환 검증")).toHaveCount(0);
+        await expect(page.getByAltText("관리자용 비공개 제보 이미지")).toHaveCount(0);
+        await otherTab.close();
+    } finally { release(); }
+
+    await page.unrouteAll();
+    await login(page, "OTHER_ADMIN", route);
+    await button(page, "비공개 이미지 미리보기").click();
+    const blob = await page.getByAltText("관리자용 비공개 제보 이미지").getAttribute("src");
+    expect(blob).toMatch(/^blob:/);
+    const headers = await bearer(request, "OTHER_ADMIN");
+    expect((await request.post("/api/admin/e2e-revoke", { headers })).status()).toBe(204);
+    await expect(page.getByRole("alert").filter({ hasText: "현재 계정에 이 작업의 관리자 권한이 없습니다." })).toBeVisible({ timeout: 20000 });
+    await expect(page.getByAltText("관리자용 비공개 제보 이미지")).toHaveCount(0);
+    expect(await page.evaluate(async url => {
+        try { await fetch(url!); return false; } catch { return true; }
+    }, blob)).toBe(true);
+});

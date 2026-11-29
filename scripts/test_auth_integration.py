@@ -36,6 +36,9 @@ def main():
     env.update(AUTH_TEST_LOGIN_EMAIL=secrets.token_hex(12) + "@example.invalid", AUTH_TEST_LOGIN_PASSWORD=secrets.token_urlsafe(24),
                AUTH_TEST_BASE_URL="http://localhost:3001", BACKEND_ORIGIN="http://127.0.0.1:8081", AUTH_TEST_DIST_DIR=".next-auth-e2e")
     env.update(AUTH_TEST_SECOND_EMAIL=secrets.token_hex(12) + "@example.invalid", AUTH_TEST_SECOND_PASSWORD=secrets.token_urlsafe(24))
+    for role in ("ADMIN", "OTHER_ADMIN"):
+        env[f"AUTH_TEST_{role}_EMAIL"] = secrets.token_hex(12) + "@example.invalid"
+        env[f"AUTH_TEST_{role}_PASSWORD"] = secrets.token_urlsafe(24)
     # 일반 기동 테스트도 같은 분리 DB만 사용한다. 기존 .env를 테스트 설정으로 가져오지 않는다.
     env.update(SPRING_CONFIG_IMPORT="", MYSQL_HOST="127.0.0.1", MYSQL_PORT="3308", MYSQL_DATABASE="sakezuki_auth_it",
                MYSQL_USER=env["AUTH_TEST_DB_USER"], MYSQL_PASSWORD=env["AUTH_TEST_DB_PASSWORD"], JWT_SECRET=base64.b64encode(secrets.token_bytes(32)).decode("ascii"),
@@ -116,6 +119,35 @@ def main():
         if counts.stdout.strip().split() != ["0","0","0","10"]:
             raise RuntimeError("Cross-session fixture data changed")
         print("Cross-session fixture: submissions=0, attachments=0, reserved_bytes=0, unchanged_credit=10", flush=True)
+        admins = subprocess.run(compose + ["exec", "-T", "mysql-auth-test", "sh", "-c",
+                                'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root -N -B sakezuki_auth_it'],
+                                env=env, cwd=ROOT, capture_output=True, text=True, check=True, input=f"""
+            SELECT r.payload->>'$.sake.ko',
+                   (SELECT COUNT(*) FROM SUBMISSION_APPROVAL a WHERE a.submission_id=s.id),
+                   (SELECT COUNT(*) FROM SUBMISSION_APPROVAL a JOIN MEMBER m ON m.no=a.actor_no
+                        WHERE a.submission_id=s.id AND m.email='{env["AUTH_TEST_ADMIN_EMAIL"]}'),
+                   (SELECT COUNT(*) FROM SUBMISSION_IMAGE_APPROVAL_JOB j WHERE j.submission_id=s.id),
+                   (SELECT COUNT(*) FROM SUBMISSION_IMAGE_APPROVAL_JOB j JOIN MEMBER m ON m.no=j.actor_no
+                        WHERE j.submission_id=s.id AND m.email='{env["AUTH_TEST_ADMIN_EMAIL"]}'),
+                   (SELECT COUNT(*) FROM SUBMISSION_IMAGE_APPROVAL_JOB j JOIN MEMBER m ON m.no=j.cancelled_by
+                        WHERE j.submission_id=s.id AND m.email='{env["AUTH_TEST_OTHER_ADMIN_EMAIL"]}'),
+                   (SELECT COUNT(*) FROM IMAGE_RIGHTS_EVENT e JOIN SUBMISSION_IMAGE_APPROVAL_JOB j ON j.asset_id=e.asset_id
+                        WHERE j.submission_id=s.id),
+                   (SELECT COUNT(*) FROM SUBMISSION_EVENT e WHERE e.submission_id=s.id AND e.actor_role='ADMIN')
+            FROM CATALOG_SUBMISSION s JOIN SUBMISSION_REVISION r
+                ON r.submission_id=s.id AND r.revision_no=s.current_revision_no
+            WHERE r.payload->>'$.sake.ko' IN ('지연 카탈로그 승인 검증','지연 승인 작업 검증','만료 관리자 승인 검증');
+            """)
+        expected = {
+            "지연 카탈로그 승인 검증": ["1", "1", "0", "0", "0", "0", "1"],
+            "지연 승인 작업 검증": ["0", "0", "1", "1", "1", "1", "0"],
+            "만료 관리자 승인 검증": ["0", "0", "0", "0", "0", "0", "0"],
+        }
+        actual = dict((parts[0], parts[1:]) for parts in
+                      (row.split("\t") for row in admins.stdout.strip().splitlines()))
+        if actual != expected:
+            raise RuntimeError(f"Admin cross-session approval, rights or audit counters changed: {actual}")
+        print("Admin cross-session fixtures: three submissions and approval, rights, job, audit invariants confirmed", flush=True)
         return 0
     finally:
         for child in reversed(children):

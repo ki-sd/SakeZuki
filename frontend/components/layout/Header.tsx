@@ -41,6 +41,7 @@ export default function Header (){
                     </Link>
                     {status === "loading" ? <span className="text-xs text-stone-500" role="status">확인 중…</span> : member ? <>
                         <Link href="/account" className="text-stone-600 hover:text-stone-900">{member.roles.includes("ROLE_ADMIN") ? "관리자 계정" : "내 계정"}</Link>
+                        {member.roles.includes("ROLE_ADMIN") && <Link href="/admin" className="text-stone-600 hover:text-stone-900">관리자 검수</Link>}
                         <button type="button" className="cursor-pointer text-stone-500 disabled:opacity-50" onClick={signOut} disabled={busy}>{busy ? "로그아웃 중…" : "로그아웃"}</button>
                     </> : <Link href={`/login?returnTo=${encodeURIComponent(pathname)}`} className="text-stone-600 hover:text-stone-900">로그인</Link>}
                 </nav>

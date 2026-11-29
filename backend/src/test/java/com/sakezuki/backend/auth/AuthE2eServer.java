@@ -15,6 +15,15 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.springframework.boot.test.context.TestComponent;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
 
 /** Test-only server: refuses every DB except the disposable localhost:3308 database. */
 public class AuthE2eServer {
@@ -35,6 +44,7 @@ public class AuthE2eServer {
                 Map.entry("auth.frontend-url", "http://localhost:3001"),
                 Map.entry("jwt.secret", Base64.getEncoder().encodeToString(key)),
                 Map.entry("jwt.access-token-expiration", "2s"),
+                Map.entry("ugc.image-approval.enabled", "true"), Map.entry("ugc.image-approval.poll-ms", "250"),
                 Map.entry("logging.level.com.zaxxer.hikari", "INFO")
         ).forEach(System::setProperty);
         var context = new SpringApplication(BackendApplication.class, StagingFixture.class).run(args);
@@ -77,16 +87,39 @@ public class AuthE2eServer {
         db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES(?,'ROLE_USER')",secondNo);
         db.update("INSERT INTO MEMBER_VERIFICATION VALUES(?,'e2e','e2e-second',?,?,TRUE)",secondNo,now,now);
         db.update("INSERT INTO CREDIT_ACCOUNT VALUES(?,10)",secondNo);
+        for (String label : java.util.List.of("ADMIN", "OTHER_ADMIN")) {
+            String adminEmail = System.getenv("AUTH_TEST_" + label + "_EMAIL");
+            db.update("INSERT INTO MEMBER(email,password,name,address1,phone) VALUES(?,?,?,?,?)", adminEmail,
+                    context.getBean(PasswordEncoder.class).encode(System.getenv("AUTH_TEST_" + label + "_PASSWORD")),
+                    "E2E test administrator","Test address","e2e-" + java.util.UUID.randomUUID().toString().substring(0,12));
+            Long admin = db.queryForObject("SELECT no FROM MEMBER WHERE email=?",Long.class,adminEmail);
+            db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES(?,'ROLE_ADMIN')", admin);
+        }
         System.out.println("AUTH_E2E_FOOD="+food);
         System.out.println("AUTH_E2E_READY");
     }
     @TestConfiguration(proxyBeanMethods = false)
     static class StagingFixture {
+        @Bean
+        AtomicBoolean deliveryFailure() { return new AtomicBoolean(); }
+
+        @Bean
+        AdminFixture adminFixture(JdbcTemplate db, AtomicBoolean deliveryFailure) {
+            return new AdminFixture(db, deliveryFailure);
+        }
+
         @Bean @Primary
-        ImageStores e2eImageStores() {
+        ImageStores e2eImageStores(AtomicBoolean failure) {
+            var staging = store(new AtomicBoolean());
+            var delivery = store(failure);
+            return area -> Optional.of(area == ImageStores.Area.STAGING ? staging : delivery);
+        }
+
+        private static ImageStorage.Readable store(AtomicBoolean failWrites) {
             var objects = new ConcurrentHashMap<String, ImageStorage.Payload>();
-            ImageStorage.Readable staging = new ImageStorage.Readable() {
-                @Override public boolean createIfAbsent(ObjectKey key, String mime, String hash, byte[] bytes) {
+            return new ImageStorage.Readable() {
+                @Override public boolean createIfAbsent(ObjectKey key, String mime, String hash, byte[] bytes) throws java.io.IOException {
+                    if (failWrites.get()) throw new java.io.IOException("synthetic delivery write failure");
                     return objects.putIfAbsent(key.value(),new Payload(mime,CACHE_CONTROL,hash,bytes.clone()))==null;
                 }
 
@@ -102,8 +135,31 @@ public class AuthE2eServer {
                     return Optional.of(new Payload(value.contentType(),value.cacheControl(),value.declaredSha256(),value.bytes().clone()));
                 }
             };
-            return area -> area==ImageStores.Area.STAGING ? Optional.of(staging) : Optional.empty();
         }
     }
 
+    @TestComponent
+    @RestController
+    static class AdminFixture {
+        private final JdbcTemplate db;
+        private final AtomicBoolean deliveryFailure;
+
+        AdminFixture(JdbcTemplate db, AtomicBoolean deliveryFailure) {
+            this.db = db;
+            this.deliveryFailure = deliveryFailure;
+        }
+
+        @PostMapping("/api/admin/e2e-delivery")
+        @ResponseStatus(HttpStatus.NO_CONTENT)
+        void failDelivery(@RequestParam boolean fail) {
+            deliveryFailure.set(fail);
+        }
+
+        @PostMapping("/api/admin/e2e-revoke")
+        @ResponseStatus(HttpStatus.NO_CONTENT)
+        void revoke(@AuthenticationPrincipal Jwt jwt) {
+            db.update("DELETE FROM MEMBER_AUTHORITY WHERE authority='ROLE_ADMIN' AND member_no=?",
+                    Long.parseLong(jwt.getSubject()));
+        }
+    }
 }

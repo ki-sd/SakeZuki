@@ -1,6 +1,6 @@
 # 현재 프로젝트 상태
 
-2026-11-28 KST 기록. 저장소 기준 `main@18331d21695e146578a1b5748d1d6270ff86ab65`. 세션 시작 시 다시 확인한다.
+2026-11-29 KST 기록. 저장소 기준 `main@154b19acef63c0016a037eacef0fecdf50bccde4`. 세션 시작 시 다시 확인한다.
 
 | 영역 | main 구현 및 상태 |
 | --- | --- |
@@ -15,6 +15,8 @@
 PR #2 인증·크레딧은 main에 병합됐다. PR #3은 선행 브랜치에 병합됐고, PR #4가 그 결과를 main에 반영했다. 아래 CI는 PR #4 head `70710bb5964f4e42ae56be02f22ff82a1377907b` 대상이다. main 병합 커밋과 SHA는 다르며 Git tree는 동일하다. backend 28 + MySQL 24, frontend 16, Chromium 9 및 Linux Docker HTTP/HTTPS 통과가 기록돼 있다. [PR #2](https://github.com/ki-sd/SakeZuki/pull/2) · [PR #3](https://github.com/ki-sd/SakeZuki/pull/3) · [PR #4](https://github.com/ki-sd/SakeZuki/pull/4) · [CI](https://github.com/ki-sd/SakeZuki/actions/runs/44987630641)
 
 DEV-01에서 게시된 Cloud 환경 복원과 개발 기준선을 확인했다. Cloud의 공개 컨테이너 빌드 제약과 동일 Git tree에 대한 CI 결과는 [DEV-01 검증 기록](CLOUD_SETUP.md#dev-01-cloud-기준선)을 참조한다.
+
+UGC-03A는 최종 독립 QA PASS 후 main에 병합됐다. UGC-03B는 관리자 검수·리비전·이미지 승인 작업 화면과 최소 읽기 API 확장을 별도 브랜치에서 검증한다. [UGC-03A 최종 증거](UGC-03A_QA_PR20.md#최종-독립-qa와-병합) · [UGC-03B 계약](UGC-03B_ADMIN_REVIEW_UI.md)
 
 ## 사용자 제공 운영 기록
 

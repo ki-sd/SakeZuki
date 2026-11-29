@@ -52,9 +52,11 @@ class AdminReviewService {
     record Receipt(String id, String status, long version, int currentRevision) {}
     record Attachment(String id, String status, String stagingState, String rightsState, String previewUrl) {}
     record Revision(int number, Integer parent, long authorNo, String authorRole, int schemaVersion,
-                    String kind, JsonNode data, Attachment attachment, LocalDateTime createdAt) {}
+                    String kind, JsonNode data, Attachment attachment, LocalDateTime createdAt,
+                    AdminReviewRepository.Relation brewery, AdminReviewRepository.Relation brand) {}
     record Detail(AdminReviewRepository.Head submission, Revision original, Revision current,
-                  List<Revision> previous, List<AdminReviewRepository.Event> events) {}
+                  List<Revision> previous, List<AdminReviewRepository.Event> events,
+                  AdminReviewRepository.ApprovalReceipt approval) {}
     record Candidate(AdminReviewRepository.Candidate catalog, List<String> matchReasons, List<String> reviewDifferences,
                      List<AdminReviewRepository.Source> sourceIdentifiers) {}
     record Duplicates(int currentRevision, long version, int limit, List<String> unavailableCatalogFields,
@@ -78,9 +80,11 @@ class AdminReviewService {
         if (current.number() != head.revision()) throw new IllegalStateException("submission revision pointer mismatch");
         var names = current.data().path("sake");
         var summary = new AdminReviewRepository.Head(head.id(), head.owner(), head.status(), head.version(), head.revision(),
-                names.path("ja").asString(), names.path("ko").asString(), head.createdAt(), head.updatedAt(),head.approvalJob());
+                names.path("ja").asString(), names.path("ko").asString(), head.createdAt(), head.updatedAt(),head.approvalJob(),
+                current.brewery(),current.brand(),current.attachment()!=null);
+        var approval = "APPROVED".equals(head.status()) ? reviews.approvalReceipt(head.id()).orElse(null) : null;
         return new Detail(summary, versions.getFirst(), current, versions.stream()
-                .filter(r -> r.number() != 1 && r.number() != current.number()).toList(), reviews.events(head));
+                .filter(r -> r.number() != 1 && r.number() != current.number()).toList(), reviews.events(head), approval);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -175,7 +179,7 @@ class AdminReviewService {
                 row.attachmentStatus(), row.stagingState(), row.rightsState(), row.previewable()
                         ? AdminReviewController.ROOT + "/" + id + "/attachments/" + row.attachmentId() : null);
         return new Revision(row.number(), row.parent(), row.author(), row.role(), row.schema(), row.kind(),
-                json.readTree(row.payload()), attachment, row.createdAt());
+                json.readTree(row.payload()), attachment, row.createdAt(),row.brewery(),row.brand());
     }
 
     private static Candidate compare(SubmissionInput draft, AdminReviewRepository.RankedCandidate ranked,

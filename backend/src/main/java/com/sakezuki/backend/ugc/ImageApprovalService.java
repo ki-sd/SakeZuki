@@ -52,7 +52,7 @@ class ImageApprovalService {
     record JobView(long id, String submissionId, int revisionNo, String state, int attempts, String failureCode,
                    LocalDateTime leaseUntil, LocalDateTime nextAttemptAt, LocalDateTime lastAttemptAt, UUID assetId,
                    Long deliveryObjectId, long rightsEventId, boolean currentGrant, boolean activePublicReference,
-                   CatalogApprovalService.Receipt approval) {}
+                   CatalogApprovalService.Receipt approval, boolean requestedByCurrentAdmin) {}
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public JobView request(long actor, UUID id, UUID key, Request request) {
@@ -62,7 +62,7 @@ class ImageApprovalService {
         var replay = jobs.byKey(actor,key);
         if (replay.isPresent()) {
             if (!hash.equals(replay.get().hash())) throw SubmissionErrors.conflict();
-            return view(replay.get());
+            return view(replay.get(),actor);
         }
         if (!enabled) throw SubmissionErrors.error(503,"이미지 승인 작업이 비활성화되어 있습니다.");
         if (approval.approval(actor,key).isPresent()) throw SubmissionErrors.conflict();
@@ -94,20 +94,20 @@ class ImageApprovalService {
         long grant = publication.recordRights(asset, ImagePublicationService.Decision.GRANTED,rights.evidence(),
                 "member:"+actor,from,until);
         jobs.insert(head,actor,key,hash,request.reason(),asset,grant,staging);
-        return view(jobs.byKey(actor,key).orElseThrow());
+        return view(jobs.byKey(actor,key).orElseThrow(),actor);
     }
 
     @Transactional(readOnly = true,isolation = Isolation.REPEATABLE_READ)
     public JobView status(long actor, UUID submission) {
         access.requireCurrent(actor);
-        return view(jobs.latest(submission.toString(),false).orElseThrow(SubmissionErrors::missing));
+        return view(jobs.latest(submission.toString(),false).orElseThrow(SubmissionErrors::missing),actor);
     }
 
     @Transactional(readOnly = true,isolation = Isolation.REPEATABLE_READ)
     public JobView status(long actor, UUID submission, long id) {
         access.requireCurrent(actor);
         return view(jobs.byId(id).filter(job -> job.submission().equals(submission.toString()))
-                .orElseThrow(SubmissionErrors::missing));
+                .orElseThrow(SubmissionErrors::missing),actor);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -123,7 +123,7 @@ class ImageApprovalService {
         } else {
             jobs.cancel(job,actor);
         }
-        return view(jobs.byId(job.id()).orElseThrow());
+        return view(jobs.byId(job.id()).orElseThrow(),actor);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -168,7 +168,7 @@ class ImageApprovalService {
         }
     }
 
-    private JobView view(ImageApprovalJobs.Job job) {
+    private JobView view(ImageApprovalJobs.Job job, long actor) {
         var receipt = job.sake()==null ? null : approval.approval(job.actor(),UUID.fromString(job.key())).orElseThrow().receipt();
         boolean processing = "PROCESSING".equals(job.state());
         var references = sql.sql("""
@@ -178,7 +178,7 @@ class ImageApprovalService {
                 .query((rs,row) -> new References(rs.getBoolean(1),rs.getBoolean(2))).single();
         return new JobView(job.id(),job.submission(),job.revision(),job.state(),job.attempts(),job.failure(),
                 processing ? job.due() : null,processing ? null : job.due(),job.lastAttempt(),job.asset(),job.delivery(),
-                job.grant(),references.currentGrant(),references.linked(),receipt);
+                job.grant(),references.currentGrant(),references.linked(),receipt,job.actor()==actor);
     }
 
     private record References(boolean currentGrant, boolean linked) {}

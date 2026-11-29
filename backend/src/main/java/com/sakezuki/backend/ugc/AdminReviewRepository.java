@@ -47,7 +47,11 @@ class AdminReviewRepository {
     }
 
     record Head(String id, long owner, String status, long version, int revision,
-                String nameJa, String nameKo, LocalDateTime createdAt, LocalDateTime updatedAt, JobSummary approvalJob) {}
+                String nameJa, String nameKo, LocalDateTime createdAt, LocalDateTime updatedAt, JobSummary approvalJob,
+                Relation brewery, Relation brand, boolean hasAttachment) {}
+    record Relation(Names names, boolean proposed) {}
+    record ApprovalReceipt(long sakeNo, int revisionNo, long actorNo, String reason,
+                           LocalDateTime approvedAt, boolean includesImage) {}
     record JobSummary(long id, String state, boolean active, int attempts, String failureCode) {}
 
     private static final String JOB_FIELDS = """
@@ -59,9 +63,23 @@ class AdminReviewRepository {
                 SELECT MAX(recent.id) FROM SUBMISSION_IMAGE_APPROVAL_JOB recent
                 WHERE recent.submission_id=s.id)
             """;
+    private static final String RELATION_IDS = """
+            CAST(NULLIF(r.payload->>'$.brewery.existingNo','null') AS UNSIGNED) AS brewery_no,
+            CAST(NULLIF(r.payload->>'$.brand.existingNo','null') AS UNSIGNED) AS brand_no
+            """;
+    private static final String PROPOSED_NAMES = """
+            CASE WHEN JSON_TYPE(r.payload->'$.brewery.proposed.ja')='STRING' THEN r.payload->>'$.brewery.proposed.ja' END AS brewery_proposed_ja,
+            r.payload->>'$.brewery.proposed.ko' AS brewery_proposed_ko,
+            CASE WHEN JSON_TYPE(r.payload->'$.brand.proposed.ja')='STRING' THEN r.payload->>'$.brand.proposed.ja' END AS brand_proposed_ja,
+            r.payload->>'$.brand.proposed.ko' AS brand_proposed_ko
+            """;
+    private static final String RELATION_NAMES = """
+            br.name_ja AS brewery_ja,br.name_ko AS brewery_ko,
+            bd.name_ja AS brand_ja,bd.name_ko AS brand_ko
+            """;
     record Revision(int number, Integer parent, long author, String role, int schema, String kind,
                     String payload, String attachmentId, String attachmentStatus, String stagingState,
-                    String rightsState, boolean previewable, LocalDateTime createdAt) {}
+                    String rightsState, boolean previewable, LocalDateTime createdAt, Relation brewery, Relation brand) {}
     record Event(int revision, long actor, String role, String from, String to, String reason, LocalDateTime createdAt) {}
     record Decision(String hash, String submission, int revision, String action, long version) {}
     record Names(String ja, String ko) {}
@@ -71,23 +89,29 @@ class AdminReviewRepository {
     record Source(long sakeNo, String system, String externalKey) {}
 
     List<Head> list(Status status, Sort sort, String query, int offset, int limit) {
-        String order = " ORDER BY s." + (sort == Sort.CREATED ? "created_at" : "updated_at") + " DESC, s.id DESC";
-        String page = """
-                SELECT s.id,s.owner_no,s.status,s.version,s.current_revision_no,s.created_at,s.updated_at,
-                       %1$s AS name_ja, %2$s AS name_ko
-                FROM CATALOG_SUBMISSION s
-                JOIN SUBMISSION_REVISION r ON r.submission_id=s.id AND r.revision_no=s.current_revision_no
-                WHERE 1=1
-                """.formatted(jsonName("ja"),jsonName("ko")) + (status == null ? "" : " AND s.status=:status\n")
-                + (query == null || query.isEmpty() ? "" : """
-                    AND (%s LIKE :search ESCAPE '!' OR %s LIKE :search ESCAPE '!' OR %s LIKE :search ESCAPE '!')
-                    """.formatted(jsonName("ja"),jsonName("ko"),jsonName("kana")))
-                + order + " LIMIT :limit OFFSET :offset";
-        String statement = "SELECT s.*, " + JOB_FIELDS + " FROM (" + page + ") s " + JOB_JOIN + order;
+        String statement = listSql(status, sort, query != null && !query.isEmpty());
         var params = sql.sql(statement).param("limit", limit).param("offset", offset);
         if (status != null) params.param("status", status.name());
         if (query != null && !query.isEmpty()) params.param("search", "%" + escapeLike(query) + "%");
-        return params.query(AdminReviewRepository::head).list();
+        return params.query((rs, row) -> head(rs, true)).list();
+    }
+
+    static String listSql(Status status, Sort sort, boolean search) {
+        String order = " ORDER BY s." + (sort == Sort.CREATED ? "created_at" : "updated_at") + " DESC, s.id DESC";
+        String page = """
+                SELECT s.id,s.owner_no,s.status,s.version,s.current_revision_no,s.created_at,s.updated_at,
+                       %1$s AS name_ja, %2$s AS name_ko, r.attachment_id IS NOT NULL AS has_attachment,
+                       %3$s, %4$s
+                FROM CATALOG_SUBMISSION s
+                JOIN SUBMISSION_REVISION r ON r.submission_id=s.id AND r.revision_no=s.current_revision_no
+                WHERE 1=1
+                """.formatted(jsonName("ja"),jsonName("ko"),RELATION_IDS,PROPOSED_NAMES) + (status == null ? "" : " AND s.status=:status\n")
+                + (!search ? "" : """
+                    AND (%s LIKE :search ESCAPE '!' OR %s LIKE :search ESCAPE '!' OR %s LIKE :search ESCAPE '!')
+                    """.formatted(jsonName("ja"),jsonName("ko"),jsonName("kana")))
+                + order + " LIMIT :limit OFFSET :offset";
+        return "SELECT s.*, " + JOB_FIELDS + "," + RELATION_NAMES + " FROM (" + page + ") s "
+                + JOB_JOIN + " LEFT JOIN BREWERY br ON br.no=s.brewery_no LEFT JOIN BRAND bd ON bd.no=s.brand_no " + order;
     }
 
     private static String jsonName(String field) {
@@ -102,7 +126,7 @@ class AdminReviewRepository {
                        NULL AS name_ja,NULL AS name_ko,
                 """ + fields + " FROM CATALOG_SUBMISSION s " + (lock ? "" : JOB_JOIN) + " WHERE s.id=?";
         return sql.sql(lock ? query + " FOR UPDATE" : query).param(id.toString())
-                .query(AdminReviewRepository::head).optional();
+                .query((rs, row) -> head(rs, false)).optional();
     }
 
     Revision current(Head head) {
@@ -113,23 +137,35 @@ class AdminReviewRepository {
                 LEFT JOIN SUBMISSION_ATTACHMENT a ON a.id=r.attachment_id AND a.submission_id=r.submission_id
                     AND a.owner_no=? AND a.asset_id=a.id
                 WHERE r.submission_id=? AND r.revision_no=?
-                """).params(head.owner(),head.id(),head.revision()).query(AdminReviewRepository::revision).single();
+                """).params(head.owner(),head.id(),head.revision()).query((rs, row) -> revision(rs, false)).single();
     }
 
     List<Revision> revisions(Head head) {
         return sql.sql("""
-                SELECT r.*, a.status AS attachment_status, o.storage_state,
+                SELECT r.*, a.status AS attachment_status, o.storage_state, %s, %s,
                        (SELECT e.decision FROM IMAGE_RIGHTS_EVENT e WHERE e.asset_id=a.asset_id
                             ORDER BY e.id DESC LIMIT 1) AS rights_state,
                        (v.asset_id IS NOT NULL AND a.status='READY'
                         AND s.status IN ('PENDING','NEEDS_REVISION') AND m.status='ACTIVE') AS previewable
                 FROM SUBMISSION_REVISION r JOIN CATALOG_SUBMISSION s ON s.id=r.submission_id
                 JOIN MEMBER m ON m.no=s.owner_no
+                LEFT JOIN BREWERY br ON br.no=CAST(NULLIF(r.payload->>'$.brewery.existingNo','null') AS UNSIGNED)
+                LEFT JOIN BRAND bd ON bd.no=CAST(NULLIF(r.payload->>'$.brand.existingNo','null') AS UNSIGNED)
                 LEFT JOIN SUBMISSION_ATTACHMENT a ON a.id=r.attachment_id AND a.submission_id=s.id AND a.owner_no=s.owner_no
                 LEFT JOIN IMAGE_OBJECT o ON o.asset_id=a.asset_id AND o.storage_area='STAGING'
                 LEFT JOIN UGC_VERIFIED_STAGING v ON v.asset_id=a.asset_id
                 WHERE r.submission_id=? ORDER BY r.revision_no
-                """).param(head.id()).query(AdminReviewRepository::revision).list();
+                """.formatted(PROPOSED_NAMES,RELATION_NAMES)).param(head.id()).query((rs, row) -> revision(rs, true)).list();
+    }
+
+    Optional<ApprovalReceipt> approvalReceipt(String submission) {
+        return sql.sql("""
+                SELECT a.sake_no,a.revision_no,a.actor_no,a.reason,a.created_at,
+                    EXISTS(SELECT 1 FROM SUBMISSION_IMAGE_APPROVAL_JOB j
+                           WHERE j.submission_id=a.submission_id AND j.state='COMPLETED' AND j.result_sake_no=a.sake_no)
+                FROM SUBMISSION_APPROVAL a WHERE a.submission_id=?
+                """).param(submission).query((rs, row) -> new ApprovalReceipt(rs.getLong(1),rs.getInt(2),
+                        rs.getLong(3),rs.getString(4),rs.getObject(5,LocalDateTime.class),rs.getBoolean(6))).optional();
     }
 
     List<Event> events(Head head) {
@@ -220,20 +256,33 @@ class AdminReviewRepository {
                     new Source(rs.getLong(1), rs.getString(2), rs.getString(3))).list();
     }
 
-    private static Head head(ResultSet rs, int row) throws SQLException {
+    private static Head head(ResultSet rs, boolean relations) throws SQLException {
         Long jobId = rs.getObject("job_id",Long.class);
         var job = jobId == null ? null : new JobSummary(jobId,rs.getString("job_state"),rs.getBoolean("job_active"),
                 rs.getInt("job_attempts"),rs.getString("job_failure"));
         return new Head(rs.getString("id"),rs.getLong("owner_no"),rs.getString("status"),rs.getLong("version"),
                 rs.getInt("current_revision_no"),rs.getString("name_ja"),rs.getString("name_ko"),
-                rs.getObject("created_at",LocalDateTime.class),rs.getObject("updated_at",LocalDateTime.class),job);
+                rs.getObject("created_at",LocalDateTime.class),rs.getObject("updated_at",LocalDateTime.class),job,
+                relations ? relation(rs,"brewery") : null, relations ? relation(rs,"brand") : null,
+                relations && rs.getBoolean("has_attachment"));
     }
 
-    private static Revision revision(ResultSet rs, int row) throws SQLException {
+    private static Revision revision(ResultSet rs, boolean relations) throws SQLException {
         return new Revision(rs.getInt("revision_no"),rs.getObject("parent_revision_no",Integer.class),rs.getLong("author_no"),
                 rs.getString("author_role"),rs.getInt("schema_version"),rs.getString("revision_kind"),rs.getString("payload"),
                 rs.getString("attachment_id"),rs.getString("attachment_status"),rs.getString("storage_state"),
-                rs.getString("rights_state"),rs.getBoolean("previewable"),rs.getObject("created_at",LocalDateTime.class));
+                rs.getString("rights_state"),rs.getBoolean("previewable"),rs.getObject("created_at",LocalDateTime.class),
+                relations ? relation(rs,"brewery") : null, relations ? relation(rs,"brand") : null);
+    }
+
+    private static Relation relation(ResultSet rs, String label) throws SQLException {
+        String proposed = rs.getString(label + "_proposed_ja");
+        if (proposed != null) {
+            return new Relation(new Names(proposed,rs.getString(label + "_proposed_ko")),true);
+        }
+        String name = rs.getString(label + "_ja");
+        String korean = rs.getString(label + "_ko");
+        return name == null && korean == null ? null : new Relation(new Names(name,korean),false);
     }
 
     private static String prefix(String value) {

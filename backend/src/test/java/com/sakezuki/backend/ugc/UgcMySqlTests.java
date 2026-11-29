@@ -589,6 +589,9 @@ class UgcMySqlTests {
         String id = submit(owner, draft(null));
         String path = adminPath(id);
         assertEquals(401, get(null, ADMIN).statusCode());
+        assertEquals(401, get(null, ADMIN+"/access").statusCode());
+        assertEquals(403, get(owner, ADMIN+"/access").statusCode());
+        assertEquals(204, get(admin, ADMIN+"/access").statusCode());
         assertEquals(403, get(owner, path).statusCode());
         assertEquals(404, get(admin, adminPath(UUID.randomUUID().toString())).statusCode());
         var detail = get(admin, path);
@@ -608,10 +611,12 @@ class UgcMySqlTests {
         assertEquals(422, post(admin,path+"/decisions",UUID.randomUUID(),Map.of(
                 "actorNo",owner.no(),"expectedVersion",0,"revisionNo",1,"decision","REJECT","reason","시험")).statusCode());
         db.update("DELETE FROM MEMBER_AUTHORITY WHERE member_no=? AND authority='ROLE_ADMIN'", admin.no());
+        assertEquals(403, get(admin, ADMIN+"/access").statusCode());
         assertEquals(403, get(admin, path).statusCode());
         assertEquals(403, postJson(admin,path+"/decisions",UUID.randomUUID(),"{",false).statusCode());
         db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES(?,'ROLE_ADMIN')",admin.no());
         db.update("UPDATE MEMBER SET status='INACTIVE' WHERE no=?",admin.no());
+        assertEquals(401, get(admin,ADMIN+"/access").statusCode());
         assertEquals(401, get(admin,path).statusCode());
     }
 
@@ -624,6 +629,9 @@ class UgcMySqlTests {
         String marker = "검수" + UUID.randomUUID();
         firstDraft.put("sake",Map.of("ja",marker+" 1","ko","합성"));
         secondDraft.put("sake",Map.of("ja",marker+" 2","ko","합성"));
+        firstDraft.put("brewery",Map.of("existingNo",1));
+        secondDraft.put("brewery",Map.of("proposed",Map.of("ja","null","ko","합성 양조장")));
+        secondDraft.put("brand",Map.of("proposed",Map.of("ja","合成銘柄","ko","합성 브랜드")));
         String first = submit(owner,firstDraft);
         String second = submit(owner,secondDraft);
         db.update("UPDATE CATALOG_SUBMISSION SET created_at='2025-01-01 00:00:00',updated_at='2025-01-01 00:00:00' WHERE id IN (?,?)",first,second);
@@ -634,9 +642,81 @@ class UgcMySqlTests {
         assertFalse(back.get("hasMore").booleanValue());
         assertEquals(List.of(first,second).stream().sorted(Comparator.reverseOrder()).toList(),
                 List.of(front.get("items").get(0).get("id").asString(),back.get("items").get(0).get("id").asString()));
+        var existing = node(get(admin,adminPath(first))).path("current").path("brewery");
+        assertFalse(existing.path("proposed").booleanValue());
+        assertFalse(existing.path("names").path("ja").asString().isBlank());
+        var pages = List.of(front,back).stream().map(item -> item.path("items").get(0)).toList();
+        var existingRow = pages.stream().filter(row -> first.equals(row.path("id").asString())).findFirst().orElseThrow();
+        var proposedRow = pages.stream().filter(row -> second.equals(row.path("id").asString())).findFirst().orElseThrow();
+        assertEquals(existing,existingRow.path("brewery"));
+        assertEquals("null", proposedRow.path("brewery").path("names").path("ja").asString());
+        assertEquals("합성 브랜드", proposedRow.path("brand").path("names").path("ko").asString());
+        assertTrue(proposedRow.path("brand").path("proposed").booleanValue());
+        assertFalse(proposedRow.path("hasAttachment").booleanValue());
         assertFalse(front.get("items").get(0).has("payload"));
         assertFalse(front.get("items").get(0).has("attachment"));
         assertEquals(0, node(get(admin,url.replace("PENDING","REJECTED"))).get("items").size());
+    }
+
+    @Test
+    void adminDisplayJoinsStayOutsideThePageAndUsePrimaryKeyLookups() {
+        var owner = member("ROLE_USER");
+        var heads = new java.util.ArrayList<Object[]>();
+        var revisions = new java.util.ArrayList<Object[]>();
+        for (int i = 0; i < 200; i++) {
+            String id = UUID.randomUUID().toString();
+            heads.add(new Object[]{id,owner.no(),id});
+            revisions.add(new Object[]{id,owner.no()});
+        }
+        db.batchUpdate("""
+                INSERT INTO CATALOG_SUBMISSION(id,owner_no,status,version,creation_key,payload_hash)
+                VALUES (?,?,'PENDING',0,?,REPEAT('0',64))
+                """,heads);
+        db.batchUpdate("""
+                INSERT INTO SUBMISSION_REVISION(submission_id,revision_no,author_no,author_role,revision_kind,payload)
+                VALUES (?,1,?,'MEMBER','INITIAL',
+                       '{"sake":{"ja":"管理計画テスト","ko":"관리 계획 테스트"},"brewery":{"existingNo":1},"brand":{"existingNo":1}}')
+                """,revisions);
+        db.update("UPDATE CATALOG_SUBMISSION SET current_revision_no=1 WHERE owner_no=?",owner.no());
+        String updated = AdminReviewRepository.listSql(AdminReviewRepository.Status.PENDING, AdminReviewRepository.Sort.UPDATED, false)
+                .replace(":status","'PENDING'").replace(":limit","51").replace(":offset","0");
+        String previous = """
+                SELECT s.*, j.id AS job_id,j.state AS job_state,j.active_submission IS NOT NULL AS job_active,
+                       j.attempts AS job_attempts,j.failure_code AS job_failure
+                FROM (
+                    SELECT s.id,s.owner_no,s.status,s.version,s.current_revision_no,s.created_at,s.updated_at,
+                           CASE WHEN JSON_TYPE(r.payload->'$.sake.ja')='STRING' THEN r.payload->>'$.sake.ja' END AS name_ja,
+                           CASE WHEN JSON_TYPE(r.payload->'$.sake.ko')='STRING' THEN r.payload->>'$.sake.ko' END AS name_ko
+                    FROM CATALOG_SUBMISSION s
+                    JOIN SUBMISSION_REVISION r ON r.submission_id=s.id AND r.revision_no=s.current_revision_no
+                    WHERE s.status='PENDING'
+                    ORDER BY s.updated_at DESC,s.id DESC LIMIT 51
+                ) s LEFT JOIN SUBMISSION_IMAGE_APPROVAL_JOB j ON j.id=(
+                    SELECT MAX(recent.id) FROM SUBMISSION_IMAGE_APPROVAL_JOB recent WHERE recent.submission_id=s.id)
+                ORDER BY s.updated_at DESC,s.id DESC
+                """;
+        var before = db.queryForList(previous);
+        var after = db.queryForList(updated);
+        assertEquals(51,after.size());
+        assertEquals(before.stream().map(row -> row.get("id")).toList(),after.stream().map(row -> row.get("id")).toList());
+        String plan = db.queryForObject("EXPLAIN ANALYZE " + updated,String.class);
+        assertNotNull(plan);
+        assertTrue(plan.contains("Limit: 51") && plan.contains("index lookup on br using PRIMARY") &&
+                plan.contains("index lookup on bd using PRIMARY"),plan);
+        var oldTimes = new long[25];
+        var newTimes = new long[25];
+        for (int i = 0; i < oldTimes.length; i++) {
+            long start = System.nanoTime();
+            db.queryForList(previous);
+            long middle = System.nanoTime();
+            db.queryForList(updated);
+            oldTimes[i] = middle-start;
+            newTimes[i] = System.nanoTime()-middle;
+        }
+        java.util.Arrays.sort(oldTimes);
+        java.util.Arrays.sort(newTimes);
+        System.out.println("Admin queue SQL median µs (51 rows, 25 runs): previous="+oldTimes[12]/1000
+                +", relation fields="+newTimes[12]/1000);
     }
 
     @Test
@@ -1179,6 +1259,11 @@ class UgcMySqlTests {
         assertEquals(1,receipt.path("version").intValue());
         assertEquals(1,receipt.path("currentRevision").intValue());
         assertFalse(receipt.path("approvedAt").asString().isBlank());
+        var adminReceipt = node(get(admin,adminPath(id))).path("approval");
+        assertEquals(sake,adminReceipt.path("sakeNo").longValue());
+        assertEquals(admin.no(),adminReceipt.path("actorNo").longValue());
+        assertEquals(1,adminReceipt.path("revisionNo").intValue());
+        assertFalse(adminReceipt.path("includesImage").booleanValue());
         assertEquals(receipt,node(approve(admin,id,key,0,1)));
         assertEquals(409,approve(admin,id,UUID.randomUUID(),0,1).statusCode());
         assertEquals(409,post(admin,adminPath(id)+"/approvals",key,
@@ -1480,6 +1565,9 @@ class UgcMySqlTests {
         assertEquals(job,result.path("id").longValue());
         assertEquals("COMPLETED",result.path("state").asString(),result.toString());
         assertEquals(1,result.path("attempts").intValue());
+        assertTrue(result.path("requestedByCurrentAdmin").booleanValue());
+        assertFalse(node(get(member("ROLE_ADMIN"),jobPath(fixture))).path("requestedByCurrentAdmin").booleanValue());
+        assertTrue(node(get(fixture.admin(), adminPath(fixture.submission()))).path("approval").path("includesImage").booleanValue());
         long sake = result.path("approval").path("sakeNo").longValue();
         assertTrue(sake>0);
         var ownerSummary = node(get(fixture.owner(),ROOT+"/"+fixture.submission())).path("submission");
