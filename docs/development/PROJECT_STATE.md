@@ -1,6 +1,6 @@
 # 현재 프로젝트 상태
 
-2026-11-29 KST 기록. 저장소 기준 `main@154b19acef63c0016a037eacef0fecdf50bccde4`. 세션 시작 시 다시 확인한다.
+2026-11-30 KST 기록. 저장소 기준 `main@66aec6076307c3fad70b6575fc601eeea74f937b`. 세션 시작 시 다시 확인한다.
 
 | 영역 | main 구현 및 상태 |
 | --- | --- |
@@ -16,7 +16,9 @@ PR #2 인증·크레딧은 main에 병합됐다. PR #3은 선행 브랜치에 �
 
 DEV-01에서 게시된 Cloud 환경 복원과 개발 기준선을 확인했다. Cloud의 공개 컨테이너 빌드 제약과 동일 Git tree에 대한 CI 결과는 [DEV-01 검증 기록](CLOUD_SETUP.md#dev-01-cloud-기준선)을 참조한다.
 
-UGC-03A는 독립 QA PASS, UGC-03B는 독립 CONDITIONAL PASS와 동일 HEAD 구현 E2E·CI 근거로 각각 main에 병합됐다. UGC-04A는 최종 독립 PASS 후 main에 병합됐다. UGC-04B는 격리 전환·복구 및 기능 통합의 마지막 단계다. 실제 배포와 권한 변경은 OPS 승인 범위다. [PR #22 최종 판정](UGC-04A_QA_PR22.md#최종-독립-검증-및-병합) · [UGC-04B](UGC-04B_OPERATIONAL_READINESS.md)
+UGC-03A는 독립 QA PASS, UGC-03B는 독립 CONDITIONAL PASS와 동일 HEAD 구현 E2E·CI 근거로 각각 main에 병합됐다. UGC-04A는 최종 독립 PASS 후 main에 병합됐다. UGC-04B는 최종 독립 QA PASS(사용자 제공) 후 main에 병합됐다. UGC 개발 트랙의 기능 통합과 격리 전환·복구 리허설이 완료됐다. 실제 배포, 권한 변경, 운영 점검 SQL과 덤프 리베이스 개선은 OPS에 남아 있다. [PR #22 최종 판정](UGC-04A_QA_PR22.md#최종-독립-검증-및-병합) · [UGC-04B](UGC-04B_OPERATIONAL_READINESS.md)
+
+UI-01 브랜치는 기존 검색 화면을 `/`에 복원한다. `/sake`와 상세 경로를 유지한다. [라우팅과 검증](UI-01_SEARCH_HOME.md)
 
 ## 사용자 제공 운영 기록
 

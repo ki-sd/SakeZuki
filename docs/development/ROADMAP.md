@@ -20,9 +20,9 @@
 | UGC-03A / P1 | 사용자 제보 Frontend · DONE | 등록·첨부·내 제보·보완·취소 | [사용자 제보](UGC-03A_SUBMISSION_UI.md) · 미적용 |
 | UGC-03B / P1 | 관리자 검수 Frontend · MERGED | 큐·비교·권리·리비전·승인 작업 | [관리자 검수 화면](UGC-03B_ADMIN_REVIEW_UI.md) · 독립 QA CONDITIONAL PASS |
 | UGC-04A / P1 | 카탈로그 정합성 및 안전장치 · MERGED | 역방향 충돌·DB 역할·통합 테스트 격리 | [UGC-04A](UGC-04A_CATALOG_SAFETY.md) |
-| UGC-04B / P1 | 운영 전 통합 재검증 · IN_REVIEW | 장시간 교차 Writer 부하, Windows 종료, 운영 전환 리허설 | [UGC-04B](UGC-04B_OPERATIONAL_READINESS.md) |
-| UI-01 / P1 | 검색 중심 홈·공통 이미지 처리·E2E/시각 QA · PLANNED | 테스트 이미지로 IMG-03과 독립 진행 가능. 검색/상세·404/대체 이미지·모바일·키보드 회귀 확인. 빌드 시 Google Fonts 의존성을 제거할 수 있도록 기존 라이선스와 디자인을 보존하는 `next/font/local` 전환 검토 | 미등록 · 미적용 |
-| OPS-01 / P2 | OCI ARM64 재배포 · PLANNED | 적용 후보·백업/복원 확인·사용자 승인. 운영 SHA, health, 볼륨과 데이터 보존 기록 | 미등록 · 기존 내부 기동만 사용자 확인 |
+| UGC-04B / P1 | 운영 전 통합 재검증 · DONE | 장시간 교차 Writer 부하, Windows 종료, 운영 전환 리허설 | [UGC-04B](UGC-04B_OPERATIONAL_READINESS.md) |
+| UI-01 / P1 | 기존 사케 검색 메인 페이지 복원 · IN_REVIEW | 기존 목록·검색·상세·이미지와 인증 계약 검증 | [UI-01](UI-01_SEARCH_HOME.md) |
+| OPS-01 / P2 | OCI ARM64 재배포 · PLANNED | 적용 후보·백업/복원 확인·사용자 승인. 운영 SHA, health, 볼륨과 데이터 보존 기록. 운영 점검 SQL·덤프 리베이스 P3 검토 | 미등록 · 기존 내부 기동만 사용자 확인 |
 | OPS-02 / P2 | 도메인·HTTPS·Google OAuth 운영 검증 · BLOCKED | 도메인·인증서·redirect URI 승인 후 실제 왕복과 쿠키·프록시 확인 | 미등록 · 미적용 |
 | OPS-03 / P2 | Jenkins Agent·자동 배포 · PLANNED | 환경 연결·권한·실패 시 복구·배포 승인 조건 검증 | 미등록 · 미연결 |
 

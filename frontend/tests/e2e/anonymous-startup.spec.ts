@@ -34,7 +34,7 @@ async function verifyStartup(page: Page, apiPath: string, navigate: () => Promis
 }
 
 const cases = [
-    { url: "/", api: "/api/examples/recommendations" },
+    { url: "/", api: "/api/sake/list" },
     { url: "/sake", api: "/api/sake/list" },
     { url: "/sake/1", api: "/api/sake/1" },
     { url: "/examples", api: "/api/examples/recommendations" },
@@ -50,15 +50,11 @@ for (const { url, api } of cases) {
             await expect(main.getByRole("heading", { name: content.nameKo || content.nameJa })).toBeVisible();
         } else if (url.startsWith("/recommend")) {
             await expect(main.getByLabel("사케 이름", { exact: true })).toHaveValue(content.nameKo || content.nameJa);
-        } else if (url === "/sake") {
+        } else if (api === "/api/sake/list") {
             await expect(main.locator(`a[href="/sake/${content.list[0].no}"]`)).toBeVisible();
             const reloaded = await verifyStartup(page, api, () => page.reload({ waitUntil: "domcontentloaded" }));
             await expect(main.locator(`a[href="/sake/${reloaded.list[0].no}"]`)).toBeVisible();
-        } else {
-            await expect(main.getByRole("button", { name: content[0].title, exact: true })).toBeVisible();
             if (url === "/") {
-                await page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "사케 목록" }).click();
-                await expect(page).toHaveURL(/\/sake$/);
                 const cards = main.locator('a[href^="/sake/"]');
                 await expect(cards.first()).toBeVisible();
                 const name = (await cards.first().getByRole("heading").textContent())!.trim();
@@ -71,6 +67,8 @@ for (const { url, api } of cases) {
                 expect((await search).status()).toBe(200);
                 await expect(main.getByRole("heading", { name, exact: true }).first()).toBeVisible();
             }
+        } else {
+            await expect(main.getByRole("button", { name: content[0].title, exact: true })).toBeVisible();
         }
     });
 }

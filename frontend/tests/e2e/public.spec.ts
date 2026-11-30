@@ -1,18 +1,19 @@
 import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 
-test("public landing and both editorial pairing directions work without paid requests", async ({ page }) => {
+test("public search home and both editorial pairing directions work without paid requests", async ({ page }) => {
     const paid: string[] = [];
     page.on("request", request => { if (new URL(request.url()).pathname.startsWith("/api/recommend/")) paid.push(request.url()); });
     await page.goto("/");
     await expect(page).toHaveTitle(/SakeZuki/);
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("오늘의 음식에서");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("사케 찾기");
     await page.keyboard.press("Tab");
     await expect(page.getByRole("link", { name: "본문으로 건너뛰기" })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.locator("main")).toHaveAttribute("id", "main-content");
-    await expect(page.locator('a[href="/sake"]').first()).toBeVisible();
-    await page.goto("/examples");
+    await expect(page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "사케 목록" })).toHaveAttribute("href", "/");
+    await page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "무료 예시" }).click();
+    await expect(page).toHaveURL("/examples");
     await expect(page.getByText("직접 작성한 편집 예시", { exact: true })).toBeVisible();
     const examples = await (await page.request.get("/api/examples/recommendations")).json();
     expect(examples).toHaveLength(4);
@@ -26,12 +27,19 @@ test("public landing and both editorial pairing directions work without paid req
     expect((await page.request.get("/api/user/recommendations/not-owned")).status()).toBe(401);
 });
 
-test("mobile landing remains usable when public examples are unavailable or empty", async ({ page }) => {
+test("mobile search remains usable when the list is unavailable and examples are empty", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 800 });
-    await page.route("**/api/examples/recommendations", route => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+    const list = (url: URL) => url.pathname === "/api/sake/list";
+    await page.route(list, route => route.fulfill({ status: 503, json: {} }));
     await page.goto("/");
+    await expect(page.getByText("목록을 불러오지 못했습니다.")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "사케 이름 검색" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.unroute(list);
+    await page.route("**/api/examples/recommendations", route => route.fulfill({ status: 503, json: {} }));
+    await page.goto("/examples");
     await expect(page.getByText("지금은 예시를 불러올 수 없습니다. 사케 탐색은 계속 이용할 수 있습니다.")).toBeVisible();
-    await expect(page.locator('a[href="/sake"]').first()).toBeVisible();
+    await expect(page.getByRole("link", { name: "사케 탐색하기" })).toHaveAttribute("href", "/sake");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.unroute("**/api/examples/recommendations");
     await page.route("**/api/examples/recommendations", route => route.fulfill({ status: 200, contentType: "application/json", body: "[]" }));

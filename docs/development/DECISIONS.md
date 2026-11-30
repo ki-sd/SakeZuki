@@ -9,7 +9,7 @@
 | DEC-003 | Accepted | 본인·성인확인 후 최초 10크레딧. 새 추천은 캐시 여부와 무관하게 1크레딧, 같은 멱등성 키 재시도 및 30일 기록 재열람은 추가 차감 없음. 실패 예약은 복구. | 인증·원장. [PR #2](https://github.com/ki-sd/SakeZuki/pull/2). 정책 변경은 사용자 결정과 별도 검증 필요 |
 | DEC-004 | Accepted | 기존 OCI ARM64를 운영 대상으로 유지하고 공개 도메인·HTTPS·OAuth는 별도 단계로 진행한다. | 인프라. [운영 상태](PROJECT_STATE.md). 공개 전 ARM64/운영 확인 |
 | DEC-005 | Proposed | 원본 외부 URL 장애 해소를 위해 R2와 안정적인 상품 매핑을 검토한다. 원본 URL 교체만 하는 대안과 권리·비용·누락/재실행 대응을 비교한다. | 저장·마이그레이션. [IMG 계획](ROADMAP.md). 출처·재배포 권한과 업로드 승인 후 실제 데이터 처리 |
-| DEC-006 | Proposed | 탐색 중심 홈으로 개편하는 방향. 현재 소개 랜딩·공개 예시 유지와 검색 우선 배치의 사용자 흐름을 비교한다. | frontend. [UI 계획](ROADMAP.md). 기능 범위 및 시각 QA 기준 확정 후 구현 |
+| DEC-006 | Accepted | 기존 사케 목록 UI를 메인에 복원한다. `/`와 `/sake`에서 검색 화면을 공유해 북마크, 로그인 복귀, 상세 경로를 보존한다. 공개 예시와 추천은 전용 경로에서 제공한다. | [UI-01 라우팅과 URL 계약](UI-01_SEARCH_HOME.md) |
 | DEC-007 | Accepted | GitHub를 공통 개발 기록의 기준으로 두고 Codex Cloud Linux를 기본 개발환경으로 준비한다. Windows와 다른 에이전트는 같은 규칙과 Git 이력을 읽는다. | [설정](CLOUD_SETUP.md) · [인수인계](HANDOFF.md). Cloud 기준선 실패 시 도구/권한을 재검토 |
 | DEC-008 | Accepted | 작업별 주 개발자, 별도 브랜치·작업 공간, 증거 SHA를 사용한다. 동시 push와 상시 문서 잠금 방식은 피하고 GitHub PR/Issue로 충돌을 조율한다. | [작업 범위](WORKSTREAMS.md) · [QA](../qa/README.md). 공유 자원 변경이 겹치면 작업 순서 재조정 |
 | DEC-009 | Proposed | 제보 리비전·승인 이력을 공개 카탈로그에서 분리하고, 내부 PK를 유지하면서 외부 ID를 출처별 연결로 옮긴다. 공개 전 승인 리비전과 상품 식별값의 중복을 검증한다. | [카탈로그 설계](UGC_CATALOG_ARCHITECTURE.md) · 마이그레이션과 도구 호환 검증 후 확정 |
