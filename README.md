@@ -1,507 +1,172 @@
-# 🍶 SakeZuki
+# SakeZuki
 
-> **실제 사케 데이터를 기반으로 사케 탐색과 AI 음식 페어링을 제공하는 개인 프로젝트**
+사케의 이름, 원료, 브랜드, 양조장을 탐색하고 음식과 사케를 양방향으로 추천받는 서비스입니다. 음식에서 사케를 추천할 때는 MySQL에서 실제 상품을 조회하고 Gemini가 후보의 순위를 매깁니다. 카탈로그에 없는 상품은 사용자가 제보할 수 있고, 관리자가 검수한 리비전만 공개 데이터에 반영됩니다.
 
-SakeZuki는 사케의 기본 정보와 브랜드·양조장 정보를 탐색하고,  
-음식과 사케의 조합을 AI를 활용해 추천받을 수 있는 웹 서비스입니다.
-
-단순히 생성형 AI가 추천 결과를 만들어내는 방식이 아니라,  
-**실제 DB에 저장된 사케를 후보로 조회한 뒤 Gemini가 재랭킹하는 방식**으로 추천 기능을 구성했습니다.
-
----
-
-## 개발 시작과 인수인계
-
-[공통 개발 규칙](AGENTS.md)에서 시작하고, [새 세션 인수인계](docs/development/HANDOFF.md)와 [Cloud·Windows 설정](docs/development/CLOUD_SETUP.md)을 확인하세요.
-
-## 공개 화면과 무료 예시
-
-- `/`에서 서비스 소개, 사케 검색, 양방향 페어링 안내, 로그인·마이페이지로 이동합니다. 모바일 화면과 키보드 본문 이동을 지원합니다.
-- `/examples`는 비회원도 보는 읽기 전용 예시입니다. 현재 저장소에는 검증 가능한 실제 AI 캐시 자료가 없어 **V2 시드의 실재 제품을 대조한 수동 편집 예시 4개**를 제공합니다. 실제 AI 생성 결과로 표시하지 않습니다.
-- 공개 예시는 Gemini·개인 추천 기록·크레딧 서비스에 접근하지 않습니다. 자유 입력이나 신규 추천 생성 기능이 없습니다.
-- 회원 추천에서 같은 조건의 유효한 개인 기록이 있으면 먼저 **무료 재열람 또는 새 요청 1크레딧**을 선택합니다. 새 요청도 공용 캐시 때문에 이전 결과와 같을 수 있습니다.
-- 음식 비교는 기존 과금 입력과 같은 앞뒤 공백 제거만 적용합니다. 내부 공백·대소문자·유의어를 합치지 않으며, 사케는 제품 번호로 비교합니다. 응답 유실 요청은 기존 멱등성 키로 먼저 확인합니다.
-
-후속 구현·검증 및 제한 사항은 [공개 UI 검증 기록](docs/public-ui-validation-2026-11-19.md)을 확인하세요.
-
-## 현재 인증·크레딧 및 공개 배포 상태
-
-Google OIDC와 이메일 로그인, 메모리 Access Token 및 HttpOnly Refresh 쿠키를 사용합니다. 신규 소셜 계정은 승인된 약관 동의 후 추가정보를 저장하며, 본인확인·성인확인 전에는 정식 추천 이용 상태로 전환되지 않습니다. 기존 회원과 사케 데이터는 유지합니다.
-
-- 사케 목록·검색·상세는 무료입니다. 새로운 AI 추천은 인증된 본인확인 회원만 이용하며, 공용 캐시 적중 여부와 관계없이 1크레딧을 사용합니다.
-- 최초 확인 회원에게 기본 10크레딧을 한 번 지급합니다. 같은 멱등성 키 재시도와 최근 30일 기록 재열람은 추가 차감하지 않습니다. 실패 예약은 원장과 함께 복구합니다.
-- `/account`에서 잔액·확인 상태·추천 일자·만료일·크레딧 거래를 조회하고, `/account/recommendations/{id}`에서 당시 스냅샷을 무료 열람합니다.
-- 실제 본인확인 사업자 및 PG는 미연동입니다. 성공하는 운영 Mock은 없으며 약관 설정이 비어 있으면 신규 가입도 닫힙니다. Google 기존 회원 재로그인과 무료 탐색은 유지됩니다.
-- HTTPS·쿠키·Google redirect·CORS는 동일한 공개 출처를 사용하도록 Compose override로 준비했습니다. 실제 OCI 운영 배포는 수행하지 않았습니다.
-
-설계·실행 결과·남은 위험은 [2026-11-19 검증 보고서](docs/security-credits-validation-2026-11-19.md), 설정·사업자 계약·법령 검토 범위는 [OCI 공개 배포 준비](docs/oci-public-deployment.md)를 확인하세요. 아래 초기 개발·AWS 배포 기록은 당시 이력입니다.
-
-## Project Overview
-
-| 항목 | 내용                                                               |
-| --- |------------------------------------------------------------------|
-| 개발 기간 | 2026.09                                                          |
-| 개발 인원 | 1명                                                               |
-| 역할 | 기획 · 설계 · Backend · Frontend · 데이터 구축 · 배포                       |
-| Backend | Java 21 · Spring Boot 4.1.2 · Spring AI 2.0.1 · MyBatis · Flyway |
-| Frontend | Next.js 16.4.6 · React 19 · TypeScript · TanStack Query · Axios · Tailwind CSS |
-| Database | MySQL 8.4                                                        |
-| AI | Google Gemini                                                    |
-| Infrastructure | Docker Compose · Nginx · AWS EC2                                 |
-
----
+| 개발 기간 | 인원 | 담당 |
+| --- | --- | --- |
+| 2026.09 - 현재 | 1명 | 기획, 설계, 백엔드, 프런트엔드, 데이터 구축, 인프라, 검증 |
 
 ## 주요 기능
 
-### 1. 사케 탐색
-
-- 10,337건의 사케 데이터 조회
-- 사케명 검색
-- 사케 종류별 필터
-- 페이지 단위 목록 조회
-- 이미지가 존재하는 사케 우선 노출
-- 사케명 자동완성 검색
-
-### 2. 사케 상세 정보
-
-- 사케 기본 정보 조회
-- 브랜드 및 양조장 정보 연계
-- 한국어·일본어 명칭 제공
-- 원료미·정미율 등 상세 정보 제공
-- Google Maps 기반 양조장 위치 확인
-- 상세 페이지에서 해당 사케의 AI 음식 추천으로 바로 이동
-
-### 3. 음식 → 사케 AI 추천
-
-사용자가 음식명을 입력하면 음식의 특징을 분석하고  
-실제 DB에 존재하는 사케 중 어울리는 **TOP 3**를 추천합니다.
-
-```text
-음식 입력
-   ↓
-추천 결과 Cache 조회
-   ↓
-Cache Miss
-   ↓
-Gemini 음식 특성 분석
-   ↓
-추천 조건 구조화
-   ↓
-MySQL 후보 TOP 40 조회
-   ↓
-Gemini Re-ranking
-   ↓
-추천 TOP 3
-   ↓
-결과 Cache 저장
-```
-
-### 4. 사케 → 음식 AI 추천
-
-사용자가 선택한 사케의 실제 정보를 DB에서 조회한 뒤  
-Gemini를 활용하여 어울리는 음식과 페어링 이유를 제공합니다.
-
-```text
-사케 선택
-   ↓
-추천 결과 Cache 조회
-   ↓
-Cache Miss
-   ↓
-사케 · 브랜드 · 양조장 정보 조회
-   ↓
-Gemini 음식 페어링 요청
-   ↓
-추천 음식 및 이유 생성
-   ↓
-결과 Cache 저장
-```
-
----
+- **사케 탐색** — 검색 홈 `/`와 호환 경로 `/sake`에서 이름 검색, 자동완성, 종류 필터, 페이지 이동을 지원합니다. 상세 화면에는 브랜드·양조장, 원료미·정미율 등의 정보를 보여 줍니다. 10,337건은 Flyway V2 시드 기준입니다. [검색 홈 복원](docs/development/UI-01_SEARCH_HOME.md)
+- **음식 페어링** — 음식에서 사케 3개를 추천하거나, 선택한 사케에 어울리는 음식과 이유를 제공합니다. 비회원은 제품 정보를 대조해 편집한 무료 예시를 열람할 수 있습니다. [공개 화면 검증](docs/public-ui-validation-2026-11-19.md)
+- **회원과 추천 기록** — 이메일 로그인과 Google OAuth2/OIDC를 지원합니다. 신규 AI 추천에는 본인·성인확인 상태와 크레딧을 확인합니다. 마이페이지에서 잔액, 거래 내역, 당시 추천 결과를 확인할 수 있습니다. [인증·크레딧](docs/security-credits-validation-2026-11-19.md)
+- **제보와 이미지 검수** — 회원이 사케 정보와 이미지를 제보하면 관리자가 중복·출처·이용 권리를 검토합니다. 관리 화면에서 보완 요청, 반려, 승인, 이미지 승격 재시도 및 중단을 처리할 수 있습니다. [사용자 화면](docs/development/UGC-03A_SUBMISSION_UI.md) · [관리자 화면](docs/development/UGC-03B_ADMIN_REVIEW_UI.md)
 
 ## Tech Stack
 
 ### Backend
 
 <p>
-  <img src="https://img.shields.io/badge/Java_21-ED8B00?style=flat-square&logo=openjdk&logoColor=white">
-  <img src="https://img.shields.io/badge/Spring_Boot_4-6DB33F?style=flat-square&logo=springboot&logoColor=white">
-  <img src="https://img.shields.io/badge/Spring_AI-6DB33F?style=flat-square&logo=spring&logoColor=white">
-  <img src="https://img.shields.io/badge/MyBatis-000000?style=flat-square">
+  <img src="https://img.shields.io/badge/Java_21-ED8B00?style=flat-square&amp;logo=openjdk&amp;logoColor=white" alt="Java 21">
+  <img src="https://img.shields.io/badge/Spring_Boot_4.1.2-6DB33F?style=flat-square&amp;logo=springboot&amp;logoColor=white" alt="Spring Boot 4.1.2">
+  <img src="https://img.shields.io/badge/Spring_Security-6DB33F?style=flat-square&amp;logo=springsecurity&amp;logoColor=white" alt="Spring Security">
+  <img src="https://img.shields.io/badge/MyBatis-000000?style=flat-square" alt="MyBatis">
 </p>
 
 ### Frontend
 
 <p>
-  <img src="https://img.shields.io/badge/Next.js_16-000000?style=flat-square&logo=nextdotjs&logoColor=white">
-  <img src="https://img.shields.io/badge/React_19-61DAFB?style=flat-square&logo=react&logoColor=black">
-  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white">
-  <img src="https://img.shields.io/badge/TanStack_Query-FF4154?style=flat-square&logo=reactquery&logoColor=white">
-  <img src="https://img.shields.io/badge/Axios-5A29E4?style=flat-square&logo=axios&logoColor=white">
-  <img src="https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white">
+  <img src="https://img.shields.io/badge/Next.js_16.4.6-000000?style=flat-square&amp;logo=nextdotjs&amp;logoColor=white" alt="Next.js 16.4.6">
+  <img src="https://img.shields.io/badge/React_19.2.8-61DAFB?style=flat-square&amp;logo=react&amp;logoColor=black" alt="React 19.2.8">
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&amp;logo=typescript&amp;logoColor=white" alt="TypeScript">
+  <img src="https://img.shields.io/badge/TanStack_Query-FF4154?style=flat-square&amp;logo=reactquery&amp;logoColor=white" alt="TanStack Query">
+  <img src="https://img.shields.io/badge/Axios-5A29E4?style=flat-square&amp;logo=axios&amp;logoColor=white" alt="Axios">
+  <img src="https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=flat-square&amp;logo=tailwindcss&amp;logoColor=white" alt="Tailwind CSS">
 </p>
 
-### Database & Infrastructure
+### Database
 
 <p>
-  <img src="https://img.shields.io/badge/MySQL_8.4-4479A1?style=flat-square&logo=mysql&logoColor=white">
-  <img src="https://img.shields.io/badge/Docker_Compose-2496ED?style=flat-square&logo=docker&logoColor=white">
-  <img src="https://img.shields.io/badge/Nginx-009639?style=flat-square&logo=nginx&logoColor=white">
-  <img src="https://img.shields.io/badge/AWS_EC2-FF9900?style=flat-square&logo=amazonec2&logoColor=white">
+  <img src="https://img.shields.io/badge/MySQL_8.4-4479A1?style=flat-square&amp;logo=mysql&amp;logoColor=white" alt="MySQL 8.4">
+  <img src="https://img.shields.io/badge/Flyway-CC0200?style=flat-square&amp;logo=flyway&amp;logoColor=white" alt="Flyway">
+</p>
+
+### Infrastructure
+
+<p>
+  <img src="https://img.shields.io/badge/Docker_Compose-2496ED?style=flat-square&amp;logo=docker&amp;logoColor=white" alt="Docker Compose">
+  <img src="https://img.shields.io/badge/Nginx-009639?style=flat-square&amp;logo=nginx&amp;logoColor=white" alt="Nginx">
+  <img src="https://img.shields.io/badge/Oracle_Cloud_Infrastructure-C74634?style=flat-square" alt="Oracle Cloud Infrastructure">
+  <img src="https://img.shields.io/badge/Cloudflare_R2-F38020?style=flat-square&amp;logo=cloudflare&amp;logoColor=white" alt="Cloudflare R2">
 </p>
 
 ### AI & Data Tooling
 
 <p>
-  <img src="https://img.shields.io/badge/Google_Gemini-8E75B2?style=flat-square&logo=googlegemini&logoColor=white">
-  <img src="https://img.shields.io/badge/Jsoup-59666C?style=flat-square">
+  <img src="https://img.shields.io/badge/Spring_AI_2.0.1-6DB33F?style=flat-square&amp;logo=spring&amp;logoColor=white" alt="Spring AI 2.0.1">
+  <img src="https://img.shields.io/badge/Google_Gemini-8E75B2?style=flat-square&amp;logo=googlegemini&amp;logoColor=white" alt="Google Gemini">
+  <img src="https://img.shields.io/badge/jsoup-59666C?style=flat-square" alt="jsoup">
 </p>
 
----
+### Testing & CI/CD
 
-## Architecture
+<p>
+  <img src="https://img.shields.io/badge/JUnit_Jupiter-25A162?style=flat-square&amp;logo=junit5&amp;logoColor=white" alt="JUnit Jupiter">
+  <img src="https://img.shields.io/badge/Playwright_Chromium-2EAD33?style=flat-square" alt="Playwright Chromium">
+  <img src="https://img.shields.io/badge/GitHub_Actions-2088FF?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="GitHub Actions">
+</p>
 
-```text
-                         ┌──────────────────────┐
-                         │       Browser        │
-                         └──────────┬───────────┘
-                                    │
-                                    ▼
-                         ┌──────────────────────┐
-                         │        Nginx         │
-                         │    Reverse Proxy     │
-                         └──────┬────────┬──────┘
-                                │        │
-                              / │        │ /api
-                                │        │
-                ┌───────────────▼──┐  ┌──▼────────────────┐
-                │     Next.js      │  │    Spring Boot    │
-                │ React / TS       │  │ MyBatis / AI      │
-                │ TanStack Query   │  └──────┬───────┬────┘
-                └──────────────────┘         │       │
-                                             │       │
-                                    ┌────────▼──┐ ┌──▼──────────┐
-                                    │ MySQL 8.4 │ │   Gemini    │
-                                    └───────────┘ └─────────────┘
+## 아키텍처
+
+Compose 구성의 논리적 요청 흐름입니다. 이미지 승인 Worker는 Spring Boot 내부에서 실행되며, 명시적으로 활성화할 때만 작업을 처리합니다.
+
+```mermaid
+flowchart LR
+    Browser["브라우저"] --> Proxy["Nginx"]
+    Proxy -->|화면| Web["Next.js"]
+    Proxy -->|REST API| Api["Spring Boot · Spring Security"]
+    Api --> Db["MySQL 8.4"]
+    Api -->|추천| Ai["Gemini"]
+    Api -->|승인 작업 처리| Worker["이미지 승인 Worker"]
+    Worker -->|작업 원장| Db
+    Api -->|검증·전달| R2["Cloudflare R2 · STAGING / DELIVERY"]
+    Worker -->|검증·승격| R2
+    Tools["데이터 처리 Tools"] --> Db
+    Api -.-> Core["공통 image-core"]
+    Tools -.-> Core
 ```
 
----
+## 백엔드 설계와 검증 사례
 
-## Database
+| 문제 | 설계와 검증 |
+| --- | --- |
+| AI가 카탈로그 밖의 상품을 추천할 수 있음 | Gemini가 음식 특성을 추출하면 MySQL에서 정규화된 추천 프로필로 후보를 최대 40개 조회합니다. Gemini가 후보를 재랭킹하고, 서버는 조회한 상품 중 서로 다른 3개를 검증해 반환합니다. [후보 SQL](backend/src/main/resources/mapper/recommend/RecommendMapper.xml) |
+| 반복 추천의 외부 호출 지연 | 공용 DB 캐시를 적중하면 Gemini 호출을 생략합니다. 과거 동일 요청 표본에서 캐시 미스 **31,449ms**, 히트 **89ms**를 기록했습니다. 개인 기록은 별도 스냅샷으로 저장해 재열람 당시 공용 캐시 변경의 영향을 받지 않게 했습니다. [초기 실측 기록](https://github.com/ki-sd/SakeZuki/blob/5eb51245dd542627d13f52ac983e04d52bd600ee/README.md#3-ai-추천-결과-캐싱) · [추천 기록 검증](docs/security-credits-validation-2026-11-19.md) |
+| 동시 요청과 응답 유실로 인한 중복 차감 | 최초 본인확인 시 기본 10크레딧을 한 번 지급합니다. 회원별 계정 잠금과 멱등성 키로 새 추천 1크레딧을 예약하고, 외부 호출 뒤 결과와 원장을 함께 확정합니다. 실패·만료 예약은 한 번만 복구합니다. 캐시 적중 여부와 과금은 독립적이며, 확정된 기록은 30일간 무료로 다시 열 수 있습니다. [동시성·응답 유실 검증](docs/security-credits-validation-2026-11-19.md) |
+| 계정 변경 중 이전 요청이 도착함 | Access Token은 메모리에 두고 HttpOnly Refresh 쿠키를 회전시키며 재사용을 탐지합니다. 프런트엔드는 계정과 세션 세대를 대조해 이전 응답과 재시도를 버립니다. JWT 만료 응답과 이미지 미리보기를 지연시킨 Chromium 테스트로 교차 계정 동작을 검증했습니다. [인증 회귀 QA](docs/development/UGC-03A_QA_PR20.md) · [관리자 QA](docs/development/UGC-03B_QA_PR21.md) |
+| 관리자 승인과 데이터 수집이 같은 상품을 등록할 수 있음 | 불변 리비전과 검수 이력을 공개 카탈로그에서 분리했습니다. 승인 시 버전과 중복을 다시 확인하고, Guide 쓰기와 공유하는 V9 잠금 아래 카탈로그·승인 원장을 함께 확정합니다. 별도 Backend·Tools JVM 간 경합을 시험했습니다. [승인 계약](docs/development/UGC-02B_CATALOG_APPROVAL.md) · [카탈로그 경합 QA](docs/development/UGC-04A_QA_PR22.md) |
+| 저장 응답 유실·손상·권리 변경 | 공통 모듈이 MIME·크기·해상도를 검증하고, SHA-256을 포함한 버전형 키에 조건부 PUT을 수행합니다. 실제 GET으로 바이트와 메타데이터를 확인한 뒤 STAGING에서 DELIVERY로 승격합니다. 공개 제공 시 최신 권리와 참조를 다시 검사해 철회된 자산을 차단합니다. [이미지 자산 계약](docs/development/IMG-03B-3_IMAGE_ASSETS.md) |
+| Worker 중단 및 운영 전환 중 정합성 | 승인 Worker는 MySQL의 `SKIP LOCKED`와 임대로 작업을 가져옵니다. I/O는 DB 트랜잭션 밖에서 수행하고, 만료된 작업자의 갱신은 세대 번호로 차단합니다. 재시도 시 검증된 객체를 재사용합니다. Flyway 변경과 Runtime 권한을 분리하고 쓰기 동결, 제한 역할, 백업 복원을 격리 환경에서 리허설했습니다. [Worker 계약](docs/development/UGC-02C_IMAGE_APPROVAL.md) · [운영 복구 리허설](docs/development/UGC-04B_OPERATIONAL_READINESS.md) |
 
-주요 데이터는 다음과 같이 구성했습니다.
+## 데이터베이스 설계
 
-```text
-BREWERY
-   │
-   └── BRAND
-         │
-         └── SAKE
-               │
-               ├── SAKE_RECOMMEND_PROFILE
-               ├── RECOMMEND_FOOD
-               └── RECOMMEND_SAKE
-```
+- **카탈로그와 출처** — 사케는 양조장과 연결되며 브랜드는 선택 관계입니다. 내부 상품 키와 `SAKE_SOURCE` 등 출처별 외부 식별자를 분리해 기존 수집 데이터와 신규 제보를 함께 관리합니다.
+- **회원과 추천** — 회원·권한·Refresh Token·본인확인 데이터와 크레딧 계정·거래 원장을 관리합니다. 공용 추천 결과와 회원별 요청·시점 스냅샷의 저장 수명을 분리합니다.
+- **제보와 이미지** — 제보에 불변 리비전, 첨부, 검수 이벤트, 승인 원장과 작업이 연결됩니다. 이미지 자산, STAGING·DELIVERY 객체, 권리 이력, 공개 대표 이미지 연결은 각자의 상태를 갖습니다. [출처 스키마](docs/development/IMG-03B-1_CATALOG_SOURCES.md) · [UGC 설계](docs/development/UGC_CATALOG_ARCHITECTURE.md)
 
-### 데이터 구성
+## 테스트와 QA
 
-- **BREWERY** : 양조장 정보
-- **BRAND** : 양조장별 사케 브랜드
-- **SAKE** : 사케 기본·상세 정보
-- **SAKE_RECOMMEND_PROFILE** : AI 사케 추천 검색에 사용하는 정규화 데이터
-- **RECOMMEND_FOOD** : 사케 → 음식 추천 결과 Cache
-- **RECOMMEND_SAKE** : 음식 → 사케 추천 결과 Cache
+GitHub Actions는 JUnit 단위 테스트, 격리 MySQL 통합 테스트, 프런트엔드 단위·타입·빌드 검사, Playwright Chromium E2E, 운영 복구 스모크, Docker HTTP/HTTPS를 실행합니다. 독립 QA 기록에는 승인 경합, 작업자 강제 종료와 복구, 권리 철회 등 집중 재현을 공식 CI와 구분해 남깁니다. [검증 워크플로](.github/workflows/verify.yml) · [독립 QA 안내](docs/qa/README.md) · [운영 복구 검증](docs/development/UGC-04B_OPERATIONAL_READINESS.md)
 
-총 **10,337건의 사케 데이터**에 추천 검색용 프로필을 구성했습니다.
+- **병합된 PR #27** — 대상 HEAD `f0a602b5aa630bc8a6a2f39e257282db5535261a`의 직접 JVM 검증 340건과 동일 HEAD의 CI 성공을 확인했습니다. 해당 트리는 기준 main 병합 커밋과 일치합니다. [검증 문서](docs/development/IMG-03C-2A_WEBP_INPUT_COMPATIBILITY.md#실행-경계와-독립-qa) · [PR #27 CI](https://github.com/ki-sd/SakeZuki/actions/runs/46412508991)
+- **검토 중인 PR #28** — HEAD `e315f4f3210ae2c5c06201186ac5c92717ffdde8`의 직접 JVM 348건, 프런트엔드 단위 42건, Chromium 45건 및 동일 HEAD CI가 통과했습니다. 이 수치는 이관 브랜치의 검증 기록이며 전체 독립 QA는 진행 중입니다. [PR #28](https://github.com/ki-sd/SakeZuki/pull/28) · [PR #28 CI](https://github.com/ki-sd/SakeZuki/actions/runs/46464561082)
 
-원본 일본어 데이터는 유지하면서 서비스 표시를 위한 한국어 필드를 별도로 구성했습니다.
+## 배포 및 현재 상태
 
----
+| 범위 | 확인한 상태 |
+| --- | --- |
+| 배포 이력 | 초기에는 AWS EC2 Ubuntu에 배포했습니다. 이후 OCI A1 ARM64에서 Docker Compose 기반 MySQL·Spring Boot·Next.js·Nginx 기동과 SSH 터널을 통한 내부 접근을 확인한 기록이 있습니다. [프로젝트 상태](docs/development/PROJECT_STATE.md) |
+| OCI 운영 | 운영 배포 SHA는 미확인입니다. 공개 도메인·HTTPS·운영 Google OAuth도 확인 대기이며, 최신 UGC 기능과 이미지 Worker의 운영 활성화는 별도입니다. [공개 배포 준비](docs/oci-public-deployment.md) |
+| 이미지 | Windows 개발 버킷에서 합성 JPEG·PNG의 조건부 PUT, GET, SHA-256 검증을 확인했습니다. main에는 읽기 전용 이관 계획과 WebP 입력 정규화가 반영됐습니다. 기존 카탈로그의 영속 개인 이관 실행기와 소유자 전용 제공은 PR #28에서 검토 중이고 전체 실이미지 이관은 미실행입니다. [개발 버킷 검증](docs/development/IMG-03A_IT_R2_SMOKE.md) · [이관 계획](docs/development/IMG-03C_CATALOG_IMAGE_MIGRATION.md) · [PR #28](https://github.com/ki-sd/SakeZuki/pull/28) |
+| 본인확인·결제 | 본인·성인확인 상태 검사와 크레딧 원장은 구현돼 있습니다. 실제 본인확인 사업자와 PG는 미연동이고, 승인된 약관 설정이 없으면 신규 가입을 제한합니다. [인증·크레딧 검증](docs/security-credits-validation-2026-11-19.md) |
 
-## Technical Points
-
-### 1. React · TanStack Query 기반 서버 상태 관리
-
-검색어, 사케 종류, 페이지를 `queryKey`에 포함하여  
-조회 조건이 변경되면 해당 조건에 맞는 데이터를 다시 조회하도록 구성했습니다.
+## 프로젝트 구조
 
 ```text
-검색어 · 종류 · 페이지
-        ↓
-    React State
-        ↓
-  TanStack Query
-   queryKey 변경
-        ↓
-     Axios
-        ↓
- Spring Boot API
+backend/                    Spring Boot API 및 Flyway 마이그레이션
+  image-core/               이미지 검증·변환·저장 공통 Java 모듈
+  catalog-identity/         상품명 정규화와 식별 규칙 공통 모듈
+frontend/                   Next.js App Router 화면, 단위·브라우저 테스트
+tools/                      데이터 수집·정제·번역, 이미지 분석·계획
+nginx/                      리버스 프록시 설정
+scripts/                    격리 통합 하네스 및 운영 점검 도구
+docs/                       개발 설계, QA 증거 및 운영 런북
+.github/workflows/          GitHub Actions
+docker-compose.yaml         MySQL, Backend, Frontend, Nginx
 ```
 
-페이지 이동 중에는 이전 데이터를 유지하여  
-새로운 데이터를 조회하는 동안 목록이 사라지는 현상을 줄였습니다.
+## 로컬 실행
 
----
-
-### 2. 실제 사케 데이터를 기반으로 한 AI 추천
-
-초기에는 Gemini가 추천할 사케 자체를 생성하도록 할 수도 있었지만,  
-이 경우 DB에 존재하지 않거나 실제 정보와 다른 사케가 추천될 가능성이 있었습니다.
-
-이를 방지하기 위해 AI와 DB의 역할을 분리했습니다.
-
-```text
-Gemini
-음식 특징 및 추천 조건 추출
-        ↓
-MySQL
-조건에 맞는 실제 사케 후보 조회
-        ↓
-Gemini
-후보군 Re-ranking
-        ↓
-실제 등록된 사케 TOP 3 반환
-```
-
-Gemini는 **조건 분석과 후보 평가**를 담당하고,  
-실제 추천 대상은 DB에서 조회된 사케로 제한했습니다.
-
----
-
-### 3. AI 추천 결과 캐싱
-
-AI 추천은 외부 API 호출과 후보 평가 과정 때문에  
-일반적인 DB 조회보다 응답 시간이 길었습니다.
-
-동일한 추천 조건에 대해 이미 생성된 결과가 존재하면  
-Gemini를 다시 호출하지 않고 DB에 저장된 추천 결과를 반환하도록 구성했습니다.
-
-실제 동일 요청을 기준으로:
-
-```text
-Cache Miss : 31,449ms
-Cache Hit  :     89ms
-```
-
-반복 요청의 응답 시간을 크게 줄이고 불필요한 Gemini API 호출을 방지했습니다.
-
----
-
-### 4. 추천용 수치 데이터 정규화
-
-사케 원본 데이터에는 알코올 도수, 정미율 등 추천에 필요한 값이  
-문자열 형태이거나 일정하지 않은 형식으로 저장된 경우가 있었습니다.
-
-원본 값은 그대로 유지하면서 추천 검색에 사용할 수 있는 형태로 별도의 프로필 데이터를 구성하여  
-AI 추천 과정에서 안정적으로 조건 검색을 수행할 수 있도록 했습니다.
-
----
-
-## Project Structure
-
-```text
-SakeZuki/
-├── backend/                 # Spring Boot REST API
-│   ├── src/
-│   └── build.gradle
-│
-├── frontend/                # Next.js / React
-│   ├── app/
-│   ├── components/
-│   ├── types/
-│   └── package.json
-│
-├── tools/                   # 데이터 수집·정제·번역 도구
-│   └── build.gradle
-│
-├── database/
-│   ├── 01_schema.sql        # DB Schema
-│   └── 02_seed.sql          # 초기 데이터
-│
-├── docker-compose.yaml      # MySQL 실행 및 초기화
-├── .env.example
-└── README.md
-```
-
----
-
-## Local Setup
-
-### Requirements
-
-- Java 21
-- Node.js 22+
-- Docker / Docker Compose
-- Google Gemini API Key
-- Google Maps API Key
-
-### 1. Repository Clone
+Java 21, Node.js 24와 npm, Docker Compose가 필요합니다. Backend와 Tools는 각 모듈의 Gradle Wrapper를 사용합니다.
 
 ```bash
 git clone https://github.com/ki-sd/SakeZuki.git
 cd SakeZuki
-```
-
-### 2. Environment Variables
-
-루트의 `.env.example`을 복사합니다.
-
-```bash
 cp .env.example .env
 ```
 
-`.env`에 필요한 값을 설정합니다.
-
-```env
-MYSQL_DATABASE=sakezuki
-MYSQL_USER=sakezuki
-MYSQL_PASSWORD=YOUR_PASSWORD
-MYSQL_ROOT_PASSWORD=YOUR_ROOT_PASSWORD
-GEMINI_API_KEY=YOUR_GEMINI_API_KEY
-```
-
-Frontend 환경변수도 설정합니다.
+루트 `.env`에서 `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`와 개발용 `JWT_SECRET`을 설정합니다. JWT에는 Base64로 인코딩한 독립 32바이트 이상 난수를 사용합니다. Backend 설정은 AI 및 OAuth 클라이언트 초기화에도 `GEMINI_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` 값을 읽습니다. 공개 탐색만 확인할 때는 로컬·격리 환경에서 외부 호출을 유발하지 않는 테스트용 값으로 시작할 수 있습니다. 실제 추천과 Google 로그인에는 개발 자격증명이 필요합니다. 지도 키는 선택이며 `frontend/.env.local.example`을 참고합니다. R2와 이미지 승인 Worker 활성화는 별도 설정입니다. [환경 예시](.env.example) · [Cloud·Windows 설정](docs/development/CLOUD_SETUP.md)
 
 ```bash
-cd frontend
-cp .env.local.example .env.local
+docker compose up -d --wait mysql
+(cd backend && bash ./gradlew bootRun)    # 터미널 1 · localhost:8080
+(cd frontend && npm ci && npm run dev)    # 터미널 2 · localhost:3000
 ```
 
-```env
-NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=YOUR_GOOGLE_MAPS_API_KEY
-```
+MySQL은 호스트의 `127.0.0.1:3307`에 연결됩니다. Backend 기동 시 Flyway가 현재 main의 V1-V14를 적용하고 V2 시드를 구성합니다. 전체 구성으로 실행하려면 개별 개발 서버를 대신해 `docker compose up --build -d`를 사용하고 `http://localhost`로 접속합니다. Google 로그인을 확인하는 경우 콜백 URI와 프런트엔드 출처를 실제 접속 주소에 맞춥니다. [Compose 설정](docker-compose.yaml) · [배포 절차](docs/oci-public-deployment.md)
 
-### 3. MySQL
+## 문서와 다음 작업
 
-프로젝트 루트에서 실행합니다.
+- **개발 시작** — [저장소 규칙](AGENTS.md) · [인수인계](docs/development/HANDOFF.md) · [프로젝트 상태](docs/development/PROJECT_STATE.md)
+- **설계와 검증** — [인증·크레딧](docs/security-credits-validation-2026-11-19.md) · [카탈로그 제보](docs/development/UGC_CATALOG_ARCHITECTURE.md) · [이미지 자산](docs/development/IMG-03B-3_IMAGE_ASSETS.md)
+- **운영 절차** — [OCI 배포](docs/oci-public-deployment.md) · [UGC 전환](docs/operations/UGC_ROLLOUT_RUNBOOK.md) · [백업·복구](docs/operations/UGC_BACKUP_RECOVERY_RUNBOOK.md)
 
-```bash
-docker compose up -d
-```
-
-최초 실행 시 `database/`의 SQL 파일을 통해 Schema와 초기 데이터가 자동으로 구성됩니다.
-
-### 4. Backend
-
-```bash
-cd backend
-./gradlew bootRun
-```
-
-Backend:
-
-```text
-http://localhost:8080
-```
-
-### 5. Frontend
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-Frontend:
-
-```text
-http://localhost:3000
-```
-
----
-
-## Main API
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| GET | `/api/sake/list` | 사케 목록·검색·필터·페이징 |
-| GET | `/api/sake/{no}` | 사케 상세 조회 |
-| GET | `/api/sake/search` | 사케명 자동완성 검색 |
-| POST | `/api/recommend/sake` | 음식 기반 사케 추천 |
-| POST | `/api/recommend/food` | 사케 기반 음식 추천 |
-
----
-
-## Deployment
-
-AWS EC2 Ubuntu 환경에 서비스를 배포하고 Nginx를 Reverse Proxy로 사용했습니다.
-
-```text
-Browser
-   ↓
-Nginx :80
-   ├── /      → Next.js :3000
-   └── /api/* → Spring Boot :8080
-                         ↓
-                     MySQL :3306
-```
-
-Database는 Docker Compose로 실행하며,  
-Spring Boot와 Next.js는 Nginx 뒤에서 서비스하도록 구성했습니다.
-
-> 배포 자동화 및 전체 서비스 컨테이너화는 개선 예정입니다.
-
----
-
-## Troubleshooting
-
-### AI가 실제로 존재하지 않는 사케를 추천하는 문제
-
-**Problem**
-
-생성형 AI가 추천 대상까지 직접 결정하면 실제 DB에 존재하지 않거나  
-서비스가 보유한 정보와 다른 결과가 생성될 가능성이 있었습니다.
-
-**Solution**
-
-음식 특징과 추천 조건 추출은 Gemini가 담당하고,  
-실제 후보 검색은 MySQL에서 수행한 뒤 해당 후보만 Gemini가 재랭킹하도록 변경했습니다.
-
-**Result**
-
-AI의 분석 능력을 활용하면서도 실제 서비스에 등록된 사케만 추천하도록 구성했습니다.
-
----
-
-### AI 추천 응답 지연
-
-**Problem**
-
-Gemini 호출과 후보 재랭킹 과정으로 인해 최초 추천 요청에 30초 이상의 시간이 소요될 수 있었습니다.
-
-**Solution**
-
-생성된 추천 결과를 DB에 저장하고 동일 조건의 요청에서는 기존 결과를 반환하도록 구성했습니다.
-
-**Result**
-
-```text
-31,449ms → 89ms
-```
-
-동일 요청의 응답 시간을 크게 줄이고 반복적인 외부 API 호출을 방지했습니다.
-
----
-
-## What I Learned
-
-이 프로젝트를 통해 Vue 중심의 기존 프로젝트 경험에서 벗어나  
-**Next.js · React · TypeScript · TanStack Query**를 활용한 프론트엔드 개발을 경험했습니다.
-
-또한 생성형 AI의 결과를 그대로 사용하는 대신  
-실제 서비스 데이터와 AI의 역할을 분리하여 추천 기능을 설계하면서  
-AI 기능에서도 데이터의 신뢰성과 결과 검증이 중요하다는 점을 경험했습니다.
-
-데이터 수집·정제부터 DB 설계, Backend·Frontend 구현과 실제 서버 배포까지  
-개인 프로젝트로 전체 개발 과정을 직접 진행했습니다.
-
----
+다음 단계는 이용 범위를 확인한 표본의 개발 R2 이관 실기, OCI ARM64 운영 전환과 복구 검증, 실제 본인확인·결제 사업자 연동입니다. [로드맵](docs/development/ROADMAP.md)
 
 ## Developer
 
-**기승도 (ki-sd)**
+기승도 (ki-sd) · Java/Spring Backend Developer
 
-Java/Spring Backend Developer
-
-- GitHub: https://github.com/ki-sd
-- Blog: https://ki-sd.tistory.com/
+- [GitHub](https://github.com/ki-sd)
+- [Blog](https://ki-sd.tistory.com/)
