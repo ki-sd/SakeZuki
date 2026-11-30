@@ -1,0 +1,54 @@
+# IMG-03C-2B 기존 카탈로그 개인 이미지 실행기
+
+기준 main은 PR #27 병합 커밋 `5eb51245dd542627d13f52ac983e04d52bd600ee`다. 최종 HEAD `f0a602b5aa630bc8a6a2f39e257282db5535261a`의 원격 CI 성공을 확인했다. 사용자가 제공한 Antigravity 독립 QA는 R1–R13 PASS, P0/P1/P2 0, P3 참고 2건이다. JVM 340/340, Python 5/5, 기존 JPEG·PNG 비트 일치, 정상 WebP 9건, 경계·악성 입력 15건 차단, URL·승인 17개 시나리오, UGC WebP 415, nested bootJar와 MySQL ENUM 확장을 보고했다. 이는 이번 PR의 직접 검증과 구분한다. [PR #27](https://github.com/ki-sd/SakeZuki/pull/27) · [CI](https://github.com/ki-sd/SakeZuki/actions/runs/46412508991)
+
+## 개인 이용 승인과 이미지 연결
+
+소유자는 숫자 회원 PK 한 명이다. 승인용 MySQL 기본 역할 `catalog_image_approver`를 가진 운영자가 계획 SHA, 정렬·중복 제거된 명시적 범위 SHA, 수량 상한, 소유자, 환경, 폭 대체 여부를 기록한다. 자료의 SHA는 운반 무결성 증거다. CLI는 개인 실행용 기본 인벤토리 계획을 재구성해 분류·요약·행 및 카탈로그 해시를 재계산한다. detached 권리 검수 입력이 포함된 기존 공개 검토용 계획은 별도 흐름으로 남는다. 승인 사용자 이름은 DB `CURRENT_USER()`가 기록한다.
+
+개인 승인 행을 `PUBLIC_WEB` 권리 이벤트로 변환하지 않는다. 파일 증거에는 실제 선택한 요청·최종 URL과 V10 원본/변환 메타데이터가 남는다. 별도의 비공개 연결은 완료된 `CATALOG_IMAGE_JOB`의 상품, 자산, DELIVERY FK로 식별한다. `SAKE_IMAGE`와 `PUBLIC_SAKE_IMAGE`에는 이 연결을 만들지 않는다. 기존 공개 승인 경로도 이관용 자산을 대표 이미지로 등록하지 못한다.
+
+기존 카탈로그 및 추천 투영은 현재 관리 이력을 우선한다. 개인 연결이 생긴 상품은 레거시 URL 대신 자체 개인 이미지 주소를 받는다. 인증된 소유자만 `/api/user/catalog-images/{no}/{uuid}`에서 바이트를 읽는다. Backend는 기본 비활성인 `IMG03C_PRIVATE_IMAGES_ENABLED`와 현재 활성 회원, 검증 객체, 비철회 상태를 확인한다. 실제 GET 무결성 확인 후 연결을 다시 검사한다. 응답은 `private, no-store`이며 이미지 UI는 계정 세대가 바뀌면 요청을 중단하고 Blob을 폐기한다. 다른 사용자, 익명, 철회·실패·권한 상실은 대체 이미지로 이어진다. 기존 URL은 출처 추적용으로 보존한다. 이미 수신된 바이트의 회수는 불가능하다.
+
+## DB와 영속 실행
+
+- V15는 `IMAGE_ASSET.original_mime` 끝에 `image/webp`를 추가하는 전진 전용 `ALGORITHM=INSTANT`다. 기존 ENUM 순서, 변환 JPEG/PNG, 기존 V1–V14, 공개 VIEW와 객체 키를 보존한다. 메타데이터 잠금은 필요하므로 운영 전 복제 환경에서 잠금 대기 한도와 활성 세션을 점검한다. WebP 생성 후 축소 ALTER 대신 승인된 백업 복구 절차를 사용한다.
+- V16은 승인·중단 이력과 영속 작업을 UGC에서 분리한다. 상태는 PENDING, RUNNING, RETRY, SUCCEEDED, FAILED, EXCLUDED, CANCELLED다. 취소·철회된 실행에서는 미완료 상태를 CANCELLED로 보고하고 새 승인으로 같은 상품을 검토할 때 이전 예약을 해제한다. 성공 이력은 철회 이후에도 보호한다. `active_sake` 고유 인덱스는 동시에 두 실행이 같은 상품을 차지하지 못하게 한다.
+- 실행 행 잠금 아래 claim을 직렬화하고 5분 lease, worker UUID, 작업 및 실행 generation을 기록한다. pause/resume/cancel/revoke는 실행 세대를 증가시킨다. 늦은 세대는 객체 상태·연결을 확정할 수 없다. 실행당 동시 lease 1개, CLI당 순차 처리, 한 호출 최대 100건 또는 10분(현재 건을 마친 후 확인), 건당 최대 4회다.
+- 짧은 사전·완료 트랜잭션에서 V9 잠금과 현재 Guide 출처·상품 지문·이미지 이력을 재검사한다. 최종 단계는 V9 → 실행 → 작업 → SAKE 공유 잠금 순서다. 저장·HTTP·변환은 트랜잭션 밖에서 수행한다. 다른 V10 관리 또는 UGC 대표 이력이 생기면 기존 자료를 보존하고 작업을 제외한다.
+- 먼저 V10 자산 및 STAGING/DELIVERY 객체 의도를 커밋한다. 자산 UUID는 작업 생성 시 고정한다. `asset/{uuid}/{version}/{transformedSha}.{jpg|png}`의 검증된 최종 객체만 저장한다. 동일 객체 조건부 PUT 이후 GET으로 크기·MIME·캐시 메타데이터·실제 SHA-256을 확인한다. STAGING에서 검증된 바이트를 DELIVERY로 복사해 재인코딩을 피한다.
+- 재시작 때 DB 의도와 STAGING을 먼저 읽는다. 실제 바이트가 일치하면 다시 다운로드하지 않고 DELIVERY를 재검증한다. 새 원본이 의도와 달라졌으면 제외한다. 저장소 IO와 DB 커밋은 분리돼 있다. 늦은 PUT은 해시 기반의 같은 객체가 될 수 있지만 오래된 세대로 상태와 연결을 확정할 수 없다. `orphans`는 종료된 미연결 자산 후보만 보고하며 자동 삭제하지 않는다.
+- `catalog_image_migrator`는 개인 승인 행을 만들거나 승인 범위·권리를 바꿀 수 없다. V10 자산과 객체 쓰기는 전용 작업에 속하는 행으로 제한하는 체크 옵션 VIEW를 사용한다. 별도 역할 설치 파일은 V16 적용 후 실행한다. 작업 CLI에는 기존 Guide Writer 또는 Backend runtime 계정을 사용하지 않는다. [권한 스크립트](../../scripts/catalog-image-db-roles.sql)
+
+## 다운로드 정책
+
+`GuideImageUrls`와 `ImagePipeline`, `SecureImageDownload` 및 image-core를 재사용한다. HTTP MIME과 바이트로 판정하고 WebP 원본 MIME·SHA 및 JPEG 0.95 또는 투명 PNG 최종 증거를 분리한다. 800에서 404 또는 손상된 이미지 응답이 발생하고 승인 범위에 포함된 경우 400을 별도 요청한다. 200 HTML·XHTML과 이미지 MIME으로 위장한 마크업은 `ACCESS_RESTRICTED`다. 401/403/410, rate limit 또는 Retry-After, DNS/TLS/timeout과 안전 한도 위반은 폭 대체 사유가 아니다. 개인 실행은 승인된 정확한 URL을 벗어난 리디렉션을 거부한다.
+
+기본 요청 최소 간격 1,500ms, 허용 설정 500–30,000ms, IO 타임아웃·바이트·픽셀 한도는 기존 값이다. HTTP 재시도는 기존 상한을 따른다. 작업은 지수 백오프와 지터를 적용하고 서버의 Retry-After 동안 실행 전체를 쉬게 한다. 연속 접근 제한·전송 실패 3회면 배치를 멈춘다. 24시간을 넘는 Retry-After는 수동 조치를 요구한다. 여러 실행을 동시에 가동하지 않는 운영 절차로 배치 간 요청량을 제한한다.
+
+## CLI
+
+`tools`에서 기존 `catalogImageDryRun`으로 기본 JSON 인벤토리를 만든다. 검토한 PK를 쉼표로 지정한다. 아래 값은 사용 형식 예시다.
+
+```bash
+bash ./gradlew -q catalogImageDryRun > /tmp/plan.json
+bash ./gradlew -q catalogImageExecution --args='verify /tmp/plan.json 101,102'
+bash ./gradlew -q catalogImageExecution --args='approve /tmp/plan.json 101,102 7 2 allow-fallback'
+bash ./gradlew -q catalogImageExecution --args='enqueue /tmp/plan.json 101,102'
+bash ./gradlew -q catalogImageExecution --args='--execute RUN_UUID 2'
+bash ./gradlew -q catalogImageExecution --args='status RUN_UUID'
+bash ./gradlew -q catalogImageExecution --args='pause RUN_UUID'
+bash ./gradlew -q catalogImageExecution --args='resume RUN_UUID'
+bash ./gradlew -q catalogImageExecution --args='retryable RUN_UUID'
+bash ./gradlew -q catalogImageExecution --args='orphans RUN_UUID'
+```
+
+`approve`, `pause/resume/cancel/revoke`는 승인 계정 환경을, `enqueue`, `--execute`, 조회는 실행 계정 환경을 사용한다. `cancel`은 남은 작업을 종료하고 완료 이미지의 소유자 접근은 보존한다. `revoke`는 해당 배치 이미지의 접근도 제거한다. 실행은 `IMG03C_EXECUTION_JDBC_URL`, 해당 `IMG03C_APPROVER_DB_USER/DB_PASSWORD` 또는 `IMG03C_WORKER_DB_USER/DB_PASSWORD`, `IMG03C_EXECUTION_MODE`(`DEVELOPMENT` 또는 `PRODUCTION`)를 요구한다. 네트워크 접속에는 JDBC TLS 호스트 검증을 사용한다. 격리 로컬 개발 스키마만 예외다.
+
+실제 처리에는 `IMG03C_EXECUTE_CONFIRM`에 `development-private` 또는 `production-private`, 그리고 STAGING과 PRIVATE_DELIVERY의 `IMAGE_*_R2_ENDPOINT/BUCKET/REGION/ACCESS_KEY_ID/SECRET_ACCESS_KEY`를 공급한다. 세 버킷(STAGING, DELIVERY, PRIVATE_DELIVERY)은 서로 다르며 개발 STAGING·PRIVATE_DELIVERY 이름은 `-dev`로 끝나야 한다. Backend PRIVATE_DELIVERY 자격증명은 GET 전용, Worker는 해당 버킷의 PUT/GET 최소 범위로 제한하고 공개 버킷 라우팅·R2 공개 주소는 비활성화한다. Windows에서는 `.\gradlew.bat`를 사용한다.
+
+## 검증과 실기 인계
+
+`python3 scripts/test_auth_integration.py --e2e`는 V1–V16, V14 업그레이드, 승인 역할, 이미지 IO 중 V9 무잠금, lease 소실·재개, 소유자 HTTP 경계와 기존 인증·UGC 회귀를 검증한다. URL fallback은 합성 HTTP 응답, 저장은 모의 저장소를 사용한다. `scripts/test_ugc_operational.py --seconds 2 3 2`는 V16 백업/복원과 기존 UGC 복구를 확인한다. 독립 QA에서는 권한 경계, 진행 중 철회, 다른 JVM 경합과 장시간 처리, 고아 면적, 실패 주입 및 객체 변경 경합을 추가 검증한다.
+
+IMG-03C-IT에서는 독립 QA 이후 승인된 소량을 별도 개발 버킷·복제 DB에서 실행한다. 이용 범위와 매핑을 확인하고 실행·정지·재개·오브젝트 해시·접근 제한을 검수한다. ARM64 실기, 실제 R2 비용과 속도, DB 메타데이터 잠금의 운영 영향은 검증 대기다.

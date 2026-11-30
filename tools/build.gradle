@@ -93,3 +93,10 @@ tasks.register('catalogImageDryRun', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'com.sakezuki.tools.migration.CatalogImageDryRun'
 }
+
+tasks.register('catalogImageExecution', JavaExec) {
+    group = 'application'
+    description = 'Inspect or explicitly execute an approved personal Guide image migration.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.sakezuki.tools.migration.CatalogImageExecution'
+}

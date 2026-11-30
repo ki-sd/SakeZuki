@@ -339,7 +339,7 @@ class ImagePipelineTest {
         SecureImageDownload.Transport transport = (url, ip) -> {
             requests.add(url);
             return url.equals(candidates.preferred())
-                    ? response(preferredStatus, Map.of("Content-Type", "text/html"), new byte[]{1})
+                    ? response(preferredStatus, Map.of("Content-Type", "image/webp"), new byte[]{1})
                     : success("image/webp", guideWebp());
         };
         var storage = new FakeStorage();
@@ -376,9 +376,27 @@ class ImagePipelineTest {
                 .processGuide(GUIDE_MAPPING, legacy, "guide-fixture");
         assertEquals(switch (code) {
             case 302 -> RIGHTS_UNCONFIRMED;
+            case 401, 403 -> ACCESS_RESTRICTED;
             case 410 -> IMAGE_ABSENT;
             default -> DOWNLOAD_FAILED;
         }, result.status());
+        assertEquals(0, storage.writes);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"text/html", "application/xhtml+xml", "application/octet-stream", "image/webp"})
+    void softHtmlBlockDoesNotCauseSecondWidthRequest(String mime) {
+        var legacy = URI.create("https://sake-guide.com/images/sake/main/big_Label.JPG");
+        var candidates = GuideImageUrls.candidates(legacy, 101);
+        var requested = new ArrayList<URI>();
+        var storage = new FakeStorage();
+        var result = guidePipeline(Set.of(candidates.preferred(), candidates.fallback()), (url, ip) -> {
+            requested.add(url);
+            return response(200, Map.of("Content-Type", mime),
+                    "  <html>Verify that you are human</html>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }, storage).processGuide(GUIDE_MAPPING, legacy, "guide-fixture");
+        assertEquals(ACCESS_RESTRICTED, result.status());
+        assertEquals(List.of(candidates.preferred()), requested);
         assertEquals(0, storage.writes);
     }
 

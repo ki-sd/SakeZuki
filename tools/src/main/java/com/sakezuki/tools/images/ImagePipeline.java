@@ -14,7 +14,7 @@ import java.util.Set;
 public final class ImagePipeline {
     public enum Status {
         APPROVAL_PENDING, RIGHTS_UNCONFIRMED, RIGHTS_DENIED, IMAGE_ABSENT, INVALID_SOURCE,
-        DOWNLOAD_FAILED, INVALID_IMAGE, TRANSFORM_FAILED, STORAGE_FAILED, STORED_VERIFIED
+        DOWNLOAD_FAILED, ACCESS_RESTRICTED, INVALID_IMAGE, TRANSFORM_FAILED, STORAGE_FAILED, STORED_VERIFIED
     }
 
     public record Media(String mimeType, int byteLength, int width, int height, String sha256) {
@@ -73,14 +73,40 @@ public final class ImagePipeline {
             return new Result(Status.INVALID_SOURCE, ex.getMessage(), null, null);
         }
         var first = process(new ImageApproval.Request(mapping, candidates.preferred(), rightsEvidenceRef), candidates.fallback());
-        if (!allowsWidthFallback(first)) return first;
+        if (!allowsWidthFallback(first.status(), first.reason())) return first;
         return process(new ImageApproval.Request(mapping, candidates.fallback(), rightsEvidenceRef), candidates.preferred());
     }
 
-    private static boolean allowsWidthFallback(Result first) {
-        if (first.status() == Status.IMAGE_ABSENT) return first.reason().equals("source_http_404");
-        return first.status() == Status.INVALID_IMAGE && !Set.of("download_byte_limit", "image_resolution_limit",
-                "animated_webp", "animated_png", "encoded_http_body").contains(first.reason());
+    private static boolean allowsWidthFallback(Status status, String reason) {
+        if (status == Status.IMAGE_ABSENT) return reason.equals("source_http_404");
+        return status == Status.INVALID_IMAGE && !Set.of("download_byte_limit", "image_resolution_limit",
+                "animated_webp", "animated_png", "encoded_http_body").contains(reason);
+    }
+
+    public record Prepared(URI requested, URI resolved, ImageTransform.Output output) {}
+    public record PersonalPreparation(Prepared media, Status failure, String reason, Duration retryAfter) {}
+
+    /** The caller must admit each width from its independent persisted personal-run approval. */
+    public static PersonalPreparation preparePersonal(SecureImageDownload download, GuideImageUrls.Candidates candidates,
+                                                       boolean allowFallback, java.util.function.BooleanSupplier admitted) {
+        var first = prepare(download, candidates.preferred(), admitted);
+        if (first.media() != null || !allowFallback || !allowsWidthFallback(first.failure(), first.reason()))
+            return first;
+        return prepare(download, candidates.fallback(), admitted);
+    }
+
+    private static PersonalPreparation prepare(SecureImageDownload download, URI url,
+                                                java.util.function.BooleanSupplier admitted) {
+        try {
+            var source = download.download(url, Set.of(url), true, admitted);
+            return new PersonalPreparation(new Prepared(url, source.finalUrl(),
+                    ImageTransform.convertExternal(source.contentType(), source.bytes(), Set.of())),
+                    null, null, null);
+        } catch (Failure ex) {
+            return new PersonalPreparation(null, ex.status, ex.getMessage(), ex.retryAfter);
+        } catch (ImageFailure ex) {
+            return new PersonalPreparation(null, Status.valueOf(ex.category().name()), ex.getMessage(), null);
+        }
     }
 
     private Result process(ImageApproval.Request request, URI otherWidth) {

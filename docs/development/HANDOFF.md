@@ -2,7 +2,7 @@
 
 저장소는 `ki-sd/SakeZuki`, 기준은 원격 `main`이다. [공통 규칙](../../AGENTS.md)의 시작 순서에 따라 필요한 문서를 읽고, 실제 브랜치·HEAD·작업 트리·원격 PR을 확인한다.
 
-- IMG-03C-2A의 기준 main은 PR #26 병합 커밋 `9ab0e2d29f21f0b93344bc3e2012f92f93b9008b`다. UGC-04B는 사용자 제공 최종 독립 QA PASS 후 [PR #23](https://github.com/ki-sd/SakeZuki/pull/23)으로 병합됐다. UGC 개발 및 격리 리허설을 마쳤으며 운영 전환은 OPS에서 별도 승인한다. [검증 근거](UGC-04B_OPERATIONAL_READINESS.md#최종-독립-qa와-병합)
+- IMG-03C-2B의 기준 main은 PR #27 병합 커밋 `5eb51245dd542627d13f52ac983e04d52bd600ee`다. UGC-04B는 사용자 제공 최종 독립 QA PASS 후 [PR #23](https://github.com/ki-sd/SakeZuki/pull/23)으로 병합됐다. UGC 개발 및 격리 리허설을 마쳤으며 운영 전환은 OPS에서 별도 승인한다. [검증 근거](UGC-04B_OPERATIONAL_READINESS.md#최종-독립-qa와-병합)
 - DEV-01은 게시된 Cloud 환경의 복원과 개발 기준선을 확인했다. 실제 명령·대상 SHA·Cloud Docker 빌드 제약 및 CI 결과는 [Cloud 기준선 기록](CLOUD_SETUP.md#dev-01-cloud-기준선)을 참조한다.
 - [IMG-01](IMG-01_IMAGE_SOURCES.md)에서 기존 이미지 구조와 시드, 표본을 정리했다. 승인된 접속 환경에서 원본 응답과 공식 약관 확인을 이어간다. [IMG-02 dry-run](IMG-02_PRODUCT_MAPPING.md)은 합성 입력으로 검증했다. 실제 후보 검수와 이용 조건 확인이 남아 있다. IMG-02와 IMG-03A는 PR #9를 통해 main에 반영됐다.
 - [IMG-03A](IMG-03A_IMAGE_STORAGE.md)는 Tools에서 합성 이미지를 검증·변환하고 모의 저장 응답의 무결성을 확인했다. IMG-03B는 [출처·호환성](IMG-03B-1_CATALOG_SOURCES.md), 공통 이미지 처리 모듈, 이미지 자산·Backend 제공으로 나뉜다. 실이미지 처리는 이용 허가와 상품 승인 확인이 필요하다.
@@ -27,3 +27,7 @@
 ## IMG-SOURCE 후속 조사
 
 IMG-SOURCE 오프라인 분석과 공개 상품 표본 대조를 완료했다. PR #25 병합 기준 V2의 기존 4,037건 모두 후보 생성 가능. Windows 조사 당시 직접 이미지 GET은 0건이다. 사용자 제공 Antigravity가 별도 환경에서 19건을 실측했으며 실제 이용 권리는 확인 대기다. [조사·재현 및 승인 조건](IMG-SOURCE_GUIDE_IMAGE_RECOVERY.md)
+
+## IMG-03C-2B 실행 경계
+
+V15 원본 WebP MIME 확장 및 V16 개인 이용 실행·작업 모델을 적용한다. 사용자의 실행 승인과 제3자 공개 권리를 분리하고, 실제 외부 요청·개발 R2 실기는 별도 단계로 진행한다. [IMG-03C-2B 개인 실행기](IMG-03C-2B_CATALOG_IMAGE_EXECUTION.md)

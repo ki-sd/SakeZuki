@@ -1,6 +1,6 @@
 # 현재 프로젝트 상태
 
-2026-11-30 KST 기록. 저장소 기준 `main@9ab0e2d29f21f0b93344bc3e2012f92f93b9008b`. 세션 시작 시 다시 확인한다.
+2026-11-30 KST 기록. 저장소 기준 `main@5eb51245dd542627d13f52ac983e04d52bd600ee`. 세션 시작 시 다시 확인한다.
 
 | 영역 | main 구현 및 상태 |
 | --- | --- |
@@ -22,7 +22,7 @@ UI-01은 PR #24로 병합됐다. [라우팅과 독립 QA](UI-01_SEARCH_HOME.md)
 
 IMG-03C-1은 PR #25로 main에 병합됐다. 읽기 전용 이미지 인벤토리와 계획을 제공한다. 실제 이관 및 R2 검증은 후속 단계다. [IMG-03C 계획과 실행기 인수인계](IMG-03C_CATALOG_IMAGE_MIGRATION.md)
 
-[IMG-03C-2A WebP 입력](IMG-03C-2A_WEBP_INPUT_COMPATIBILITY.md) 브랜치는 합성 입력 기반 정규화와 V10 원본 MIME의 차단 근거를 제공한다.
+[IMG-03C-2A WebP 입력](IMG-03C-2A_WEBP_INPUT_COMPATIBILITY.md) 은 PR #27로 병합됐으며 합성 입력 기반 정규화와 V10 원본 MIME의 차단 근거를 제공한다.
 
 ## 사용자 제공 운영 기록
 
@@ -33,3 +33,7 @@ OCI AlwaysFree-A1-2, Ubuntu 24.04 LTS ARM64, 1 OCPU / RAM 6GB / swap 2GB. Docker
 ## IMG-SOURCE 후속 조사
 
 기존 V2 URL 4,037건은 신규 경로 후보를 생성할 수 있다. 사용자 표시 3건과 코드 분석에서 얻은 후보 주소가 일치했고, Antigravity가 별도 환경에서 신규 표본 19건을 실측했다. 전체 복구율과 이미지 이용 권리는 미확인이다. 신규 V10 전환 경로는 다운로드 후 R2 저장 방식으로 진행할 계획이다. [조사·재현 및 승인 조건](IMG-SOURCE_GUIDE_IMAGE_RECOVERY.md)
+
+## IMG-03C-2B 실행 경계
+
+V15 원본 WebP MIME 확장 및 V16 개인 이용 실행·작업 모델을 적용한다. 사용자의 실행 승인과 제3자 공개 권리를 분리하고, 실제 외부 요청·개발 R2 실기는 별도 단계로 진행한다. [IMG-03C-2B 개인 실행기](IMG-03C-2B_CATALOG_IMAGE_EXECUTION.md)

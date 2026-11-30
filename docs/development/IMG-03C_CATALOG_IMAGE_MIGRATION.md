@@ -71,3 +71,7 @@ IMG-03C-2에서 기존 URL→후보 생성은 순수 함수로 두고 검증된 
 ## IMG-03C-2A 입력과 저장 경계
 
 [IMG-03C-2A WebP 입력](IMG-03C-2A_WEBP_INPUT_COMPATIBILITY.md)에서 w=800 우선·승인된 w=400 대체, WebP 정규화와 V10 원본 MIME 제약을 확인한다. 원본 WebP를 정규화된 JPEG/PNG로 치환해 원장에 기록하지 않는다. IMG-03C-2B의 DB 연결에는 원본 추적 변경 승인과 신뢰된 권리 원장이 필요하다.
+
+## IMG-03C-2B 실행 경계
+
+V15 원본 WebP MIME 확장 및 V16 개인 이용 실행·작업 모델을 적용한다. 사용자의 실행 승인과 제3자 공개 권리를 분리하고, 실제 외부 요청·개발 R2 실기는 별도 단계로 진행한다. [IMG-03C-2B 개인 실행기](IMG-03C-2B_CATALOG_IMAGE_EXECUTION.md)

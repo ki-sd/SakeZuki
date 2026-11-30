@@ -51,7 +51,7 @@ import static org.junit.jupiter.api.Assertions.*;
         "spring.security.oauth2.client.registration.google.client-id=test",
         "spring.security.oauth2.client.registration.google.client-secret=test",
         "jwt.secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "ugc.open-submissions=2", "ugc.uploads-per-day=2",
+        "IMG03C_PRIVATE_IMAGES_ENABLED=true", "ugc.open-submissions=2", "ugc.uploads-per-day=2",
         "ugc.image-approval.enabled=true", "ugc.image-approval.poll-ms=3600000",
         "spring.datasource.hikari.connection-init-sql=SET SESSION innodb_lock_wait_timeout = 4"})
 class UgcMySqlTests {
@@ -105,6 +105,53 @@ class UgcMySqlTests {
                 @org.springframework.beans.factory.annotation.Qualifier("deliveryFixtureStore") FakeStore delivery) {
             return area -> Optional.of(area == ImageStores.Area.STAGING ? storage : delivery);
         }
+    }
+
+    @Test
+    void privateGuideImageUsesOwnerOnlyVerifiedDeliveryAndNeverFallsBackAfterRevocation() throws Exception {
+        var owner = member("ROLE_USER");
+        var other = member("ROLE_ADMIN");
+        UUID asset = UUID.randomUUID(), run = UUID.randomUUID();
+        String name = "개인 이미지 " + asset;
+        db.update("""
+                INSERT INTO SAKE (name_ja,brewery_no,image_url)
+                SELECT ?, no, 'https://legacy.example.invalid/private-fixture.png' FROM BREWERY ORDER BY no LIMIT 1
+                """, name);
+        long sakeNo = db.queryForObject("SELECT no FROM SAKE WHERE name_ja=?", Long.class, name);
+        byte[] png = image("png");
+        var converted = com.sakezuki.imagecore.ImageTransform.convert("image/png", png, Set.of());
+        images.stage(asset, com.sakezuki.backend.image.ImageAssetService.Source.SAKE_GUIDE, "personal-run:"+run, "image/png", png);
+        var media = converted.transformed();
+        var key = ImageStorage.ObjectKey.forAsset(asset, converted.version(), media);
+        com.sakezuki.imagecore.VerifiedImageStorage.store(delivery, key, converted);
+        db.update("""
+                INSERT INTO IMAGE_OBJECT(asset_id,storage_area,object_key,object_version,stored_bytes,stored_sha256,
+                  storage_state,verified_at)
+                VALUES(?,'DELIVERY',?,?,?,?, 'VERIFIED',UTC_TIMESTAMP(6))
+                """,asset.toString(),key.value(),converted.version(),media.byteLength(),media.sha256());
+        long object = db.queryForObject("SELECT id FROM IMAGE_OBJECT WHERE asset_id=? AND storage_area='DELIVERY'", Long.class,asset.toString());
+        db.update("""
+                INSERT INTO CATALOG_IMAGE_RUN(id,plan_sha,scope_sha,owner_no,execution_mode,max_jobs,allow_fallback)
+                VALUES(?,?,?,?,'DEVELOPMENT',1,FALSE)
+                """,run.toString(),"a".repeat(64),"b".repeat(64),owner.no());
+        db.update("""
+                INSERT INTO CATALOG_IMAGE_JOB(run_id,sake_no,source_id,catalog_sha,legacy_url,preferred_url,fallback_url,
+                  asset_id,delivery_id,state,completed_at)
+                VALUES(?,?,1,?,'fixture','fixture','fixture',?,?,'SUCCEEDED',UTC_TIMESTAMP(6))
+                """,run.toString(),sakeNo,"c".repeat(64),asset.toString(),object);
+
+        String path = "/api/user/catalog-images/"+sakeNo+"/"+asset;
+        assertEquals(path, node(get(null,"/api/sake/"+sakeNo)).path("imageUrl").asString());
+        assertEquals(401, get(null,path).statusCode());
+        assertEquals(404, get(other,path).statusCode());
+        assertEquals(404, get(null,"/api/images/sakes/"+sakeNo+"/"+asset).statusCode());
+        var result = get(owner,path);
+        assertEquals(200,result.statusCode());
+        assertEquals("private, no-store",result.headers().firstValue("Cache-Control").orElseThrow());
+        assertArrayEquals(converted.bytes(),result.body());
+        db.update("UPDATE CATALOG_IMAGE_RUN SET state='REVOKED',generation=generation+1 WHERE id=?",run.toString());
+        assertEquals(404,get(owner,path).statusCode());
+        assertEquals(path,node(get(null,"/api/sake/"+sakeNo)).path("imageUrl").asString());
     }
 
     @Test
