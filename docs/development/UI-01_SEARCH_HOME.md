@@ -20,3 +20,11 @@ Chromium 시각 비교는 변경 전 `/sake`와 변경 후 `/`에 동일한 12�
 PR #22 기록의 저장 응답 유실 테스트는 이미 `makeFixtureDue(job)`로 초기 실행과 명시적 재시도의 만기를 고정한다. PR #23의 단발 관찰은 테스트명과 로그가 확인되지 않아 추가 픽스처를 추정해서 수정하지 않았다. 운영 Worker 스케줄도 변경하지 않았다. [기존 Worker QA 기록](UGC-04A_QA_PR22.md)
 
 빌드 시 외부 Google Fonts 의존성 제거는 기존 글꼴 라이선스와 디자인을 보존하는 `next/font/local` 후속 후보로 유지한다.
+
+## PR #24 독립 QA와 병합
+
+사용자 제공 Antigravity 최종 판정은 PASS, P0/P1/P2는 0건이다. 독립 실행 공식 Chromium은 31/35이고 같은 HEAD의 원격 CI는 Chromium 35/35로 보고됐다. 나머지 네 건의 환경 타임아웃은 추정이며 원인은 확정되지 않았다. 독립 화면 비교는 20/20 일치로 보고됐으나 RGBA `getbbox`에서 알파 채널 때문에 RGB 차이를 놓칠 수 있으므로 완전 픽셀 일치의 증거로 사용하지 않는다. 검증 HEAD `31f3bf9a640ad0b83cba8be1851aa4c68828a58e`는 PR #24를 통해 `ce7e19bf261baec9b4be7bef4f3e1cc8f768beb4`로 main에 병합됐다. [PR #24](https://github.com/ki-sd/SakeZuki/pull/24) · [CI](https://github.com/ki-sd/SakeZuki/actions/runs/46337060180)
+
+### UI 후속 백로그
+
+독립 QA의 P3 관찰 3건은 UI 후속에서 추적한다. 제공된 요약에는 각 항목의 재현 원문이 없어, 후속 작업 시 원문과 연결해 세부 범위를 정한다.

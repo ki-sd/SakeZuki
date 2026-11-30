@@ -33,3 +33,7 @@ UGC-03B는 기존 JWT·Axios 세대 검사와 서버의 현재 회원 상태 및
 ## UGC-04B 운영 전환과 복구
 
 쓰기 동결과 기존 프로세스 종료, 백업 복원 및 제한 Migrator를 별도 격리 환경에서 검증한다. 기본 DEFINER 전략은 필요한 권한을 유지한 채 로그인을 잠그는 방식이다. V14 데이터에 새 사용자 쓰기가 들어온 뒤에는 현 스키마 전진 복구를 우선하고, 백업 시점으로 복원하려면 이후 DB와 객체의 변경을 대조한다. [전환 런북](../operations/UGC_ROLLOUT_RUNBOOK.md) · [복구 런북](../operations/UGC_BACKUP_RECOVERY_RUNBOOK.md)
+
+## IMG-03C 실행 승인 경계
+
+IMG-03C-1은 DB 읽기 전용으로 계획을 생성한다. 권리·상품 검수 입력과 계획 해시는 실행기 권한과 별개다. IMG-03C-2는 V10 자산·권리·정합성 확인을 재사용하고 이관용 승인·세대를 UGC 제보 큐와 별도로 정의한다. [IMG-03C 계획과 실행기 인수인계](IMG-03C_CATALOG_IMAGE_MIGRATION.md)

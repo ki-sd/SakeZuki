@@ -86,3 +86,10 @@ tasks.register('ugcOperationalClasspath') {
         layout.buildDirectory.file('ugc-operational-classpath.txt').get().asFile.text = sourceSets.test.runtimeClasspath.asPath
     }
 }
+
+tasks.register('catalogImageDryRun', JavaExec) {
+    group = 'verification'
+    description = 'Inventories a local MySQL clone and produces or verifies a read-only catalog image plan.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.sakezuki.tools.migration.CatalogImageDryRun'
+}
