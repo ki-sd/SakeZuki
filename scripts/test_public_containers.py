@@ -100,8 +100,13 @@ def main():
             http_origin = f"http://localhost:{http_port}"
             plain_client = urllib.request.build_opener(NoRedirect())
             ready(plain_client, http_origin)
-            _, landing = fetch(plain_client, http_origin + "/")
-            assert "오늘의 음식에서".encode() in landing
+            for path in ("/", "/sake?page=2"):
+                _, catalog = fetch(plain_client, http_origin + path)
+                assert "<title>사케 찾기 | SakeZuki</title>".encode() in catalog
+                assert b'<link rel="canonical" href="/"' in catalog
+            _, sake_list = fetch(plain_client, http_origin + "/api/sake/list?page=2")
+            catalog_page = json.loads(sake_list)
+            assert catalog_page["curpage"] == 2 and len(catalog_page["list"]) > 0
             _, examples = fetch(plain_client, http_origin + "/api/examples/recommendations")
             assert len(json.loads(examples)) == 4
             fetch(plain_client, http_origin + "/api/user/account", 401)
@@ -110,7 +115,7 @@ def main():
             fetch(plain_client, ugc, 413, b"x" * 17000)
             fetch(plain_client, ugc + "/uploads", 401, b"x" * 17000)
             print("UGC proxy body limit: JSON rejected; larger upload requires authentication PASS", flush=True)
-            print("Linux HTTP containers: landing, public examples, readiness, 401/403 PASS", flush=True)
+            print("Linux HTTP containers: search home, legacy catalog, public examples, readiness, 401/403 PASS", flush=True)
             # 셀프서명 인증서는 이 테스트의 trust store에만 넣는다. 운영 인증서 검증을 비활성화하지 않는다.
             subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(temp / "privkey.pem"),
                             "-out", str(temp / "fullchain.pem"), "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"], check=True, capture_output=True)

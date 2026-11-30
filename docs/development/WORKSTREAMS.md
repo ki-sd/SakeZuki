@@ -1,6 +1,6 @@
 # 병렬 작업 범위
 
-2026-11-29 KST 기록. GitHub의 열린 Issue/PR 및 실제 브랜치가 상태의 우선 근거다. 이 표는 조율용 요약이며 실시간 잠금 기능을 제공하지 않는다. 담당은 실제 배정 시에만 바꾼다.
+2026-11-30 KST 기록. GitHub의 열린 Issue/PR 및 실제 브랜치가 상태의 우선 근거다. 이 표는 조율용 요약이며 실시간 잠금 기능을 제공하지 않는다. 담당은 실제 배정 시에만 바꾼다.
 
 | ID / 작업 | 상태 / 담당 | 기준 / 브랜치 / Issue·PR | 수정 영역 / 선행 / 충돌 |
 | --- | --- | --- | --- |
@@ -21,8 +21,8 @@
 | UGC-03A / 사용자 제보 화면 | DONE | main / [PR #20](https://github.com/ki-sd/SakeZuki/pull/20) | [입력 및 읽기 계약](UGC-03A_SUBMISSION_UI.md) |
 | UGC-03B / 관리자 검수 화면 | MERGED | main / feat/ugc-03b-admin-review-ui / [PR #21](https://github.com/ki-sd/SakeZuki/pull/21) | [검수·권리·승인 Worker UI](UGC-03B_ADMIN_REVIEW_UI.md) · [독립 QA 후속](UGC-03B_QA_PR21.md) |
 | UGC-04A / 카탈로그 안전장치 | MERGED | main / feat/ugc-04a-catalog-safety | [최종 독립 PASS](UGC-04A_QA_PR22.md#최종-독립-검증-및-병합) |
-| UGC-04B / 통합 QA | IN_REVIEW | UGC-04A 이후 | [장시간 경합 및 운영 전환 리허설](UGC-04B_OPERATIONAL_READINESS.md) |
-| UI-01 / 탐색 UI | PLANNED / 미배정 | main / 미생성 / 미등록 | frontend / 합성 이미지 사용 / 이미지 DTO·공통 컴포넌트·lockfile 조율 |
+| UGC-04B / 통합 QA | DONE | main / [PR #23](https://github.com/ki-sd/SakeZuki/pull/23) | [장시간 경합 및 운영 전환 리허설](UGC-04B_OPERATIONAL_READINESS.md) |
+| UI-01 / 기존 사케 검색 메인 페이지 복원 | IN_REVIEW | main / feat/ui-01-restore-search-home | Frontend 라우팅·검색 상태·E2E / [UI-01](UI-01_SEARCH_HOME.md) |
 
 IMG-03B 및 UGC 작업은 [공통 설계](UGC_CATALOG_ARCHITECTURE.md)를 기준으로 조율한다.
 
