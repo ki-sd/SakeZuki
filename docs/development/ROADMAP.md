@@ -13,3 +13,21 @@
 | IMG-03B-2 / P1 | Tools·Backend 공통 이미지 처리 모듈 · DONE | IMG-03B-1 이후. Gradle·Docker 호환 검증 | [모듈 기록](IMG-03B-2_IMAGE_CORE.md) · 미적용 |
 | IMG-03B-3 / P1 | 이미지 자산 메타데이터·Backend 이미지 제공 · DONE | V10 자산·권리, 검증 저장 및 공개 제공 | [이미지 자산](IMG-03B-3_IMAGE_ASSETS.md) · 미적용 |
 | IMG-03C / P1 | 1 계획 · DONE (#25) / 2A WebP 입력 · IN_REVIEW / 2B 실행·재개 / 3 통합·운영 / IT · PLANNED | V10 WebP 원본 MIME 및 신뢰 승인 원장 선행 | [IMG-03C-2A WebP 입력](IMG-03C-2A_WEBP_INPUT_COMPATIBILITY.md) |
+| UGC-01 / P1 | 사용자 제보 스키마 및 Backend API · DONE | IMG-03B-3. 제출, 리비전, 첨부, 소유자 API 및 제한 | [제보 API](UGC-01_SUBMISSIONS.md) · 미적용 |
+| UGC-02A / P1 | 관리자 제보 검수 Backend · DONE | 역할 재검증·후보·리비전·반려·보완 | [QA·병합](UGC-02A_QA_PR17.md#최종-독립-qa와-병합) · 미적용 |
+| UGC-02B / P1 | 이미지 없는 카탈로그 승인 · DONE | 02A 및 공개 쓰기 선행 조건. 식별자·원자적 등록 | [공개 승인](UGC-02B_CATALOG_APPROVAL.md) · 미적용 |
+| UGC-02C / P1 | 이미지 권리 및 승인 작업 · DONE | 02B. 임대·세대·STAGING→DELIVERY·복구 | [이미지 승인](UGC-02C_IMAGE_APPROVAL.md) · 미적용 |
+| UGC-03A / P1 | 사용자 제보 Frontend · DONE | 등록·첨부·내 제보·보완·취소 | [사용자 제보](UGC-03A_SUBMISSION_UI.md) · 미적용 |
+| UGC-03B / P1 | 관리자 검수 Frontend · MERGED | 큐·비교·권리·리비전·승인 작업 | [관리자 검수 화면](UGC-03B_ADMIN_REVIEW_UI.md) · 독립 QA CONDITIONAL PASS |
+| UGC-04A / P1 | 카탈로그 정합성 및 안전장치 · MERGED | 역방향 충돌·DB 역할·통합 테스트 격리 | [UGC-04A](UGC-04A_CATALOG_SAFETY.md) |
+| UGC-04B / P1 | 운영 전 통합 재검증 · DONE | 장시간 교차 Writer 부하, Windows 종료, 운영 전환 리허설 | [UGC-04B](UGC-04B_OPERATIONAL_READINESS.md) |
+| UI-01 / P1 | 기존 사케 검색 메인 페이지 복원 · DONE | 기존 목록·검색·상세·이미지와 인증 계약 검증 | [UI-01](UI-01_SEARCH_HOME.md) |
+| OPS-01 / P2 | OCI ARM64 재배포 · PLANNED | 적용 후보·백업/복원 확인·사용자 승인. 운영 SHA, health, 볼륨과 데이터 보존 기록. 운영 점검 SQL·덤프 리베이스 P3 검토 | 미등록 · 기존 내부 기동만 사용자 확인 |
+| OPS-02 / P2 | 도메인·HTTPS·Google OAuth 운영 검증 · BLOCKED | 도메인·인증서·redirect URI 승인 후 실제 왕복과 쿠키·프록시 확인 | 미등록 · 미적용 |
+| OPS-03 / P2 | Jenkins Agent·자동 배포 · PLANNED | 환경 연결·권한·실패 시 복구·배포 승인 조건 검증 | 미등록 · 미연결 |
+
+운영 준비 범위와 제약은 [현재 상태](PROJECT_STATE.md)와 [OCI 절차](../oci-public-deployment.md)를 참조한다. 이번 문서 PR은 이미지·UI·인프라 신규 구현을 포함하지 않는다.
+
+## IMG-SOURCE 후속 조사
+
+IMG-SOURCE 오프라인 후보 분석은 완료됐다. Antigravity가 별도 환경에서 표본을 실측했다. 운영 이관은 재배포 권리·매핑 승인, 원본 추적 변경 및 IMG-03C-2B 이후다. [조사·재현 및 승인 조건](IMG-SOURCE_GUIDE_IMAGE_RECOVERY.md)
