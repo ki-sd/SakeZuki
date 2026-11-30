@@ -31,12 +31,14 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -218,6 +220,43 @@ class ImageAssetMySqlTests {
     }
 
     @Test
+    void boundedDeliverySignalsRetryAfterAndReleasesEveryPermit() throws Exception {
+        UUID id = ready();
+        long sake = newSake();
+        publication.publishPrimary(sake, id);
+        String path = url(sake, id);
+        var entered = new CountDownLatch(4);
+        var resume = new CountDownLatch(1);
+        stores.delivery.beforeRead = () -> {
+            entered.countDown();
+            try {
+                if (!resume.await(10, TimeUnit.SECONDS)) throw new IOException("fixture did not resume");
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException(interrupted);
+            }
+        };
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var requests = new ArrayList<Future<HttpResponse<byte[]>>>();
+            try {
+                for (int i = 0; i < 4; i++) requests.add(pool.submit(() -> get(path)));
+                assertTrue(entered.await(10, TimeUnit.SECONDS));
+                var busy = get(path);
+                assertEquals(503, busy.statusCode());
+                assertEquals("1", busy.headers().firstValue("Retry-After").orElseThrow());
+                assertEquals("no-store", busy.headers().firstValue("Cache-Control").orElseThrow());
+                assertEquals(0, busy.body().length);
+            } finally {
+                resume.countDown();
+            }
+            for (var result : requests) assertEquals(200, result.get(10, TimeUnit.SECONDS).statusCode());
+        } finally {
+            stores.delivery.beforeRead = () -> {};
+        }
+        assertEquals(200, get(path).statusCode());
+    }
+
+    @Test
     void corruptedDeliveryAndRevocationDuringGetDoNotSendBytes() throws Exception {
         long sake = newSake();
         UUID id = ready();
@@ -230,6 +269,7 @@ class ImageAssetMySqlTests {
         stores.delivery.objects.put(key, new ImageStorage.Payload(original.contentType(), original.cacheControl(), original.declaredSha256(), corrupt));
         var failed = get(path);
         assertEquals(503, failed.statusCode());
+        assertEquals("no", failed.headers().firstValue("X-Image-Retry").orElseThrow());
         assertEquals(0, failed.body().length);
         assertEquals("PERMANENT_FAILURE", state(id, "DELIVERY"));
         assertNull(sakes.getSakeDetail(sake).getImageUrl());

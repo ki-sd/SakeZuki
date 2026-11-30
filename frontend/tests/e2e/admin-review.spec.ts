@@ -206,10 +206,15 @@ test("real image approval, storage failure, retry and public image rendering", a
         await button(page, "검수 작업 확정").click();
         await expect(heading(page, "승인 영수증")).toBeVisible({ timeout: 18000 });
         await expect(page.getByText("이미지 포함 승인", { exact: true })).toBeVisible();
+        const publicImage = page.waitForResponse(response =>
+            new URL(response.url()).pathname.startsWith("/api/images/sakes/")
+            && new URL(response.url()).pathname.endsWith("/" + fixture.attachmentId) && response.ok());
         await page.getByRole("link", { name: /공개 상품 #/ }).click();
-        await expect(page.getByAltText("관리자 이미지 승인", { exact: true })).toBeVisible();
-        await expect.poll(() => page.getByAltText("관리자 이미지 승인", { exact: true })
-            .evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0 && image.src.includes("/api/images/sakes/"))).toBe(true);
+        expect((await publicImage).headers()["content-type"]).toBe("image/png");
+        const rendered = page.getByAltText("관리자 이미지 승인", { exact: true });
+        await expect(rendered).toHaveAttribute("src", /^blob:/);
+        await expect.poll(() => rendered.evaluate((image: HTMLImageElement) =>
+            image.complete && image.naturalWidth > 0)).toBe(true);
     } finally {
         await setDeliveryFailure(request, interruptedFixture, false);
     }

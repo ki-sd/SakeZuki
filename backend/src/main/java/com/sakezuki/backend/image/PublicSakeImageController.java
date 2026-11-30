@@ -65,6 +65,7 @@ public class PublicSakeImageController {
             return;
         }
         if (!deliveries.tryAcquire()) {
+            response.setHeader(HttpHeaders.RETRY_AFTER, "1");
             response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
             return;
         }
@@ -76,6 +77,7 @@ public class PublicSakeImageController {
             }
             var storage = stores.storage(owner == null ? ImageStores.Area.DELIVERY : ImageStores.Area.PRIVATE_DELIVERY);
             if (storage.isEmpty()) {
+                response.setHeader("X-Image-Retry", "no");
                 response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
                 return;
             }
@@ -85,6 +87,8 @@ public class PublicSakeImageController {
                 bytes = VerifiedImageStorage.readVerified(storage.get(), new ImageStorage.ObjectKey(image.objectKey()), image.media());
             } catch (IOException failure) {
                 service.reportPublicReadFailure(image, failure);
+                if (ImageAssetService.definitiveDamage(failure) || failure instanceof ImageStorage.ObjectMissing)
+                    response.setHeader("X-Image-Retry", "no");
                 response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
                 return;
             }

@@ -1,12 +1,14 @@
 "use client";
 
+import axios from "axios";
 import Image from "next/image";
 import {useEffect, useState} from "react";
 import api from "@/app/api/axios";
-import {authStore} from "@/app/api/auth";
+import {authStore, captureSession, requireSession} from "@/app/api/auth";
 import {useAuth} from "@/components/auth/AuthProvider";
+import {isManagedImageMime, loadManagedImage} from "./managed-image-request";
 
-const privateImage = /^\/api\/user\/catalog-images\/[1-9][0-9]*\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const managedImage = /^\/api\/(images\/sakes|user\/catalog-images)\/[1-9][0-9]*\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const placeholder = "/images/sake-placeholder.png";
 
 interface SakeImageProps {
@@ -15,40 +17,77 @@ interface SakeImageProps {
     fill?: boolean;
 }
 
+type ImageProps = Required<Omit<SakeImageProps, "src">> & {src: string};
+
 export default function SakeImage({src, alt, fill = true}: SakeImageProps) {
     const source = src || placeholder;
-    if (privateImage.test(source)) return <PrivateImage src={source} alt={alt} fill={fill}/>;
-    // A source change retires the old request and its error state together.
+    const route = managedImage.exec(source)?.[1];
+    if (route === "user/catalog-images") return <PrivateImage src={source} alt={alt} fill={fill}/>;
+    if (route === "images/sakes") return <ManagedImage key={source} src={source} alt={alt} fill={fill}/>;
+    // Keep native browser loading for legacy images and fallback assets.
     return <ImageRequest key={source} src={source} alt={alt} fill={fill}/>;
 }
 
-function PrivateImage({src, alt, fill}: Required<Omit<SakeImageProps, "src">> & {src: string}) {
+function PrivateImage({src, alt, fill}: ImageProps) {
     const {status, generation} = useAuth();
     if (status !== "authenticated") return <ImageRequest src={placeholder} alt={alt} fill={fill}/>;
-    return <PrivateImageRequest key={`${generation}:${src}`} src={src} alt={alt} fill={fill} generation={generation}/>;
+    return <ManagedImage key={`${generation}:${src}`} src={src} alt={alt} fill={fill} generation={generation}/>;
 }
 
-function PrivateImageRequest({src, alt, fill, generation}: Required<Omit<SakeImageProps, "src">>
-    & {src: string; generation: number}) {
+function ManagedImage({src, alt, fill, generation}: ImageProps & {generation?: number}) {
     const [url, setUrl] = useState<string | null>(null);
     useEffect(() => {
+        const session = generation === undefined ? null : captureSession();
+        if (session && (session.generation !== generation || session.memberNo === null)) return;
         const controller = new AbortController();
         let objectUrl: string | null = null;
-        void api.get<Blob>(src.slice(4), {signal: controller.signal, responseType: "blob"}).then(({data}) => {
-            if (controller.signal.aborted || authStore.snapshot().generation !== generation
-                    || !["image/png", "image/jpeg"].includes(data.type)) return;
-            objectUrl = URL.createObjectURL(data);
-            setUrl(objectUrl);
-        }).catch(() => { /* Denied or unavailable private media leaves the placeholder. */ });
-        return () => {
+        const checkSession = () => { if (session) requireSession(session); };
+        const dispose = () => {
             controller.abort();
             if (objectUrl) URL.revokeObjectURL(objectUrl);
+            objectUrl = null;
+        };
+        const unsubscribe = session && authStore.subscribe(() => {
+            try { checkSession(); } catch { dispose(); }
+        });
+
+        void loadManagedImage(controller.signal, async signal => {
+            if (session) {
+                checkSession();
+                try {
+                    const {status, data} = await api.get<Blob>(src.slice(4), {
+                        signal, responseType: "blob", _authSession: session, _authCallerSignal: signal,
+                    });
+                    return {status, blob: data};
+                } catch (error) {
+                    if (!axios.isAxiosError(error) || !error.response) throw error;
+                    return {status: error.response.status, retryAfter: error.response.headers["retry-after"],
+                        retry: error.response.headers["x-image-retry"] !== "no"};
+                }
+            }
+            const response = await fetch(src, {signal, credentials: "omit", redirect: "error"});
+            const mime = response.headers.get("content-type");
+            const blob = response.status === 200 && mime && isManagedImageMime(mime)
+                ? await response.blob() : undefined;
+            if (!blob) await response.body?.cancel();
+            return {status: response.status, blob, retryAfter: response.headers.get("retry-after"),
+                retry: response.headers.get("x-image-retry") !== "no"};
+        }).then(blob => {
+            checkSession();
+            if (!blob || controller.signal.aborted) return;
+            objectUrl = URL.createObjectURL(blob);
+            setUrl(objectUrl);
+        }).catch(() => { /* Unavailable or retired media leaves the placeholder. */ });
+        return () => {
+            unsubscribe?.();
+            dispose();
         };
     }, [src, generation]);
+
     return <ImageRequest key={url ?? placeholder} src={url ?? placeholder} alt={alt} fill={fill}/>;
 }
 
-function ImageRequest({src, alt, fill}: {src: string; alt: string; fill: boolean}) {
+function ImageRequest({src, alt, fill}: ImageProps) {
     const [failed, setFailed] = useState(false);
     const usingPlaceholder = failed || src === placeholder;
     const dimensions = fill ? {fill: true} : {width: 280, height: 350};
