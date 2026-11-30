@@ -18,6 +18,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.CRC32;
 
@@ -26,6 +27,10 @@ import static com.sakezuki.imagecore.ImageFailure.Category.*;
 public final class ImageTransform {
     public static final int MAX_BYTES = 12 * 1024 * 1024;
     public static final String VERSION = "image-v1";
+    public static final String WEBP = "image/webp";
+    static final String WEBP_VERSION = "image-v2";
+    private static final float WEBP_JPEG_QUALITY = 0.95f;
+    private static final Semaphore WEBP_DECODE = new Semaphore(1);
     public static final String PNG = "image/png";
     public static final String JPEG = "image/jpeg";
     public static final int MAX_EDGE = 8192;
@@ -36,16 +41,19 @@ public final class ImageTransform {
 
     public record Info(String mimeType, int byteLength, int width, int height, String sha256) {}
     public static final class Output {
+        private final String version;
         private final Info original;
         private final Info transformed;
         private final byte[] bytes;
 
-        private Output(Info original, Info transformed, byte[] bytes) {
+        private Output(String version, Info original, Info transformed, byte[] bytes) {
+            this.version = version;
             this.original = original;
             this.transformed = transformed;
             this.bytes = bytes; // Encoder-owned array. Never exposed to callers.
         }
 
+        public String version() { return version; }
         public Info original() { return original; }
         public Info transformed() { return transformed; }
         public byte[] bytes() { return bytes.clone(); }
@@ -54,33 +62,82 @@ public final class ImageTransform {
     private ImageTransform() {}
 
     public static String requireMime(String header) throws ImageFailure {
-        String mime = header == null ? "" : header.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        String mime = normalizedMime(header);
         if (!mime.equals(PNG) && !mime.equals(JPEG)) {
             throw new ImageFailure(INVALID_IMAGE, "unsupported_image_content_type");
         }
         return mime;
     }
 
+    public static String requireExternalMime(String header) throws ImageFailure {
+        String mime = normalizedMime(header);
+        return mime.equals(WEBP) ? mime : requireMime(mime);
+    }
+
+    private static String normalizedMime(String header) {
+        return header == null ? "" : header.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+    }
+
     public static Output convert(String mime, byte[] bytes, Set<String> placeholderHashes) throws ImageFailure {
         mime = requireMime(mime);
-        if (bytes == null || bytes.length == 0 || bytes.length > MAX_BYTES) {
-            throw new ImageFailure(INVALID_IMAGE, "download_byte_limit");
-        }
-        bytes = bytes.clone();
+        bytes = checkedCopy(bytes);
         byte[] decodeBytes = validateContainer(mime, bytes);
-        String sourceHash = sha256(bytes);
-        if (placeholderHashes.contains(sourceHash)) {
-            throw new ImageFailure(IMAGE_ABSENT, "known_placeholder_sha256");
-        }
+        String sourceHash = sourceHash(bytes, placeholderHashes);
         BufferedImage image = decode(mime, decodeBytes, MAX_EDGE);
-        var original = new Info(mime, bytes.length, image.getWidth(), image.getHeight(), sourceHash);
+        return encodeOutput(VERSION, new Info(mime, bytes.length, image.getWidth(), image.getHeight(), sourceHash),
+                image, mime, mime.equals(PNG) && image.getColorModel().hasAlpha(), 0.86f);
+    }
+
+    /** Use only after an approved external download. The existing upload and storage MIME contracts still apply. */
+    public static Output convertExternal(String mime, byte[] bytes, Set<String> placeholderHashes) throws ImageFailure {
+        mime = requireExternalMime(mime);
+        if (!mime.equals(WEBP)) return convert(mime, bytes, placeholderHashes);
+        if (!WEBP_DECODE.tryAcquire()) throw new ImageFailure(TRANSFORM_FAILED, "webp_decoder_busy");
         try {
-            BufferedImage resized = resize(image, mime.equals(PNG) && image.getColorModel().hasAlpha());
-            byte[] output = encode(resized, mime);
+            bytes = checkedCopy(bytes);
+            var input = WebpInput.parse(bytes);
+            String hash = sourceHash(bytes, placeholderHashes);
+            BufferedImage image = input.decode();
+            boolean alpha = containsTransparency(image);
+            return encodeOutput(WEBP_VERSION, new Info(WEBP, bytes.length, image.getWidth(), image.getHeight(), hash),
+                    image, alpha ? PNG : JPEG, alpha, WEBP_JPEG_QUALITY);
+        } finally {
+            WEBP_DECODE.release();
+        }
+    }
+
+    private static byte[] checkedCopy(byte[] bytes) throws ImageFailure {
+        if (bytes == null || bytes.length == 0 || bytes.length > MAX_BYTES)
+            throw new ImageFailure(INVALID_IMAGE, "download_byte_limit");
+        return bytes.clone();
+    }
+
+    private static String sourceHash(byte[] bytes, Set<String> placeholders) throws ImageFailure {
+        String hash = sha256(bytes);
+        if (placeholders.contains(hash)) throw new ImageFailure(IMAGE_ABSENT, "known_placeholder_sha256");
+        return hash;
+    }
+
+    private static boolean containsTransparency(BufferedImage image) {
+        if (!image.getColorModel().hasAlpha()) return false;
+        int width = image.getWidth();
+        int[] row = new int[width];
+        for (int y = 0; y < image.getHeight(); y++) {
+            image.getRGB(0, y, width, 1, row, 0, width);
+            for (int pixel : row) if ((pixel >>> 24) != 255) return true;
+        }
+        return false;
+    }
+
+    private static Output encodeOutput(String version, Info original, BufferedImage image, String mime,
+                                       boolean alpha, float quality) throws ImageFailure {
+        try {
+            BufferedImage resized = resize(image, alpha);
+            byte[] output = encode(resized, mime, quality);
             if (output.length == 0 || output.length > MAX_BYTES) {
                 throw new IOException("converted image exceeds size limit");
             }
-            return new Output(original,
+            return new Output(version, original,
                     new Info(mime, output.length, resized.getWidth(), resized.getHeight(), sha256(output)), output);
         } catch (IOException | RuntimeException ex) {
             throw new ImageFailure(TRANSFORM_FAILED, "image_encoding_failed");
@@ -127,10 +184,9 @@ public final class ImageTransform {
             }
             int start = data.position();
             String type = new String(bytes, start, 4, StandardCharsets.US_ASCII);
-            if ((first ? !type.equals("IHDR") || length != 13 : type.equals("IHDR")) || type.equals("acTL")
-                    || type.equals("fcTL") || type.equals("fdAT")) {
-                break;
-            }
+            if (type.equals("acTL") || type.equals("fcTL") || type.equals("fdAT"))
+                throw new ImageFailure(INVALID_IMAGE, "animated_png");
+            if (first ? !type.equals("IHDR") || length != 13 : type.equals("IHDR")) break;
             first = false;
             var crc = new CRC32();
             crc.update(bytes, start, 4 + length);
@@ -156,15 +212,21 @@ public final class ImageTransform {
         if (!readers.hasNext()) {
             throw new ImageFailure(TRANSFORM_FAILED, "image_reader_unavailable");
         }
-        ImageReader reader = readers.next();
+        return decode(readers.next(), bytes, maxEdge, 0, 0);
+    }
+
+    static BufferedImage decode(ImageReader reader, byte[] bytes, int maxEdge, int expectedWidth, int expectedHeight)
+            throws ImageFailure {
         var warning = new AtomicBoolean();
         reader.addIIOReadWarningListener((src, message) -> warning.set(true));
         try (var stream = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
             reader.setInput(stream, true, true);
             int width = reader.getWidth(0), height = reader.getHeight(0);
-            if (width <= 0 || height <= 0 || width > maxEdge || height > maxEdge || (long) width * height > MAX_PIXELS) {
+            if (!withinResolution(width, height, maxEdge)) {
                 throw new ImageFailure(INVALID_IMAGE, "image_resolution_limit");
             }
+            if (expectedWidth != 0 && (width != expectedWidth || height != expectedHeight))
+                throw new ImageFailure(INVALID_IMAGE, "image_header_resolution_mismatch");
             BufferedImage image = reader.read(0);
             if (image == null || warning.get() || image.getWidth() != width || image.getHeight() != height) {
                 throw new ImageFailure(INVALID_IMAGE, "image_decode_warning_or_mismatch");
@@ -175,6 +237,10 @@ public final class ImageTransform {
         } finally {
             reader.dispose();
         }
+    }
+
+    static boolean withinResolution(int width, int height, int maxEdge) {
+        return width > 0 && height > 0 && width <= maxEdge && height <= maxEdge && (long) width * height <= MAX_PIXELS;
     }
 
     private static BufferedImage resize(BufferedImage source, boolean alpha) {
@@ -192,7 +258,7 @@ public final class ImageTransform {
         return image;
     }
 
-    private static byte[] encode(BufferedImage image, String mime) throws IOException {
+    static byte[] encode(BufferedImage image, String mime, float jpegQuality) throws IOException {
         var writers = ImageIO.getImageWritersByFormatName(mime.equals(PNG) ? "png" : "jpeg");
         if (!writers.hasNext()) {
             throw new IOException("image writer unavailable");
@@ -204,7 +270,7 @@ public final class ImageTransform {
             var options = writer.getDefaultWriteParam();
             if (mime.equals(JPEG)) {
                 options.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
-                options.setCompressionQuality(0.86f);
+                options.setCompressionQuality(jpegQuality);
             }
             writer.write(null, new IIOImage(image, null, null), options);
         } finally {

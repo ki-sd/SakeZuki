@@ -127,6 +127,15 @@ class ImageAssetMySqlTests {
     }
 
     @Test
+    void originalWebpCannotBeRepresentedByTheExistingV10MimeEnum() throws Exception {
+        UUID id = stage();
+        assertThrows(DataAccessException.class, () ->
+                db.update("UPDATE IMAGE_ASSET SET original_mime='image/webp' WHERE id=?", id.toString()));
+        assertEquals("image/png",
+                db.queryForObject("SELECT original_mime FROM IMAGE_ASSET WHERE id=?", String.class, id.toString()));
+    }
+
+    @Test
     void storageFailureAndWrongMetadataDoNotPublishAndSameRequestRecoversOnce() throws Exception {
         UUID id = UUID.randomUUID();
         var staging = stores.staging;

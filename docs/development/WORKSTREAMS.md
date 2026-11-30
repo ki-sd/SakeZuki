@@ -13,21 +13,4 @@
 | IMG-03B-1 / 카탈로그 출처·호환성 | DONE | main / [PR #13](https://github.com/ki-sd/SakeZuki/pull/13) | Backend·Tools·Flyway / [전환 기록](IMG-03B-1_CATALOG_SOURCES.md) |
 | IMG-03B-2 / 공통 이미지 처리 모듈 | DONE | main / [PR #14](https://github.com/ki-sd/SakeZuki/pull/14) | Backend·Tools·Gradle·Docker / [모듈 기록](IMG-03B-2_IMAGE_CORE.md) |
 | IMG-03B-3 / 이미지 자산·Backend 이미지 제공 | DONE | main / [PR #15](https://github.com/ki-sd/SakeZuki/pull/15) | Backend·Flyway / [V10 자산과 공개 제공](IMG-03B-3_IMAGE_ASSETS.md) |
-| IMG-03C / 카탈로그 이미지 복구 | 1 DONE (#25) / 2·3·IT PLANNED | main / feat/img-03c-catalog-image-migration | [IMG-03C 계획과 실행기 인수인계](IMG-03C_CATALOG_IMAGE_MIGRATION.md) |
-| UGC-01 / 제보 스키마·Backend API | DONE | main / [PR #16](https://github.com/ki-sd/SakeZuki/pull/16) | Backend·Flyway / [제보·첨부 API](UGC-01_SUBMISSIONS.md) |
-| UGC-02A / 관리자 검수 | DONE | main · PR #17 | Backend·권한·감사 / [검수 API](UGC-02A_ADMIN_REVIEW.md) |
-| UGC-02B / 이미지 없는 승인 | DONE | main / feat/ugc-02b-catalog-approval | [카탈로그·V9·추천 프로필](UGC-02B_CATALOG_APPROVAL.md) |
-| UGC-02C / 이미지 권리·승격 | DONE | UGC-02B | [저장·임대·작업 세대·복구](UGC-02C_IMAGE_APPROVAL.md) |
-| UGC-03A / 사용자 제보 화면 | DONE | main / [PR #20](https://github.com/ki-sd/SakeZuki/pull/20) | [입력 및 읽기 계약](UGC-03A_SUBMISSION_UI.md) |
-| UGC-03B / 관리자 검수 화면 | MERGED | main / feat/ugc-03b-admin-review-ui / [PR #21](https://github.com/ki-sd/SakeZuki/pull/21) | [검수·권리·승인 Worker UI](UGC-03B_ADMIN_REVIEW_UI.md) · [독립 QA 후속](UGC-03B_QA_PR21.md) |
-| UGC-04A / 카탈로그 안전장치 | MERGED | main / feat/ugc-04a-catalog-safety | [최종 독립 PASS](UGC-04A_QA_PR22.md#최종-독립-검증-및-병합) |
-| UGC-04B / 통합 QA | DONE | main / [PR #23](https://github.com/ki-sd/SakeZuki/pull/23) | [장시간 경합 및 운영 전환 리허설](UGC-04B_OPERATIONAL_READINESS.md) |
-| UI-01 / 기존 사케 검색 메인 페이지 복원 | DONE | main / [PR #24](https://github.com/ki-sd/SakeZuki/pull/24) | [UI-01 및 별도 백로그](UI-01_SEARCH_HOME.md) |
-
-IMG-03B 및 UGC 작업은 [공통 설계](UGC_CATALOG_ARCHITECTURE.md)를 기준으로 조율한다.
-
-작업 시작 시 직접 수정 영역과 공용 자원(AGENTS·Flyway 버전·DTO·인증/크레딧·환경변수·lockfile·CI·Compose·Jenkins)을 Issue/PR에서 조율한다. 겹치면 인터페이스를 합의하거나 순서를 정한다. 브랜치 하나에 주 개발자 한 명만 쓰며, 빈번한 진행 보고를 위해 이 문서를 매번 수정할 필요는 없다.
-
-## IMG-SOURCE 후속 조사
-
-IMG-SOURCE는 research/img-source-guide-image-recovery 브랜치에서 문서·오프라인 조사 도구 검토 중이다. 표본 접근과 권리 확인은 별도 대기 중이며 IMG-03C-2의 승인 원장·실행 설계와 조율한다. [조사·재현 및 승인 조건](IMG-SOURCE_GUIDE_IMAGE_RECOVERY.md)
+| IMG-03C / 카탈로그 이미지 복구 | 1 DONE (#25) / 2A IN_REVIEW / 2B·3·IT PLANNED | main / feat/img-03c-2a-webp-input-compatibility | [IMG-03C-2A WebP 입력](IMG-03C-2A_WEBP_INPUT_COMPATIBILITY.md) |

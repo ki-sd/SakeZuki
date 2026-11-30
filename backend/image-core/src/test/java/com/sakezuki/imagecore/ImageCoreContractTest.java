@@ -70,9 +70,9 @@ class ImageCoreContractTest {
         byte[] html = "<script>alert(1)</script>".getBytes(StandardCharsets.UTF_8);
         var forgedMedia = new ImageTransform.Info(ImageTransform.PNG, html.length, 12, 12, ImageTransform.sha256(html));
         var constructor = ImageTransform.Output.class.getDeclaredConstructor(
-                ImageTransform.Info.class, ImageTransform.Info.class, byte[].class);
+                String.class, ImageTransform.Info.class, ImageTransform.Info.class, byte[].class);
         constructor.setAccessible(true);
-        var forged = constructor.newInstance(forgedMedia, forgedMedia, html);
+        var forged = constructor.newInstance(ImageTransform.VERSION, forgedMedia, forgedMedia, html);
         var store = new MemoryStorage();
         assertThrows(ImageFailure.class, () ->
                 VerifiedImageStorage.store(store, ImageStorage.ObjectKey.forImage(9, forgedMedia), forged));
@@ -81,6 +81,21 @@ class ImageCoreContractTest {
                 ImageStorage.ObjectKey.forImage(9, new ImageTransform.Info("image/webp", 1, 1, 1, media.sha256())));
         assertThrows(IllegalArgumentException.class, () ->
                 ImageStorage.ObjectKey.forAsset(java.util.UUID.randomUUID(), "../image-v1", media));
+    }
+
+    @Test
+    void webpOutputUsesVerifiedJpegOnlyAssetKey() throws Exception {
+        var converted = ImageTransform.convertExternal(ImageTransform.WEBP, WebpInputTest.fixture("label-vp8.webp"), Set.of());
+        var store = new MemoryStorage();
+        var key = ImageStorage.ObjectKey.forAsset(java.util.UUID.randomUUID(), converted.version(), converted.transformed());
+        assertTrue(key.value().endsWith("/image-v2/" + converted.transformed().sha256() + ".jpg"));
+        assertThrows(ImageFailure.class, () -> VerifiedImageStorage.store(store,
+                ImageStorage.ObjectKey.forImage(9, converted.transformed()), converted));
+        assertTrue(VerifiedImageStorage.store(store, key, converted));
+        assertFalse(VerifiedImageStorage.store(store, key, converted));
+        assertEquals(1, store.writes);
+        assertEquals(ImageTransform.WEBP, converted.original().mimeType());
+        assertEquals(ImageTransform.JPEG, converted.transformed().mimeType());
     }
 
     @Test

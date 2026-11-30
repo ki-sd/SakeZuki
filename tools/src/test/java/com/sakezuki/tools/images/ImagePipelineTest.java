@@ -300,6 +300,102 @@ class ImagePipelineTest {
         assertEquals(1, storage.writes);
     }
 
+    private static final Mapping GUIDE_MAPPING = new Mapping(32, 101, "SAKE_GUIDE", "demo-101",
+            URI.create("https://sake-guide.com/sake/demo-101"), "mapping-evidence", "reviewer", NOW.minusSeconds(1));
+
+    @ParameterizedTest
+    @ValueSource(strings = {"jpg", "png"})
+    void guidePreferredUsesRealWebpMimeDespiteFilenameAndVerifiesStorage(String extension) {
+        var legacy = URI.create("https://sake-guide.com/images/sake/main/big_Label." + extension);
+        var candidates = GuideImageUrls.candidates(legacy, 101);
+        byte[] webp = guideWebp();
+        var storage = new FakeStorage();
+        var pipe = guidePipeline(Set.of(candidates.preferred(), candidates.fallback()), (url, ip) -> {
+            assertEquals(candidates.preferred(), url);
+            return success(" Image/Webp ; fixture=yes", webp);
+        }, storage);
+        var first = pipe.processGuide(GUIDE_MAPPING, legacy, "guide-fixture");
+        assertEquals(STORED_VERIFIED, first.status(), first.reason());
+        assertEquals(ImageTransform.WEBP, first.asset().original().mimeType());
+        assertEquals(ImageTransform.sha256(webp), first.asset().original().sha256());
+        assertEquals(ImageTransform.PNG, first.asset().transformed().mimeType());
+        assertEquals(candidates.preferred(), first.asset().sourceImageUrl());
+        assertEquals("mapping-evidence", first.asset().mappingEvidenceRef());
+        assertEquals("guide-fixture", first.asset().rightsEvidenceRef());
+        assertEquals("image-v2", first.asset().transformVersion());
+        assertEquals("sake/32/image-v2/" + first.asset().transformed().sha256() + ".png",
+                first.asset().objectKey().value());
+        assertTrue(first.asset().newlyCreated());
+        assertFalse(pipe.processGuide(GUIDE_MAPPING, legacy, "guide-fixture").asset().newlyCreated());
+        assertEquals(1, storage.writes);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {404, 200})
+    void fallbackRequiresIndependentApprovalAfterMissingOrInvalidResponse(int preferredStatus) {
+        var legacy = URI.create("https://sake-guide.com/images/sake/main/big_Label.JPG");
+        var candidates = GuideImageUrls.candidates(legacy, 101);
+        var requests = new ArrayList<URI>();
+        SecureImageDownload.Transport transport = (url, ip) -> {
+            requests.add(url);
+            return url.equals(candidates.preferred())
+                    ? response(preferredStatus, Map.of("Content-Type", "text/html"), new byte[]{1})
+                    : success("image/webp", guideWebp());
+        };
+        var storage = new FakeStorage();
+        var blocked = guidePipeline(Set.of(candidates.preferred()), transport, storage)
+                .processGuide(GUIDE_MAPPING, legacy, "guide-fixture");
+        assertEquals(RIGHTS_UNCONFIRMED, blocked.status());
+        assertEquals(List.of(candidates.preferred()), requests);
+        assertEquals(0, storage.writes);
+
+        requests.clear();
+        var approved = guidePipeline(Set.of(candidates.preferred(), candidates.fallback()), transport, storage)
+                .processGuide(GUIDE_MAPPING, legacy, "guide-fixture");
+        assertEquals(STORED_VERIFIED, approved.status(), approved.reason());
+        assertEquals(List.of(candidates.preferred(), candidates.fallback()), requests);
+        assertEquals(candidates.fallback(), approved.asset().finalImageUrl());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {401, 403, 410, 429, 503, 404, 302})
+    void accessRateLimitRetryHeaderAndCrossWidthRedirectDoNotTriggerFallback(int code) {
+        var legacy = URI.create("https://sake-guide.com/images/sake/main/big_Label.JPG");
+        var candidates = GuideImageUrls.candidates(legacy, 101);
+        var transport = (SecureImageDownload.Transport) (url, ip) -> {
+            assertEquals(candidates.preferred(), url);
+            Map<String, String> headers = switch (code) {
+                case 429, 503, 404 -> Map.of("Retry-After", "60");
+                case 302 -> Map.of("Location", candidates.fallback().toString());
+                default -> Map.of();
+            };
+            return response(code, headers, new byte[0]);
+        };
+        var storage = new FakeStorage();
+        var result = guidePipeline(Set.of(candidates.preferred(), candidates.fallback()), transport, storage)
+                .processGuide(GUIDE_MAPPING, legacy, "guide-fixture");
+        assertEquals(switch (code) {
+            case 302 -> RIGHTS_UNCONFIRMED;
+            case 410 -> IMAGE_ABSENT;
+            default -> DOWNLOAD_FAILED;
+        }, result.status());
+        assertEquals(0, storage.writes);
+    }
+
+    private static byte[] guideWebp() {
+        // Generated VP8L with a 64x32 geometric alpha pattern. No source product image.
+        return java.util.Base64.getDecoder().decode(
+                "UklGRkgAAABXRUJQVlA4TDwAAAAvP8AHEBcgEEhxSlssEEiyH2wxgUCKIxtlgUAS6marBvRdQ00kScpJZIn4Pj/iMKL/EwAbRJv6GOPLrQ4=");
+    }
+
+    private static ImagePipeline guidePipeline(Set<URI> urls, SecureImageDownload.Transport transport, FakeStorage storage) {
+        var grant = new Rights(RightsStatus.AUTHORIZED, "SAKE_GUIDE", urls, "guide-fixture",
+                Set.of(Use.values()), NOW.minusSeconds(10), NOW.plusSeconds(10), false);
+        return new ImagePipeline((no, id, url) -> new Review(GUIDE_MAPPING, grant),
+                new SecureImageDownload(Set.of("sake-guide.com"), host -> List.of(publicIp()), transport, CLOCK, delay -> {}),
+                storage, CLOCK, Set.of());
+    }
+
     private static Rights grant() {
         return new Rights(RightsStatus.AUTHORIZED, "synthetic", Set.of(SOURCE, REDIRECT), "synthetic-grant",
                 Set.of(Use.values()), NOW.minusSeconds(10), NOW.plusSeconds(10), false);

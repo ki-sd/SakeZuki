@@ -41,3 +41,7 @@ IMG-03C-1은 DB 읽기 전용으로 계획을 생성한다. 권리·상품 검�
 ## IMG-SOURCE 후속 조사
 
 Accepted (2026-11-30 사용자 결정). 기존 카탈로그 대표 이미지는 승인된 출처에서 바이트를 내려받아 기존 V10/R2 STAGING·DELIVERY 계약으로 저장한 후 자체 공개 경로로 제공한다. 외부 hotlink는 이관 완료 목표에서 제외하고, 기존 URL은 출처·감사에 보존한다. 적용은 이용 권리·상품 매핑·검증된 객체 및 별도 실행 승인을 전제로 한다. [조사·재현 및 승인 조건](IMG-SOURCE_GUIDE_IMAGE_RECOVERY.md)
+
+## IMG-03C-2A 입력과 저장 경계
+
+[IMG-03C-2A WebP 입력](IMG-03C-2A_WEBP_INPUT_COMPATIBILITY.md)에서 w=800 우선·승인된 w=400 대체, WebP 정규화와 V10 원본 MIME 제약을 확인한다. 원본 WebP를 정규화된 JPEG/PNG로 치환해 원장에 기록하지 않는다. IMG-03C-2B의 DB 연결에는 원본 추적 변경 승인과 신뢰된 권리 원장이 필요하다.

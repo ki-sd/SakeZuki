@@ -10,7 +10,8 @@ public final class VerifiedImageStorage {
         var media = converted.transformed();
         int length = media.byteLength();
         byte[] bytes = converted.bytes();
-        if (!key.matches(media) || bytes.length != length || !media.sha256().equals(ImageTransform.sha256(bytes))) {
+        if (!key.matches(media) || !key.value().contains("/" + converted.version() + "/")
+                || bytes.length != length || !media.sha256().equals(ImageTransform.sha256(bytes))) {
             throw new ImageFailure(ImageFailure.Category.INVALID_IMAGE, "invalid_transformed_payload");
         }
         ImageTransform.validateTransformed(media, bytes);
