@@ -13,7 +13,7 @@
 | IMG-03B-1 / 카탈로그 출처·호환성 | DONE | main / [PR #13](https://github.com/ki-sd/SakeZuki/pull/13) | Backend·Tools·Flyway / [전환 기록](IMG-03B-1_CATALOG_SOURCES.md) |
 | IMG-03B-2 / 공통 이미지 처리 모듈 | DONE | main / [PR #14](https://github.com/ki-sd/SakeZuki/pull/14) | Backend·Tools·Gradle·Docker / [모듈 기록](IMG-03B-2_IMAGE_CORE.md) |
 | IMG-03B-3 / 이미지 자산·Backend 이미지 제공 | DONE | main / [PR #15](https://github.com/ki-sd/SakeZuki/pull/15) | Backend·Flyway / [V10 자산과 공개 제공](IMG-03B-3_IMAGE_ASSETS.md) |
-| IMG-03C / 카탈로그 이미지 복구 | 1 IN_REVIEW / 2·3·IT PLANNED | main / feat/img-03c-catalog-image-migration | [IMG-03C 계획과 실행기 인수인계](IMG-03C_CATALOG_IMAGE_MIGRATION.md) |
+| IMG-03C / 카탈로그 이미지 복구 | 1 DONE (#25) / 2·3·IT PLANNED | main / feat/img-03c-catalog-image-migration | [IMG-03C 계획과 실행기 인수인계](IMG-03C_CATALOG_IMAGE_MIGRATION.md) |
 | UGC-01 / 제보 스키마·Backend API | DONE | main / [PR #16](https://github.com/ki-sd/SakeZuki/pull/16) | Backend·Flyway / [제보·첨부 API](UGC-01_SUBMISSIONS.md) |
 | UGC-02A / 관리자 검수 | DONE | main · PR #17 | Backend·권한·감사 / [검수 API](UGC-02A_ADMIN_REVIEW.md) |
 | UGC-02B / 이미지 없는 승인 | DONE | main / feat/ugc-02b-catalog-approval | [카탈로그·V9·추천 프로필](UGC-02B_CATALOG_APPROVAL.md) |
@@ -27,3 +27,7 @@
 IMG-03B 및 UGC 작업은 [공통 설계](UGC_CATALOG_ARCHITECTURE.md)를 기준으로 조율한다.
 
 작업 시작 시 직접 수정 영역과 공용 자원(AGENTS·Flyway 버전·DTO·인증/크레딧·환경변수·lockfile·CI·Compose·Jenkins)을 Issue/PR에서 조율한다. 겹치면 인터페이스를 합의하거나 순서를 정한다. 브랜치 하나에 주 개발자 한 명만 쓰며, 빈번한 진행 보고를 위해 이 문서를 매번 수정할 필요는 없다.
+
+## IMG-SOURCE 후속 조사
+
+IMG-SOURCE는 research/img-source-guide-image-recovery 브랜치에서 문서·오프라인 조사 도구 검토 중이다. 표본 접근과 권리 확인은 별도 대기 중이며 IMG-03C-2의 승인 원장·실행 설계와 조율한다. [조사·재현 및 승인 조건](IMG-SOURCE_GUIDE_IMAGE_RECOVERY.md)
