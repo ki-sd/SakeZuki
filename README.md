@@ -1,17 +1,13 @@
 # SakeZuki
 
-사케의 이름, 원료, 브랜드, 양조장을 탐색하고 음식과 사케를 양방향으로 추천받는 서비스입니다. 음식에서 사케를 추천할 때는 MySQL에서 실제 상품을 조회하고 Gemini가 후보의 순위를 매깁니다. 카탈로그에 없는 상품은 사용자가 제보할 수 있고, 관리자가 검수한 리비전만 공개 데이터에 반영됩니다.
-
-| 개발 기간 | 인원 | 담당 |
-| --- | --- | --- |
-| 2026.09 - 현재 | 1명 | 기획, 설계, 백엔드, 프런트엔드, 데이터 구축, 인프라, 검증 |
+SakeZuki는 사케를 검색하고 음식과 사케의 조합을 추천받는 웹 서비스입니다. 2026년 9월부터 혼자 개발하고 있습니다. 기획과 설계부터 백엔드·프런트엔드 구현, 데이터 구축, 인프라 구성과 테스트까지 직접 맡았습니다.
 
 ## 주요 기능
 
-- **사케 탐색** — 검색 홈 `/`와 호환 경로 `/sake`에서 이름 검색, 자동완성, 종류 필터, 페이지 이동을 지원합니다. 상세 화면에는 브랜드·양조장, 원료미·정미율 등의 정보를 보여 줍니다. 10,337건은 Flyway V2 시드 기준입니다. [검색 홈 복원](docs/development/UI-01_SEARCH_HOME.md)
-- **음식 페어링** — 음식에서 사케 3개를 추천하거나, 선택한 사케에 어울리는 음식과 이유를 제공합니다. 비회원은 제품 정보를 대조해 편집한 무료 예시를 열람할 수 있습니다. [공개 화면 검증](docs/public-ui-validation-2026-11-19.md)
-- **회원과 추천 기록** — 이메일 로그인과 Google OAuth2/OIDC를 지원합니다. 신규 AI 추천에는 본인·성인확인 상태와 크레딧을 확인합니다. 마이페이지에서 잔액, 거래 내역, 당시 추천 결과를 확인할 수 있습니다. [인증·크레딧](docs/security-credits-validation-2026-11-19.md)
-- **제보와 이미지 검수** — 회원이 사케 정보와 이미지를 제보하면 관리자가 중복·출처·이용 권리를 검토합니다. 관리 화면에서 보완 요청, 반려, 승인, 이미지 승격 재시도 및 중단을 처리할 수 있습니다. [사용자 화면](docs/development/UGC-03A_SUBMISSION_UI.md) · [관리자 화면](docs/development/UGC-03B_ADMIN_REVIEW_UI.md)
+- 홈에서 사케 이름을 검색하면 자동완성 후보가 나옵니다. 종류별로 목록을 좁혀 페이지 단위로 살펴볼 수 있고, 상품을 고르면 원료미, 정미율, 브랜드, 양조장 등이 나옵니다. 기존 `/sake` 경로도 사용할 수 있으며, 초기 데이터에는 사케 10,337건이 들어 있습니다.
+- 음식 이름을 입력하면 어울리는 사케 3개를, 사케를 고르면 어울리는 음식과 그 이유를 추천합니다. 로그인 없이도 실제 상품 정보를 바탕으로 편집한 무료 추천 예시를 볼 수 있습니다.
+- 이메일이나 Google 계정으로 로그인할 수 있습니다. AI 추천을 새로 요청하면 서버가 본인·성인확인 상태와 크레딧을 확인합니다. 마이페이지에는 잔액과 거래 내역, 이전 추천이 표시됩니다.
+- 목록에 없는 사케는 사진과 함께 제보할 수 있습니다. 관리자는 중복 상품과 출처, 사진의 이용 권리를 살펴본 뒤 보완을 요청하거나 반려·승인할 수 있습니다. 관리 화면에서 이미지 승인 작업의 상태를 보고 필요한 경우 재시도하거나 중단할 수 있습니다.
 
 ## Tech Stack
 
@@ -69,7 +65,7 @@
 
 ## 아키텍처
 
-Compose 구성의 논리적 요청 흐름입니다. 이미지 승인 Worker는 Spring Boot 내부에서 실행되며, 명시적으로 활성화할 때만 작업을 처리합니다.
+Nginx가 화면 요청은 Next.js로, API 요청은 Spring Boot로 전달합니다. 이미지 승인 Worker는 Spring Boot 안에서 실행되며 설정에서 활성화할 수 있습니다.
 
 ```mermaid
 flowchart LR
@@ -87,39 +83,47 @@ flowchart LR
     Tools -.-> Core
 ```
 
-## 백엔드 설계와 검증 사례
+## Technical Points
 
-| 문제 | 설계와 검증 |
-| --- | --- |
-| AI가 카탈로그 밖의 상품을 추천할 수 있음 | Gemini가 음식 특성을 추출하면 MySQL에서 정규화된 추천 프로필로 후보를 최대 40개 조회합니다. Gemini가 후보를 재랭킹하고, 서버는 조회한 상품 중 서로 다른 3개를 검증해 반환합니다. [후보 SQL](backend/src/main/resources/mapper/recommend/RecommendMapper.xml) |
-| 반복 추천의 외부 호출 지연 | 공용 DB 캐시를 적중하면 Gemini 호출을 생략합니다. 과거 동일 요청 표본에서 캐시 미스 **31,449ms**, 히트 **89ms**를 기록했습니다. 개인 기록은 별도 스냅샷으로 저장해 재열람 당시 공용 캐시 변경의 영향을 받지 않게 했습니다. [초기 실측 기록](https://github.com/ki-sd/SakeZuki/blob/5eb51245dd542627d13f52ac983e04d52bd600ee/README.md#3-ai-추천-결과-캐싱) · [추천 기록 검증](docs/security-credits-validation-2026-11-19.md) |
-| 동시 요청과 응답 유실로 인한 중복 차감 | 최초 본인확인 시 기본 10크레딧을 한 번 지급합니다. 회원별 계정 잠금과 멱등성 키로 새 추천 1크레딧을 예약하고, 외부 호출 뒤 결과와 원장을 함께 확정합니다. 실패·만료 예약은 한 번만 복구합니다. 캐시 적중 여부와 과금은 독립적이며, 확정된 기록은 30일간 무료로 다시 열 수 있습니다. [동시성·응답 유실 검증](docs/security-credits-validation-2026-11-19.md) |
-| 계정 변경 중 이전 요청이 도착함 | Access Token은 메모리에 두고 HttpOnly Refresh 쿠키를 회전시키며 재사용을 탐지합니다. 프런트엔드는 계정과 세션 세대를 대조해 이전 응답과 재시도를 버립니다. JWT 만료 응답과 이미지 미리보기를 지연시킨 Chromium 테스트로 교차 계정 동작을 검증했습니다. [인증 회귀 QA](docs/development/UGC-03A_QA_PR20.md) · [관리자 QA](docs/development/UGC-03B_QA_PR21.md) |
-| 관리자 승인과 데이터 수집이 같은 상품을 등록할 수 있음 | 불변 리비전과 검수 이력을 공개 카탈로그에서 분리했습니다. 승인 시 버전과 중복을 다시 확인하고, Guide 쓰기와 공유하는 V9 잠금 아래 카탈로그·승인 원장을 함께 확정합니다. 별도 Backend·Tools JVM 간 경합을 시험했습니다. [승인 계약](docs/development/UGC-02B_CATALOG_APPROVAL.md) · [카탈로그 경합 QA](docs/development/UGC-04A_QA_PR22.md) |
-| 저장 응답 유실·손상·권리 변경 | 공통 모듈이 MIME·크기·해상도를 검증하고, SHA-256을 포함한 버전형 키에 조건부 PUT을 수행합니다. 실제 GET으로 바이트와 메타데이터를 확인한 뒤 STAGING에서 DELIVERY로 승격합니다. 공개 제공 시 최신 권리와 참조를 다시 검사해 철회된 자산을 차단합니다. [이미지 자산 계약](docs/development/IMG-03B-3_IMAGE_ASSETS.md) |
-| Worker 중단 및 운영 전환 중 정합성 | 승인 Worker는 MySQL의 `SKIP LOCKED`와 임대로 작업을 가져옵니다. I/O는 DB 트랜잭션 밖에서 수행하고, 만료된 작업자의 갱신은 세대 번호로 차단합니다. 재시도 시 검증된 객체를 재사용합니다. Flyway 변경과 Runtime 권한을 분리하고 쓰기 동결, 제한 역할, 백업 복원을 격리 환경에서 리허설했습니다. [Worker 계약](docs/development/UGC-02C_IMAGE_APPROVAL.md) · [운영 복구 리허설](docs/development/UGC-04B_OPERATIONAL_READINESS.md) |
+### 실제 사케를 후보로 추천하기
+
+추천 결과에서 상품 상세로 바로 이동할 수 있도록 MySQL에서 후보를 고릅니다. Gemini가 사용자가 입력한 음식의 특징을 분석하면 서버는 정미율과 알코올 도수 등을 정규화한 추천 프로필에서 후보를 최대 40개 조회합니다. Gemini가 순위를 다시 매기면 서버는 최종 결과가 후보에 포함된 서로 다른 상품 3개인지 확인합니다. [후보 조회 SQL](backend/src/main/resources/mapper/recommend/RecommendMapper.xml)
+
+같은 조건의 추천에 Gemini를 다시 호출하지 않도록 결과를 MySQL에 캐시합니다. 같은 요청을 비교한 한 사례에서는 캐시가 없을 때 31,449ms, 캐시에 결과가 있을 때 89ms가 걸렸습니다. 회원이 이전 추천을 열면 당시 결과를 그대로 볼 수 있도록 개인 기록은 별도 스냅샷으로 저장합니다. [당시 측정 기록](https://github.com/ki-sd/SakeZuki/blob/5eb51245dd542627d13f52ac983e04d52bd600ee/README.md#3-ai-추천-결과-캐싱)
+
+### 크레딧 차감과 로그인 세션
+
+최초 본인확인 때는 기본 10크레딧을 한 번 지급합니다. 새 추천은 공용 캐시에 결과가 있어도 1크레딧을 사용하고, 이미 받은 추천은 30일간 무료로 다시 볼 수 있습니다. 서버는 회원별 계정을 잠가 크레딧을 예약한 뒤, 트랜잭션을 마치고 추천을 생성합니다. 추천이 끝나면 결과와 원장을 함께 확정합니다. 확정 후 응답이 유실되면 같은 멱등성 키로 결과를 다시 받을 수 있고, 실패하거나 만료된 예약은 한 번만 복구합니다.
+
+Google 로그인에는 OAuth2/OIDC를 사용합니다. Access Token은 브라우저 메모리에 두고 Refresh Token은 HttpOnly 쿠키로 관리합니다. 갱신할 때 토큰을 회전시키고 이전 토큰의 재사용을 감지합니다. 계정을 바꾸는 중에 이전 요청의 응답이 늦게 도착할 수 있어, 응답을 반영하거나 요청을 재시도하기 전에 회원과 세션 세대를 다시 확인합니다.
+
+### 제보 승인과 카탈로그 쓰기
+
+제보 내용은 공개 카탈로그와 분리하고, 수정할 때마다 새 리비전을 남깁니다. 관리자가 승인하면 서버는 검수한 리비전의 버전과 중복 여부를 다시 확인합니다. 승인과 데이터 수집이 동시에 같은 상품을 등록할 수 있으므로 두 경로가 카탈로그 쓰기 잠금을 공유합니다. 승인된 상품과 승인 원장은 같은 트랜잭션에서 저장합니다.
+
+### 이미지 저장과 작업 복구
+
+외부 주소가 바뀌어도 저장한 이미지를 자체 경로로 제공할 수 있도록 이미지 저장 방식을 설계했습니다. 공통 이미지 모듈에서 MIME, 크기, 해상도를 검사하고 SHA-256을 포함한 버전형 키에 조건부 PUT을 수행합니다. 저장된 객체는 GET으로 다시 읽어 바이트와 메타데이터를 확인합니다. 제보 이미지는 STAGING에 두고 검수 후 DELIVERY로 옮깁니다. 공개 요청을 받을 때도 이미지 연결과 최신 권리를 확인해 철회된 이미지의 제공을 막습니다. [이미지 저장과 제공](docs/development/IMG-03B-3_IMAGE_ASSETS.md)
+
+기존 카탈로그 이미지에는 이관 계획과 WebP 변환 도구를 마련했습니다.
+
+이미지 승인 Worker는 MySQL의 `SKIP LOCKED`로 작업을 가져와 임대(Lease)를 받습니다. 저장소 I/O는 DB 트랜잭션 밖에서 수행합니다. 작업자가 중단되면 임대 만료 뒤 다른 작업자가 이어받을 수 있고, 이전 작업자가 뒤늦게 돌아와도 세대 번호(Fencing)가 맞지 않으면 결과를 확정할 수 없습니다. 재시도할 때는 이미 저장한 객체를 확인해서 재사용합니다.
+
+스키마 변경은 Flyway로 관리합니다. 마이그레이션 계정과 애플리케이션 실행 계정을 나눠 각 역할에 필요한 권한만 부여하도록 구성했습니다. 운영 전환을 준비하면서 쓰기를 멈추고 별도 MySQL 환경에 백업을 복원하는 절차를 시험했습니다.
 
 ## 데이터베이스 설계
 
-- **카탈로그와 출처** — 사케는 양조장과 연결되며 브랜드는 선택 관계입니다. 내부 상품 키와 `SAKE_SOURCE` 등 출처별 외부 식별자를 분리해 기존 수집 데이터와 신규 제보를 함께 관리합니다.
-- **회원과 추천** — 회원·권한·Refresh Token·본인확인 데이터와 크레딧 계정·거래 원장을 관리합니다. 공용 추천 결과와 회원별 요청·시점 스냅샷의 저장 수명을 분리합니다.
-- **제보와 이미지** — 제보에 불변 리비전, 첨부, 검수 이벤트, 승인 원장과 작업이 연결됩니다. 이미지 자산, STAGING·DELIVERY 객체, 권리 이력, 공개 대표 이미지 연결은 각자의 상태를 갖습니다. [출처 스키마](docs/development/IMG-03B-1_CATALOG_SOURCES.md) · [UGC 설계](docs/development/UGC_CATALOG_ARCHITECTURE.md)
+사케는 양조장에 연결하고, 브랜드는 필요한 경우에 연결합니다. 내부 상품 키와 `SAKE_SOURCE` 등 출처별 외부 식별자를 분리해 기존 수집 데이터와 신규 제보를 함께 관리합니다.
 
-## 테스트와 QA
+회원 영역에는 권한, Refresh Token, 본인확인 데이터와 크레딧 계정·거래 원장을 둡니다. 공용 추천 캐시와 회원별 요청·스냅샷은 보존 기간을 각각 관리합니다.
 
-GitHub Actions는 JUnit 단위 테스트, 격리 MySQL 통합 테스트, 프런트엔드 단위·타입·빌드 검사, Playwright Chromium E2E, 운영 복구 스모크, Docker HTTP/HTTPS를 실행합니다. 독립 QA 기록에는 승인 경합, 작업자 강제 종료와 복구, 권리 철회 등 집중 재현을 공식 CI와 구분해 남깁니다. [검증 워크플로](.github/workflows/verify.yml) · [독립 QA 안내](docs/qa/README.md) · [운영 복구 검증](docs/development/UGC-04B_OPERATIONAL_READINESS.md)
+제보에는 불변 리비전, 첨부, 검수 이벤트, 승인 원장과 작업을 연결합니다. 이미지 자산과 STAGING·DELIVERY 객체, 권리 이력, 공개 대표 이미지 연결은 각각 상태를 관리합니다.
 
-- **병합된 PR #27** — 대상 HEAD `f0a602b5aa630bc8a6a2f39e257282db5535261a`의 직접 JVM 검증 340건과 동일 HEAD의 CI 성공을 확인했습니다. 해당 트리는 기준 main 병합 커밋과 일치합니다. [검증 문서](docs/development/IMG-03C-2A_WEBP_INPUT_COMPATIBILITY.md#실행-경계와-독립-qa) · [PR #27 CI](https://github.com/ki-sd/SakeZuki/actions/runs/46412508991)
-- **검토 중인 PR #28** — HEAD `e315f4f3210ae2c5c06201186ac5c92717ffdde8`의 직접 JVM 348건, 프런트엔드 단위 42건, Chromium 45건 및 동일 HEAD CI가 통과했습니다. 이 수치는 이관 브랜치의 검증 기록이며 전체 독립 QA는 진행 중입니다. [PR #28](https://github.com/ki-sd/SakeZuki/pull/28) · [PR #28 CI](https://github.com/ki-sd/SakeZuki/actions/runs/46464561082)
+## Testing & CI/CD
 
-## 배포 및 현재 상태
+백엔드는 JUnit으로 서비스 로직을, 실제 MySQL로 DB 동작을 검증합니다. 프런트엔드는 단위 테스트와 Playwright Chromium으로 확인합니다. GitHub Actions에서 이 테스트를 실행하고 타입 검사와 빌드, Docker 환경의 HTTP·HTTPS 기동도 확인합니다.
 
-| 범위 | 확인한 상태 |
-| --- | --- |
-| 배포 이력 | 초기에는 AWS EC2 Ubuntu에 배포했습니다. 이후 OCI A1 ARM64에서 Docker Compose 기반 MySQL·Spring Boot·Next.js·Nginx 기동과 SSH 터널을 통한 내부 접근을 확인한 기록이 있습니다. [프로젝트 상태](docs/development/PROJECT_STATE.md) |
-| OCI 운영 | 운영 배포 SHA는 미확인입니다. 공개 도메인·HTTPS·운영 Google OAuth도 확인 대기이며, 최신 UGC 기능과 이미지 Worker의 운영 활성화는 별도입니다. [공개 배포 준비](docs/oci-public-deployment.md) |
-| 이미지 | Windows 개발 버킷에서 합성 JPEG·PNG의 조건부 PUT, GET, SHA-256 검증을 확인했습니다. main에는 읽기 전용 이관 계획과 WebP 입력 정규화가 반영됐습니다. 기존 카탈로그의 영속 개인 이관 실행기와 소유자 전용 제공은 PR #28에서 검토 중이고 전체 실이미지 이관은 미실행입니다. [개발 버킷 검증](docs/development/IMG-03A_IT_R2_SMOKE.md) · [이관 계획](docs/development/IMG-03C_CATALOG_IMAGE_MIGRATION.md) · [PR #28](https://github.com/ki-sd/SakeZuki/pull/28) |
-| 본인확인·결제 | 본인·성인확인 상태 검사와 크레딧 원장은 구현돼 있습니다. 실제 본인확인 사업자와 PG는 미연동이고, 승인된 약관 설정이 없으면 신규 가입을 제한합니다. [인증·크레딧 검증](docs/security-credits-validation-2026-11-19.md) |
+남은 크레딧이 한 개일 때 요청이 몰리는 상황, 별도 Backend·Tools 프로세스의 등록 경합, 계정 전환 중 지연된 응답, 이미지 권리 철회와 작업자 종료 후 복구도 테스트합니다. [GitHub Actions 워크플로](.github/workflows/verify.yml)
 
 ## 프로젝트 구조
 
@@ -146,7 +150,7 @@ cd SakeZuki
 cp .env.example .env
 ```
 
-루트 `.env`에서 `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`와 개발용 `JWT_SECRET`을 설정합니다. JWT에는 Base64로 인코딩한 독립 32바이트 이상 난수를 사용합니다. Backend 설정은 AI 및 OAuth 클라이언트 초기화에도 `GEMINI_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` 값을 읽습니다. 공개 탐색만 확인할 때는 로컬·격리 환경에서 외부 호출을 유발하지 않는 테스트용 값으로 시작할 수 있습니다. 실제 추천과 Google 로그인에는 개발 자격증명이 필요합니다. 지도 키는 선택이며 `frontend/.env.local.example`을 참고합니다. R2와 이미지 승인 Worker 활성화는 별도 설정입니다. [환경 예시](.env.example) · [Cloud·Windows 설정](docs/development/CLOUD_SETUP.md)
+루트 `.env`에서 `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`와 개발용 `JWT_SECRET`을 설정합니다. JWT에는 Base64로 인코딩한 독립 32바이트 이상 난수를 사용합니다. Backend 설정은 AI 및 OAuth 클라이언트 초기화에도 `GEMINI_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` 값을 읽습니다. 공개 탐색만 확인할 때는 로컬·격리 환경에서 외부 호출을 유발하지 않는 테스트용 값으로 시작할 수 있습니다. 실제 추천과 Google 로그인에는 개발 자격증명이 필요합니다. 지도 키는 선택이며 `frontend/.env.local.example`을 참고합니다. R2와 이미지 승인 Worker 활성화는 별도 설정입니다. [환경 예시](.env.example)
 
 ```bash
 docker compose up -d --wait mysql
@@ -154,15 +158,21 @@ docker compose up -d --wait mysql
 (cd frontend && npm ci && npm run dev)    # 터미널 2 · localhost:3000
 ```
 
-MySQL은 호스트의 `127.0.0.1:3307`에 연결됩니다. Backend 기동 시 Flyway가 현재 main의 V1-V14를 적용하고 V2 시드를 구성합니다. 전체 구성으로 실행하려면 개별 개발 서버를 대신해 `docker compose up --build -d`를 사용하고 `http://localhost`로 접속합니다. Google 로그인을 확인하는 경우 콜백 URI와 프런트엔드 출처를 실제 접속 주소에 맞춥니다. [Compose 설정](docker-compose.yaml) · [배포 절차](docs/oci-public-deployment.md)
+MySQL은 호스트의 `127.0.0.1:3307`에 연결됩니다. Backend를 시작하면 Flyway가 필요한 마이그레이션을 적용합니다. 빈 DB라면 초기 사케 데이터도 함께 들어갑니다. 전체 구성으로 실행하려면 개별 개발 서버를 대신해 `docker compose up --build -d`를 사용하고 `http://localhost`로 접속합니다. Google 로그인을 확인하는 경우 콜백 URI와 프런트엔드 출처를 실제 접속 주소에 맞춥니다. [Compose 설정](docker-compose.yaml)
 
-## 문서와 다음 작업
+## Deployment
 
-- **개발 시작** — [저장소 규칙](AGENTS.md) · [인수인계](docs/development/HANDOFF.md) · [프로젝트 상태](docs/development/PROJECT_STATE.md)
-- **설계와 검증** — [인증·크레딧](docs/security-credits-validation-2026-11-19.md) · [카탈로그 제보](docs/development/UGC_CATALOG_ARCHITECTURE.md) · [이미지 자산](docs/development/IMG-03B-3_IMAGE_ASSETS.md)
-- **운영 절차** — [OCI 배포](docs/oci-public-deployment.md) · [UGC 전환](docs/operations/UGC_ROLLOUT_RUNBOOK.md) · [백업·복구](docs/operations/UGC_BACKUP_RECOVERY_RUNBOOK.md)
+처음에는 AWS EC2의 Ubuntu 환경에 배포했고, 이후 OCI ARM64에 Docker Compose로 서비스를 띄워 내부 접속을 확인했습니다. Nginx가 화면과 API 요청을 받아 각각 Next.js와 Spring Boot로 전달하며, MySQL도 별도 컨테이너에서 실행합니다.
 
-다음 단계는 이용 범위를 확인한 표본의 개발 R2 이관 실기, OCI ARM64 운영 전환과 복구 검증, 실제 본인확인·결제 사업자 연동입니다. [로드맵](docs/development/ROADMAP.md)
+실제 본인확인 사업자와 결제(PG) 연동은 아직 남아 있습니다. 승인된 약관 설정이 없는 환경에서는 신규 가입을 제한합니다.
+
+## Documentation
+
+- [로컬 개발 환경과 실행](docs/development/CLOUD_SETUP.md) · [개발 인수인계](docs/development/HANDOFF.md)
+- [인증과 크레딧](docs/security-credits-validation-2026-11-19.md) · [계정 전환 QA](docs/development/UGC-03A_QA_PR20.md) · [관리자 화면 QA](docs/development/UGC-03B_QA_PR21.md)
+- [제보와 승인 설계](docs/development/UGC_CATALOG_ARCHITECTURE.md) · [카탈로그 출처](docs/development/IMG-03B-1_CATALOG_SOURCES.md) · [승인 Worker](docs/development/UGC-02C_IMAGE_APPROVAL.md)
+- [개발 R2 연동](docs/development/IMG-03A_IT_R2_SMOKE.md) · [이미지 이관 계획](docs/development/IMG-03C_CATALOG_IMAGE_MIGRATION.md)
+- [OCI 배포 설정](docs/oci-public-deployment.md) · [운영 전환과 복구 시험](docs/development/UGC-04B_OPERATIONAL_READINESS.md) · [백업과 복구](docs/operations/UGC_BACKUP_RECOVERY_RUNBOOK.md)
 
 ## Developer
 
