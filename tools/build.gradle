@@ -79,3 +79,10 @@ tasks.register('catalogIntegrationTest', Test) {
         }
     }
 }
+
+tasks.register('ugcOperationalClasspath') {
+    dependsOn testClasses
+    doLast {
+        layout.buildDirectory.file('ugc-operational-classpath.txt').get().asFile.text = sourceSets.test.runtimeClasspath.asPath
+    }
+}

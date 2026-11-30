@@ -1,6 +1,6 @@
 # PR #22 UGC-04A 독립 QA 후속
 
-Antigravity의 최초 검증 대상은 `50bf9c080d93c5e048dc194a5322ee4664bbe339`이고 판정은 **CONDITIONAL PASS**다. P0/P1 0건, P2 1건, P3 4건이다. 독립 공식 JVM 재실행 252/252, Frontend 단위 40/40, 하네스 4/4, 독립 Suite 1은 26/27, Suite 2는 44/46, Worker 집중 반복은 10회 통과했다. 독립 Chromium 두 회차는 각각 25/31, 합집합 29/31이다. 당시 같은 HEAD의 원격 Chromium 31/31 및 Linux Docker HTTP/HTTPS 결과와 구분한다. 새 수정 HEAD의 독립 판정은 재검증 대기다. [PR #22](https://github.com/ki-sd/SakeZuki/pull/22) · [최초 HEAD CI](https://github.com/ki-sd/SakeZuki/actions/runs/46238737865)
+Antigravity의 최초 검증 대상은 `50bf9c080d93c5e048dc194a5322ee4664bbe339`이고 판정은 **CONDITIONAL PASS**다. P0/P1 0건, P2 1건, P3 4건이다. 독립 공식 JVM 재실행 252/252, Frontend 단위 40/40, 하네스 4/4, 독립 Suite 1은 26/27, Suite 2는 44/46, Worker 집중 반복은 10회 통과했다. 독립 Chromium 두 회차는 각각 25/31, 합집합 29/31이다. 당시 같은 HEAD의 원격 Chromium 31/31 및 Linux Docker HTTP/HTTPS 결과와 구분한다. 수정 HEAD의 최종 판정은 아래에 기록한다. [PR #22](https://github.com/ki-sd/SakeZuki/pull/22) · [최초 HEAD CI](https://github.com/ki-sd/SakeZuki/actions/runs/46238737865)
 
 ## 수정 계약
 
@@ -45,3 +45,8 @@ D4에서 레거시 `source_id`는 있으나 출처 증거가 전혀 없는 행�
 | 2,048 | 3.193 / 3.408ms | 6.864 / 8.791ms | 7.326 / 9.266ms | 5.760 / 11.869ms |
 
 전체 양조장 908건 규모에서 집중 범위를 구성했다. 세 규모 모두 `uq_sake_approval_name`의 양조장 인덱스 조회를 사용했고 실제 읽은 후보는 각각 128/512/2,048행이다. 동일 원문은 후보 스캔을 건너뛴다. 별도 환경에서 얻은 기존 독립 V9 수치와의 단순 차이는 인과적 성능 비교로 사용하지 않는다.
+
+
+## 최종 독립 검증 및 병합
+
+사용자 제공 Antigravity 최종 결과는 `eff58e84dcfd7e83847134bc28e623f13a538af9`에서 **PASS**다. D1–D5 RESOLVED, 신규 P0–P3 0건, JVM 288/288, Frontend 40/40, 하네스 4/4, 변조 DDL 13/13, 출처 경계 8/8, Worker 집중 32/32, 테스트 장애 API 10/10이었다. 제한 Migrator 및 잠긴 DEFINER 서비스 실행, 두 Tools JVM 개명과 Tools·Backend 간 승인 경합을 실제 검증했다. 독립 Chromium은 VM hydration·리다이렉트 타임아웃으로 26/31이었으며 변경 관리자 스펙은 통과했다. Codex Cloud 직접 31/31 두 차례와 동일 SHA 원격 CI 성공은 독립 브라우저 결과와 구분한다. 원격 Git과 PR API로 `aed0f22166849fd8b3a67f96510a517ecd869b55`의 main 병합을 확인했다. [PR](https://github.com/ki-sd/SakeZuki/pull/22) · [CI](https://github.com/ki-sd/SakeZuki/actions/runs/46257206478)
