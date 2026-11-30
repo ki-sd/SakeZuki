@@ -59,3 +59,7 @@ Windows Native PowerShell은 `tools`에서 `.\gradlew.bat --no-daemon -q catalog
 - 독립 QA는 쓰기 권한 없는 MySQL 계정으로 계획 조회, 권리 철회·만료의 출력 분기, 계획 변조와 검수자료 바꿔치기, 중복 식별자, URL 출처·민감 값 노출 여부를 집중 검증한다. 이관한 상품의 목록·상세·추천·재열람, 실제 실행 중 장애·재개, R2 요청 집계는 실행기 이후 검증한다.
 
 Cloud SELECT 전용 CLI 스모크는 공식 회귀 중인 격리 DB에 합성 시험 행이 들어간 상태에서 실행했다. 전체 10,409건, 레거시 URL 4,048건, 매핑 검수 대상 4,037건, UGC 대표 이미지 48건, 기존 관리 연결 이력에 따른 별도 보호 3건이 집계됐다. 검수 기록 없는 실행 검토 후보는 0건이다. 생성한 계획은 DB 환경값을 주지 않은 `--verify-plan`에서 검증했다. 시드 집계와 이 합성 환경 집계는 분리한다.
+
+Cloud 직접 실행 결과는 Tools `bash ./gradlew --no-daemon :image-core:cleanTest cleanTest test`에서 공통 모듈 11건과 Tools 단위 80건, 공식 격리 하네스의 JVM 단계에서 Tools MySQL 31건과 Backend 단위 28건·MySQL 151건이다. 합계 301건이 통과했고 실패·오류·스킵은 0건이다. Backend `bootJar`, Frontend `test:auth` 40건, TypeScript, ESLint, npm audit 및 production build가 통과했다. 최초 집중 단위 테스트에서는 변조 테스트 데이터가 요약의 JSON 맵 키까지 중복으로 바꿨다. 본문 하나만 변경하도록 고쳐 중복 키 차단과 해시 검출을 각각 검증했다.
+
+Cloud Docker 빌드는 컨테이너 내부 `services.gradle.org` DNS 조회 실패로 중단됐다. 공식 Chromium 및 동일 SHA의 원격 검증 결과는 PR에 별도로 기록한다.
