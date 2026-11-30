@@ -16,7 +16,11 @@ public interface ImageStorage {
         }
 
         public static ObjectKey forImage(long no, ImageTransform.Info image) {
-            return new ObjectKey("sake/" + no + "/" + ImageTransform.VERSION + "/" + filename(image.mimeType(), image.sha256()));
+            return forImage(no, ImageTransform.VERSION, image);
+        }
+
+        public static ObjectKey forImage(long no, String version, ImageTransform.Info image) {
+            return new ObjectKey("sake/" + no + "/" + version + "/" + filename(image.mimeType(), image.sha256()));
         }
 
         public static ObjectKey forAsset(UUID id, String version, ImageTransform.Info image) {

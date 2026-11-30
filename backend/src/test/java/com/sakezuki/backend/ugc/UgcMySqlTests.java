@@ -225,6 +225,15 @@ class UgcMySqlTests {
     }
 
     @Test
+    void validWebpIsStillRejectedAtTheUgcBoundary() throws Exception {
+        var owner = member("ROLE_USER");
+        byte[] webp = java.util.Base64.getDecoder().decode(
+                "UklGRkgAAABXRUJQVlA4TDwAAAAvP8AHEBcgEEhxSlssEEiyH2wxgUCKIxtlgUAS6marBvRdQ00kScpJZIn4Pj/iMKL/EwAbRJv6GOPLrQ4=");
+        assertEquals(415, upload(owner, UUID.randomUUID(), "image/webp", webp).statusCode());
+        assertEquals(201, upload(owner, UUID.randomUUID(), "image/png", image("png")).statusCode());
+    }
+
+    @Test
     void invalidImagesCountAsIntentAndExpiredAttachmentsCannotBeClaimed() throws Exception {
         var owner = member("ROLE_USER");
         assertEquals(415, upload(owner, UUID.randomUUID(), "image/svg+xml", new byte[]{1}).statusCode());

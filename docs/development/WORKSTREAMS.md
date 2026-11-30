@@ -13,7 +13,7 @@
 | IMG-03B-1 / 카탈로그 출처·호환성 | DONE | main / [PR #13](https://github.com/ki-sd/SakeZuki/pull/13) | Backend·Tools·Flyway / [전환 기록](IMG-03B-1_CATALOG_SOURCES.md) |
 | IMG-03B-2 / 공통 이미지 처리 모듈 | DONE | main / [PR #14](https://github.com/ki-sd/SakeZuki/pull/14) | Backend·Tools·Gradle·Docker / [모듈 기록](IMG-03B-2_IMAGE_CORE.md) |
 | IMG-03B-3 / 이미지 자산·Backend 이미지 제공 | DONE | main / [PR #15](https://github.com/ki-sd/SakeZuki/pull/15) | Backend·Flyway / [V10 자산과 공개 제공](IMG-03B-3_IMAGE_ASSETS.md) |
-| IMG-03C / 카탈로그 이미지 복구 | 1 DONE (#25) / 2·3·IT PLANNED | main / feat/img-03c-catalog-image-migration | [IMG-03C 계획과 실행기 인수인계](IMG-03C_CATALOG_IMAGE_MIGRATION.md) |
+| IMG-03C / 카탈로그 이미지 복구 | 1 DONE (#25) / 2A IN_REVIEW / 2B·3·IT PLANNED | main / feat/img-03c-2a-webp-input-compatibility | [IMG-03C-2A WebP 입력](IMG-03C-2A_WEBP_INPUT_COMPATIBILITY.md) |
 | UGC-01 / 제보 스키마·Backend API | DONE | main / [PR #16](https://github.com/ki-sd/SakeZuki/pull/16) | Backend·Flyway / [제보·첨부 API](UGC-01_SUBMISSIONS.md) |
 | UGC-02A / 관리자 검수 | DONE | main · PR #17 | Backend·권한·감사 / [검수 API](UGC-02A_ADMIN_REVIEW.md) |
 | UGC-02B / 이미지 없는 승인 | DONE | main / feat/ugc-02b-catalog-approval | [카탈로그·V9·추천 프로필](UGC-02B_CATALOG_APPROVAL.md) |
@@ -30,4 +30,4 @@ IMG-03B 및 UGC 작업은 [공통 설계](UGC_CATALOG_ARCHITECTURE.md)를 기준
 
 ## IMG-SOURCE 후속 조사
 
-IMG-SOURCE는 research/img-source-guide-image-recovery 브랜치에서 문서·오프라인 조사 도구 검토 중이다. 표본 접근과 권리 확인은 별도 대기 중이며 IMG-03C-2의 승인 원장·실행 설계와 조율한다. [조사·재현 및 승인 조건](IMG-SOURCE_GUIDE_IMAGE_RECOVERY.md)
+IMG-SOURCE는 PR #26으로 main에 병합됐다. Antigravity가 별도 환경에서 표본을 실측했고 이용 권리는 확인 대기다. IMG-03C-2B 승인 원장·실행 설계와 조율한다. [조사·재현 및 승인 조건](IMG-SOURCE_GUIDE_IMAGE_RECOVERY.md)

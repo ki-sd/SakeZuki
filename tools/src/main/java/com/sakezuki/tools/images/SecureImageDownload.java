@@ -70,7 +70,7 @@ public final class SecureImageDownload {
         this.sleeper = sleeper;
     }
 
-    Download download(URI original, Set<URI> permittedUrls) throws ImagePipeline.Failure, ImageFailure {
+    Download download(URI original, Set<URI> permittedUrls, boolean guideInput) throws ImagePipeline.Failure, ImageFailure {
         Duration delay = Duration.ZERO;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             if (!delay.isZero()) {
@@ -82,7 +82,7 @@ public final class SecureImageDownload {
                 }
             }
             try {
-                Step result = follow(original, permittedUrls);
+                Step result = follow(original, permittedUrls, guideInput);
                 if (result.download() != null) {
                     return result.download();
                 }
@@ -103,7 +103,7 @@ public final class SecureImageDownload {
         throw new IllegalStateException("download attempt budget exhausted");
     }
 
-    private Step follow(URI original, Set<URI> permittedUrls) throws ImagePipeline.Failure, ImageFailure, IOException {
+    private Step follow(URI original, Set<URI> permittedUrls, boolean guideInput) throws ImagePipeline.Failure, ImageFailure, IOException {
         URI current = original;
         for (int hops = 0; hops <= MAX_REDIRECTS; hops++) {
             String host = requireHost(current);
@@ -118,7 +118,7 @@ public final class SecureImageDownload {
                 throw new ImagePipeline.Failure(INVALID_SOURCE, "non_public_dns_address");
             }
             try (Response response = transport.get(current, addresses.getFirst())) {
-                Step result = inspect(current, response);
+                Step result = inspect(current, response, guideInput);
                 if (result.location() == null) {
                     return result;
                 }
@@ -128,8 +128,15 @@ public final class SecureImageDownload {
         throw new ImagePipeline.Failure(INVALID_SOURCE, "redirect_limit");
     }
 
-    private Step inspect(URI current, Response response) throws ImagePipeline.Failure, ImageFailure, IOException {
+    private Step inspect(URI current, Response response, boolean guideInput) throws ImagePipeline.Failure, ImageFailure, IOException {
         int status = response.status();
+        String retry = response.header("Retry-After");
+        if (status == 408 || status == 429 || status >= 500) {
+            return new Step(null, null, retryAfter(retry));
+        }
+        if (guideInput && retry != null) {
+            throw new ImagePipeline.Failure(DOWNLOAD_FAILED, "source_retry_after", retryAfter(retry));
+        }
         if (REDIRECTS.contains(status)) {
             try {
                 String location = response.header("Location");
@@ -144,9 +151,6 @@ public final class SecureImageDownload {
         if (status == 404 || status == 410) {
             throw new ImagePipeline.Failure(IMAGE_ABSENT, "source_http_" + status);
         }
-        if (status == 408 || status == 429 || status >= 500) {
-            return new Step(null, null, retryAfter(response.header("Retry-After")));
-        }
         if (status != 200) {
             throw new ImagePipeline.Failure(DOWNLOAD_FAILED, "source_http_" + status);
         }
@@ -154,7 +158,8 @@ public final class SecureImageDownload {
         if (encoding != null && !"identity".equalsIgnoreCase(encoding)) {
             throw new ImagePipeline.Failure(INVALID_IMAGE, "encoded_http_body");
         }
-        String contentType = ImageTransform.requireMime(response.header("Content-Type"));
+        String contentType = guideInput ? ImageTransform.requireExternalMime(response.header("Content-Type"))
+                : ImageTransform.requireMime(response.header("Content-Type"));
         long advertised = contentLength(response.header("Content-Length"));
         if (advertised > ImageTransform.MAX_BYTES) {
             throw new ImagePipeline.Failure(INVALID_IMAGE, "download_byte_limit");

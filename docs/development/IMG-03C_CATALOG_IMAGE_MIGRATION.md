@@ -67,3 +67,7 @@ Cloud Docker 빌드는 컨테이너 내부 `services.gradle.org` DNS 조회 실�
 ## IMG-SOURCE 후속 조사
 
 IMG-03C-2에서 기존 URL→후보 생성은 순수 함수로 두고 검증된 다운로드·승인 입력과 분리한다. 현재 카탈로그·신뢰된 승인 원장·계획 의미를 재검사하며, 공유 SHA·상품 변형은 검수 분기로 처리한다. 후보 4,037건은 복구 승인 또는 확보 건수를 뜻하지 않는다. [조사·재현 및 승인 조건](IMG-SOURCE_GUIDE_IMAGE_RECOVERY.md)
+
+## IMG-03C-2A 입력과 저장 경계
+
+[IMG-03C-2A WebP 입력](IMG-03C-2A_WEBP_INPUT_COMPATIBILITY.md)에서 w=800 우선·승인된 w=400 대체, WebP 정규화와 V10 원본 MIME 제약을 확인한다. 원본 WebP를 정규화된 JPEG/PNG로 치환해 원장에 기록하지 않는다. IMG-03C-2B의 DB 연결에는 원본 추적 변경 승인과 신뢰된 권리 원장이 필요하다.

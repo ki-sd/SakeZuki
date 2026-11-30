@@ -23,7 +23,8 @@ public final class ImagePipeline {
         }
     }
 
-    public record Asset(URI finalImageUrl, String transformVersion, Media original, Media transformed,
+    public record Asset(URI sourceImageUrl, URI finalImageUrl, String mappingEvidenceRef, String rightsEvidenceRef,
+                        String transformVersion, Media original, Media transformed,
                         ImageStorage.ObjectKey objectKey, boolean newlyCreated) {}
     public record Result(Status status, String reason, Duration retryAfter, Asset asset) {}
 
@@ -58,27 +59,64 @@ public final class ImagePipeline {
     }
 
     public Result process(ImageApproval.Request request) {
+        return process(request, null);
+    }
+
+    /** External Guide entry point. Candidate derivation is independent from authorization at each width. */
+    public Result processGuide(ImageApproval.Mapping mapping, URI legacy, String rightsEvidenceRef) {
+        if (mapping == null || !"SAKE_GUIDE".equals(mapping.sourceSystem()))
+            return new Result(Status.APPROVAL_PENDING, "guide_mapping_required", null, null);
+        GuideImageUrls.Candidates candidates;
+        try {
+            candidates = GuideImageUrls.candidates(legacy, mapping.sourceId());
+        } catch (IllegalArgumentException ex) {
+            return new Result(Status.INVALID_SOURCE, ex.getMessage(), null, null);
+        }
+        var first = process(new ImageApproval.Request(mapping, candidates.preferred(), rightsEvidenceRef), candidates.fallback());
+        if (!allowsWidthFallback(first)) return first;
+        return process(new ImageApproval.Request(mapping, candidates.fallback(), rightsEvidenceRef), candidates.preferred());
+    }
+
+    private static boolean allowsWidthFallback(Result first) {
+        if (first.status() == Status.IMAGE_ABSENT) return first.reason().equals("source_http_404");
+        return first.status() == Status.INVALID_IMAGE && !Set.of("download_byte_limit", "image_resolution_limit",
+                "animated_webp", "animated_png", "encoded_http_body").contains(first.reason());
+    }
+
+    private Result process(ImageApproval.Request request, URI otherWidth) {
+        boolean guideInput = otherWidth != null;
+        boolean checkingStorage = false;
         try {
             var grant = ImageApproval.require(request, authority, clock.instant());
-            var source = download.download(request.sourceImageUrl(), Set.copyOf(grant.permittedUrls()));
-            var converted = ImageTransform.convert(source.contentType(), source.bytes(), placeholderHashes);
+            var permittedUrls = grant.permittedUrls();
+            if (guideInput) {
+                // A redirect cannot perform the alternative request ahead of its independently approved step.
+                permittedUrls = permittedUrls.stream()
+                        .filter(uri -> !sameGuidePath(uri, otherWidth))
+                        .collect(java.util.stream.Collectors.toUnmodifiableSet());
+            }
+            var source = download.download(request.sourceImageUrl(), permittedUrls, guideInput);
+            var converted = guideInput ? ImageTransform.convertExternal(source.contentType(), source.bytes(), placeholderHashes)
+                    : ImageTransform.convert(source.contentType(), source.bytes(), placeholderHashes);
             // Re-check the trusted grant immediately before creating or confirming an object.
             grant = ImageApproval.require(request, authority, clock.instant());
             if (!grant.permittedUrls().contains(source.finalUrl())) {
                 throw new Failure(Status.RIGHTS_UNCONFIRMED, "final_url_outside_current_grant");
             }
             var media = converted.transformed();
-            var key = ImageStorage.ObjectKey.forImage(request.mapping().no(), media);
+            checkingStorage = true;
+            var key = ImageStorage.ObjectKey.forImage(request.mapping().no(), converted.version(), media);
             boolean created = VerifiedImageStorage.store(storage, key, converted);
             return new Result(Status.STORED_VERIFIED, "stored_object_verified", null,
-                    new Asset(source.finalUrl(), ImageTransform.VERSION, Media.from(converted.original()),
+                    new Asset(request.sourceImageUrl(), source.finalUrl(), request.mapping().evidenceRef(),
+                            request.rightsEvidenceRef(), converted.version(), Media.from(converted.original()),
                             Media.from(media), key, created));
         } catch (Failure ex) {
             return new Result(ex.status, ex.getMessage(), ex.retryAfter, null);
         } catch (ImageFailure ex) {
             Status status = switch (ex.category()) {
                 case IMAGE_ABSENT -> Status.IMAGE_ABSENT;
-                case INVALID_IMAGE -> Status.INVALID_IMAGE;
+                case INVALID_IMAGE -> checkingStorage && guideInput ? Status.STORAGE_FAILED : Status.INVALID_IMAGE;
                 case TRANSFORM_FAILED -> Status.TRANSFORM_FAILED;
                 case STORAGE_FAILED -> Status.STORAGE_FAILED;
             };
@@ -88,4 +126,7 @@ public final class ImagePipeline {
         }
     }
 
+    private static boolean sameGuidePath(URI url, URI otherWidth) {
+        return otherWidth.getHost().equalsIgnoreCase(url.getHost()) && otherWidth.getRawPath().equals(url.getRawPath());
+    }
 }
