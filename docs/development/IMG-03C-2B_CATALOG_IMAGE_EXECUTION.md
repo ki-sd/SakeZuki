@@ -52,3 +52,9 @@ bash ./gradlew -q catalogImageExecution --args='orphans RUN_UUID'
 `python3 scripts/test_auth_integration.py --e2e`는 V1–V16, V14 업그레이드, 승인 역할, 이미지 IO 중 V9 무잠금, lease 소실·재개, 소유자 HTTP 경계와 기존 인증·UGC 회귀를 검증한다. URL fallback은 합성 HTTP 응답, 저장은 모의 저장소를 사용한다. `scripts/test_ugc_operational.py --seconds 2 3 2`는 V16 백업/복원과 기존 UGC 복구를 확인한다. 독립 QA에서는 권한 경계, 진행 중 철회, 다른 JVM 경합과 장시간 처리, 고아 면적, 실패 주입 및 객체 변경 경합을 추가 검증한다.
 
 IMG-03C-IT에서는 독립 QA 이후 승인된 소량을 별도 개발 버킷·복제 DB에서 실행한다. 이용 범위와 매핑을 확인하고 실행·정지·재개·오브젝트 해시·접근 제한을 검수한다. ARM64 실기, 실제 R2 비용과 속도, DB 메타데이터 잠금의 운영 영향은 검증 대기다.
+
+### Cloud 직접 실행 기록
+
+- V2 URL 변환 4,037개와 MySQL 승인·등록 4,037개, 동일 계획 재실행 및 겹치는 실행의 거부를 확인했다. 합성 표본은 성공 25건(JPEG 24, PNG 1), 저장 중 카탈로그 변경으로 제외 1건, HTML 차단 3건이다. 중단된 작업은 새 DB 세션에서 lease 만료 후 기존 V10 자산 및 두 저장 객체를 재사용했다. 두 독립 DB 연결의 claim 경합에서 현재 세대 한 건만 획득됐다. 실제 다른 JVM의 이관 Worker 경합과 4,037건 전량 바이트 처리 시험은 별도다.
+- JVM 347건 통과. image-core 23, Tools 단위 109·MySQL 32, Backend 단위 28·MySQL 155. 실패·오류·스킵 0건. 최초 기존 하네스는 정확한 V14 개수와 Guide 허용 migration 목록으로 인해 실패했다. V15·V16을 승인된 버전에 추가하고 검증을 재실행했다. Frontend 단위 40, TypeScript, lint(기존 경고 3개), npm audit, production build 및 Backend bootJar가 통과했다. Chromium과 동일 HEAD 원격 결과는 PR에 기록한다. Cloud 로컬 Docker 빌드는 컨테이너 내부 `services.gradle.org` DNS 조회에서 중단됐다.
+- 최초 4,037건에서 w=800 단일 요청이 모두 성공하더라도 1.5초 기본 간격의 이론적 바닥은 약 101분이다. 새 객체마다 현재 경로는 조건부 PUT 2회와 확인·복제 GET 5회를 시도하므로, 깨끗한 버킷의 직선 경로 추정은 PUT 8,074회·GET 20,185회다. 재조회·후속 Backend 제공·SDK 재시도와 실제 Cloudflare 청구는 별도다. 한 번에 한 건을 처리하고 원본·변환본 각각 12MiB 한도를 사용하지만, 디코더 및 네트워크 버퍼를 포함한 OCI heap 고수위와 실측 비용은 확인 전이다.
