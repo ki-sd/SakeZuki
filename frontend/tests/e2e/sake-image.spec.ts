@@ -87,7 +87,10 @@ test("personal catalog media is fetched with a session and retired on logout", a
     await expect(page).toHaveURL("/sake/42");
     await expect(image).toHaveAttribute("src", /^blob:/);
     await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+    // Development Strict Mode can cancel and restart the mounted effect before both requests settle.
+    const authenticatedRequests = requests;
+    expect(authenticatedRequests).toBeGreaterThan(0);
     await page.getByRole("button", {name: "로그아웃", exact: true}).click();
     await expect(image).toHaveAttribute("src", fallback);
-    expect(requests).toBe(1);
+    expect(requests).toBe(authenticatedRequests);
 });
