@@ -22,4 +22,4 @@
 
 ## 새 에이전트에 전달할 시작 문장
 
-> [UGC-04B 리허설](UGC-04B_OPERATIONAL_READINESS.md)의 실제 검증과 차이를 확인한다. [UI-01 기존 사케 검색 메인 페이지 복원](UI-01_SEARCH_HOME.md)의 라우팅과 검증을 확인한다. IMG-03C는 이미지 출처·이용 권한과 실행기 계약을 이어간다. OPS는 승인된 환경에서 두 런북을 대조하고 운영 점검 SQL과 덤프 리베이스를 개선한다. Windows Job Object는 [별도 실기](UGC-04B_WINDOWS_VALIDATION.md)로 남긴다.
+> [UGC-04B 리허설](UGC-04B_OPERATIONAL_READINESS.md)의 실제 검증과 차이를 확인한다. [UI-01 기존 사케 검색 메인 페이지 복원](UI-01_SEARCH_HOME.md)의 라우팅과 검증을 확인한다. [IMG-03C 계획과 실행기 인수인계](IMG-03C_CATALOG_IMAGE_MIGRATION.md)에서 IMG-03C-1 검토 결과와 IMG-03C-2의 승인 원장·실행 의도를 확인한다. OPS는 승인된 환경에서 두 런북을 대조하고 운영 점검 SQL과 덤프 리베이스를 개선한다. Windows Job Object는 [별도 실기](UGC-04B_WINDOWS_VALIDATION.md)로 남긴다.

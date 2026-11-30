@@ -1,11 +1,11 @@
 # 현재 프로젝트 상태
 
-2026-11-30 KST 기록. 저장소 기준 `main@66aec6076307c3fad70b6575fc601eeea74f937b`. 세션 시작 시 다시 확인한다.
+2026-11-30 KST 기록. 저장소 기준 `main@ce7e19bf261baec9b4be7bef4f3e1cc8f768beb4`. 세션 시작 시 다시 확인한다.
 
 | 영역 | main 구현 및 상태 |
 | --- | --- |
 | backend | Java 21, Spring Boot 4.1.2, Spring AI 2.0.1, Spring Security, MyBatis. 사케 검색·상세, 양방향 추천, 본인확인·크레딧·기록 API |
-| frontend | Next.js App Router, React 19, TypeScript, TanStack Query. 공개 랜딩, 검색·상세·추천·마이페이지·무료 편집 예시 4건 |
+| frontend | Next.js App Router, React 19, TypeScript, TanStack Query. 검색 홈, 상세·추천·마이페이지·무료 편집 예시 4건 |
 | DB | MySQL 8.4, main의 Flyway V1–V14. 초기·회원·크레딧, 카탈로그 출처, 이미지 자산, 제보·관리자 결정 및 공개 승인 원장. V14 이미지 승인 작업은 기본 비활성 |
 | 추천 | DB 후보를 Gemini가 재랭킹하고 공용 캐시를 활용. 유료 추천은 개인 스냅샷과 분리. 같은 조건의 유효한 개인 기록을 먼저 제시하고 무료 재열람 또는 새 추천 선택 |
 | 권한·크레딧 | Google OAuth2·JWT, refresh 회전과 재사용 탐지. 본인·성인확인 완료 시 최초 10크레딧, 캐시 여부와 무관하게 새 추천 1크레딧. 예약·확정·실패 복구와 멱등성 유지. 개인 기록 30일 무료 재열람 |
@@ -18,7 +18,9 @@ DEV-01에서 게시된 Cloud 환경 복원과 개발 기준선을 확인했다. 
 
 UGC-03A는 독립 QA PASS, UGC-03B는 독립 CONDITIONAL PASS와 동일 HEAD 구현 E2E·CI 근거로 각각 main에 병합됐다. UGC-04A는 최종 독립 PASS 후 main에 병합됐다. UGC-04B는 최종 독립 QA PASS(사용자 제공) 후 main에 병합됐다. UGC 개발 트랙의 기능 통합과 격리 전환·복구 리허설이 완료됐다. 실제 배포, 권한 변경, 운영 점검 SQL과 덤프 리베이스 개선은 OPS에 남아 있다. [PR #22 최종 판정](UGC-04A_QA_PR22.md#최종-독립-검증-및-병합) · [UGC-04B](UGC-04B_OPERATIONAL_READINESS.md)
 
-UI-01 브랜치는 기존 검색 화면을 `/`에 복원한다. `/sake`와 상세 경로를 유지한다. [라우팅과 검증](UI-01_SEARCH_HOME.md)
+UI-01은 PR #24로 병합됐다. [라우팅과 독립 QA](UI-01_SEARCH_HOME.md)
+
+IMG-03C-1 브랜치는 읽기 전용 이미지 인벤토리와 계획을 제공한다. 실제 이관 및 R2 검증은 후속 단계다. [IMG-03C 계획과 실행기 인수인계](IMG-03C_CATALOG_IMAGE_MIGRATION.md)
 
 ## 사용자 제공 운영 기록
 

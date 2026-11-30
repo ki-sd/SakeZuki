@@ -13,7 +13,7 @@
 | IMG-03B-1 / 카탈로그 출처·호환성 | DONE | main / [PR #13](https://github.com/ki-sd/SakeZuki/pull/13) | Backend·Tools·Flyway / [전환 기록](IMG-03B-1_CATALOG_SOURCES.md) |
 | IMG-03B-2 / 공통 이미지 처리 모듈 | DONE | main / [PR #14](https://github.com/ki-sd/SakeZuki/pull/14) | Backend·Tools·Gradle·Docker / [모듈 기록](IMG-03B-2_IMAGE_CORE.md) |
 | IMG-03B-3 / 이미지 자산·Backend 이미지 제공 | DONE | main / [PR #15](https://github.com/ki-sd/SakeZuki/pull/15) | Backend·Flyway / [V10 자산과 공개 제공](IMG-03B-3_IMAGE_ASSETS.md) |
-| IMG-03C / 실행기·복구·롤백 | PLANNED | IMG-03B-3 | Tools / UGC와 공통 이미지 자산 / 별도 운영 승인 및 SLF4J 개선 검토 |
+| IMG-03C / 카탈로그 이미지 복구 | 1 IN_REVIEW / 2·3·IT PLANNED | main / feat/img-03c-catalog-image-migration | [IMG-03C 계획과 실행기 인수인계](IMG-03C_CATALOG_IMAGE_MIGRATION.md) |
 | UGC-01 / 제보 스키마·Backend API | DONE | main / [PR #16](https://github.com/ki-sd/SakeZuki/pull/16) | Backend·Flyway / [제보·첨부 API](UGC-01_SUBMISSIONS.md) |
 | UGC-02A / 관리자 검수 | DONE | main · PR #17 | Backend·권한·감사 / [검수 API](UGC-02A_ADMIN_REVIEW.md) |
 | UGC-02B / 이미지 없는 승인 | DONE | main / feat/ugc-02b-catalog-approval | [카탈로그·V9·추천 프로필](UGC-02B_CATALOG_APPROVAL.md) |
@@ -22,7 +22,7 @@
 | UGC-03B / 관리자 검수 화면 | MERGED | main / feat/ugc-03b-admin-review-ui / [PR #21](https://github.com/ki-sd/SakeZuki/pull/21) | [검수·권리·승인 Worker UI](UGC-03B_ADMIN_REVIEW_UI.md) · [독립 QA 후속](UGC-03B_QA_PR21.md) |
 | UGC-04A / 카탈로그 안전장치 | MERGED | main / feat/ugc-04a-catalog-safety | [최종 독립 PASS](UGC-04A_QA_PR22.md#최종-독립-검증-및-병합) |
 | UGC-04B / 통합 QA | DONE | main / [PR #23](https://github.com/ki-sd/SakeZuki/pull/23) | [장시간 경합 및 운영 전환 리허설](UGC-04B_OPERATIONAL_READINESS.md) |
-| UI-01 / 기존 사케 검색 메인 페이지 복원 | IN_REVIEW | main / feat/ui-01-restore-search-home | Frontend 라우팅·검색 상태·E2E / [UI-01](UI-01_SEARCH_HOME.md) |
+| UI-01 / 기존 사케 검색 메인 페이지 복원 | DONE | main / [PR #24](https://github.com/ki-sd/SakeZuki/pull/24) | [UI-01 및 별도 백로그](UI-01_SEARCH_HOME.md) |
 
 IMG-03B 및 UGC 작업은 [공통 설계](UGC_CATALOG_ARCHITECTURE.md)를 기준으로 조율한다.
 

@@ -150,6 +150,13 @@ public final class ProductMapping {
                 List.copyOf(missing), List.copyOf(differences));
     }
 
+    /** Match every catalog fact available at the time of review. */
+    public static boolean matchesKnownFacts(Facts catalog, Facts reviewed) {
+        var actual = values(reviewed);
+        return values(catalog).entrySet().stream()
+                .allMatch(field -> field.getValue().isEmpty() || field.getValue().equals(actual.get(field.getKey())));
+    }
+
     private static String name(Facts facts) {
         return facts == null ? "" : normalize(facts.name());
     }
