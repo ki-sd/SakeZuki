@@ -63,3 +63,7 @@ Cloud SELECT 전용 CLI 스모크는 공식 회귀 중인 격리 DB에 합성 �
 Cloud 직접 실행 결과는 Tools `bash ./gradlew --no-daemon :image-core:cleanTest cleanTest test`에서 공통 모듈 11건과 Tools 단위 80건, 공식 격리 하네스의 JVM 단계에서 Tools MySQL 31건과 Backend 단위 28건·MySQL 151건이다. 합계 301건이 통과했고 실패·오류·스킵은 0건이다. Backend `bootJar`, Frontend `test:auth` 40건, TypeScript, ESLint, npm audit 및 production build가 통과했다. 최초 집중 단위 테스트에서는 변조 테스트 데이터가 요약의 JSON 맵 키까지 중복으로 바꿨다. 본문 하나만 변경하도록 고쳐 중복 키 차단과 해시 검출을 각각 검증했다.
 
 Cloud Docker 빌드는 컨테이너 내부 `services.gradle.org` DNS 조회 실패로 중단됐다. 공식 Chromium 및 동일 SHA의 원격 검증 결과는 PR에 별도로 기록한다.
+
+## IMG-SOURCE 후속 조사
+
+IMG-03C-2에서 기존 URL→후보 생성은 순수 함수로 두고 검증된 다운로드·승인 입력과 분리한다. 현재 카탈로그·신뢰된 승인 원장·계획 의미를 재검사하며, 공유 SHA·상품 변형은 검수 분기로 처리한다. 후보 4,037건은 복구 승인 또는 확보 건수를 뜻하지 않는다. [조사·재현 및 승인 조건](IMG-SOURCE_GUIDE_IMAGE_RECOVERY.md)

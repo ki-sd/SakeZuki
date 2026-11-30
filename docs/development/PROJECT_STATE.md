@@ -20,10 +20,14 @@ UGC-03A는 독립 QA PASS, UGC-03B는 독립 CONDITIONAL PASS와 동일 HEAD 구
 
 UI-01은 PR #24로 병합됐다. [라우팅과 독립 QA](UI-01_SEARCH_HOME.md)
 
-IMG-03C-1 브랜치는 읽기 전용 이미지 인벤토리와 계획을 제공한다. 실제 이관 및 R2 검증은 후속 단계다. [IMG-03C 계획과 실행기 인수인계](IMG-03C_CATALOG_IMAGE_MIGRATION.md)
+IMG-03C-1은 PR #25로 main에 병합됐다. 읽기 전용 이미지 인벤토리와 계획을 제공한다. 실제 이관 및 R2 검증은 후속 단계다. [IMG-03C 계획과 실행기 인수인계](IMG-03C_CATALOG_IMAGE_MIGRATION.md)
 
 ## 사용자 제공 운영 기록
 
 OCI AlwaysFree-A1-2, Ubuntu 24.04 LTS ARM64, 1 OCPU / RAM 6GB / swap 2GB. Docker와 Compose, MySQL·Spring Boot·Next.js·Nginx가 기동했고 Flyway V1-V5 및 MySQL 영속 볼륨이 확인됐다. Backend HTTP 200/UP, frontend HTTP 200, SSH 터널로 내부 접근 가능하다고 사용자가 확인했다. 사케 10,337건 중 이미지 URL 보유 4,037건, 미보유 6,300건이다.
 
 운영 배포 SHA는 미확인이다. 이미지 URL 보유 수는 실제 표시 성공 수가 아니다. IMG-01에서 Flyway 시드의 URL 보유 수를 재현했다. 원본 응답은 Cloud 프록시에서 차단돼 개편·권리 여부는 미확인이다. [IMG-01 조사](IMG-01_IMAGE_SOURCES.md) 공개 도메인·HTTPS·운영 OAuth·Jenkins 연결은 미완료다. 운영 서버를 이번 개발 인수인계 작업에서 다시 검사하지 않았다. [OCI 배포 절차](../oci-public-deployment.md) · [후속 계획](ROADMAP.md)
+
+## IMG-SOURCE 후속 조사
+
+기존 V2 URL 4,037건은 신규 경로 후보를 생성할 수 있다. 사용자 표시 3건과 코드 분석에서 얻은 후보 주소가 일치했고, 직접 이미지 HTTP 실측과 이용 권리는 미확인이다. 신규 V10 전환 경로는 다운로드 후 R2 저장 방식으로 진행할 계획이다. [조사·재현 및 승인 조건](IMG-SOURCE_GUIDE_IMAGE_RECOVERY.md)
