@@ -4,17 +4,10 @@
 
 ## 현재 상태
 
-**CONDITIONAL.** Cloud의 격리 DB, 전용 역할, JDBC TLS와 DB 기반 후보 20건 검증까지 완료했다. Windows PC에는 Docker와 MySQL 서버 설치가 필요 없다. 원본 이용·접근 근거 확인과 실제 파일럿 실행 승인이 남아 있다. 과거 Windows 환경에서는 원본 DNS 조회가 실패했다. 이번에는 원본 및 R2에 요청하지 않았다.
+**Cloud 내부 구성 검증 완료 · 실제 파일럿 차단.** 동일 Codex Cloud 세션에 격리 MySQL과 계획 파일이 남아 있고, 20건의 계획·범위 SHA가 이전과 일치한다. 향후 Worker, Backend, Frontend, Chromium도 같은 Cloud 세션에서 실행한다. 원본 이용·접근 근거와 실행 승인은 대기 상태다.
 
-| 우선순위 | 환경 | 사용 가능 범위 |
-| --- | --- | --- |
-| 1 | Codex Cloud | MySQL 8.4.13, Flyway V1-V16, 전용 역할·TLS·dry-run을 실제 검증했다. Cloud 안에서 접속하는 DB는 loopback만 사용한다. 관리형 SSH 포털이 확인됐다. Windows 클라이언트에서의 포워딩 실기는 남아 있다. 적용된 Cloud 제한 정책에는 원본과 R2의 명시적 허용 규칙이 없어 실제 Worker의 접근을 전제로 삼지 않는다. |
-| 2 | 기존 OCI | ARM64·Docker 기반 내부 기동 이력이 있다. 별도 loopback 컨테이너와 SSH 터널을 사용할 후보이며 이번에는 접속하지 않았다. 현재 CPU·메모리·디스크, 서비스·MySQL 상태, 격리 컨테이너, 터널 및 인증서 연결은 미확인이다. 가용성이 확인된 Cloud를 먼저 사용한다. |
-| 3 | 기존 CI | 기존 격리 MySQL 하네스는 회귀 검증과 시드 재현에 적합하다. GitHub Actions의 작업 종료 뒤 컨테이너와 세션이 지속된다는 근거가 없어 Local Worker의 DB로 잡지 않는다. |
-
-권장 구조는 Cloud의 격리 DB와 Cloud에서 생성한 계획을 사용하고, 실제 파일럿 승인 후 필요한 경우 Windows의 Local Codex에서 Java Worker를 실행하는 방식이다. Windows에서 쓰는 DB 연결은 SSH로 전달하고 원본 접근과 R2 자격증명 입력은 Local Codex에서 검토한다. 이 구조는 별도 서버 설치나 신규 유료 인프라를 요구하지 않는다.
-
-OCI를 선택해야 할 때는 승인된 SSH 세션에서 `uptime`, `free -h`, `df -h`, `docker stats --no-stream`, 기존 컨테이너 health 및 listen 포트를 먼저 확인한다. 승인된 별도 프로젝트·스키마·임시 볼륨과 loopback 포트를 사용하고, Windows가 접속할 터널 주소가 인증서 SAN과 일치하는지 JDBC로 확인한다. 운영 MySQL·볼륨·환경 파일은 파일럿 입력으로 사용하지 않는다. [OCI 현재 상태](PROJECT_STATE.md) · [배포 구성](../oci-public-deployment.md)
+- MySQL 8.4.13은 `127.0.0.1:3387`에서 계속 기동 중이다. Flyway V1-V16, 전용 역할, TLS SAN 검증은 이전 준비 결과를 재사용했다. 이번에 Worker 역할의 `PRODUCTION` 읽기 전용 status를 다시 확인했다. 원장은 비어 있다.
+- 같은 세션의 TLS DB에서 Spring Boot(`127.0.0.1:8387`)와 Next.js(`127.0.0.1:3087`)를 기동했다. 양쪽 HTTP 200, 목록 API의 10,337건, Chromium 156의 홈·상세 표시, 익명 개인 이미지 API 401을 확인했다. 브라우저의 비로컬 요청 13건은 전달 전에 차단했다. 스모크 앱 프로세스는 정리했고 DB는 유지했다. 권리 승인·업로드·소유자 실물 이미지 표시는 파일럿 단계다.
 
 원본 사이트의 사진 이용 근거는 별도로 확인한다. 기존 공개 안내와 접근 성공 기록에서 자동 조회, 복제·변환 및 Private R2 저장에 대한 허용 범위를 확인하지 못했다. [출처 조사](IMG-SOURCE_GUIDE_IMAGE_RECOVERY.md) · [사이트 문의](https://sake-guide.com/ja/contact)
 
@@ -70,15 +63,27 @@ python3 scripts/prepare_catalog_image_pilot.py /workspace/scratch/img03c-pilot-N
 | 범위 SHA | `03a7c3491cbb5f0edc3135118405dbf163db040b57b9039514754737b7f38772` |
 | 계획 파일 SHA-256 | `abe64fcb921e481a489cc40e82b0198031916ac49d4d300954b97d08a86c0e3a` |
 
-### Windows에서 Cloud DB를 쓰는 경우
+### Cloud 인터넷 및 런타임 자격증명
 
-Codex CLI의 Cloud SSH 연결을 사용할 수 있는 Windows 클라이언트에서 관리형 SSH를 통해 포워딩한다. `<Cloud 사용자>`, `<환경 ID>`, 호스트 지문은 현재 실행 환경의 값을 확인해 사용한다.
+환경 상태 관측은 현재 세션에 적용된 제한 정책을 반환했다. `sake-guide.com`과 R2 계정 엔드포인트가 허용 목록에 없었다. 원본 홈페이지에 이미지 없는 `HEAD /`를 시도했을 때 Cloud 프록시의 CONNECT가 403이며 원본 HTTP 응답은 없었다. Worker JVM의 `InetAddress.getAllByName`도 `UnknownHostException`이었다. 현재 원본 다운로드 클라이언트는 OkHttp에서 `Proxy.NO_PROXY`와 검증한 공인 IP 고정을 사용한다. 일반 프록시의 호스트 허용만으로 Worker의 DNS와 직접 연결이 해결되는지는 확인되지 않았다. Cloud에서 승인된 직접 DNS·TLS 경로의 지원 여부를 확인하고 기존 IP 고정·호스트 검사·TLS 검증을 유지한다.
 
-```powershell
-ssh -NT -o ExitOnForwardFailure=yes -o 'ProxyCommand=codex tcp-tunnel --environment-id %n' -L 127.0.0.1:3387:127.0.0.1:3387 '<Cloud 사용자>@<환경 ID>'
-```
+R2 래퍼는 AWS SDK v2 `UrlConnectionHttpClient`를 사용한다. 합성 자격증명과 예약된 `.test` 호스트를 쓴 로컬 프록시에서 HTTP/HTTPS JVM 프록시 설정을 함께 제공했을 때 SDK의 HTTPS CONNECT를 관측했다. 프록시는 요청을 현장에서 종료했다. 기존 `R2ImageStorageTest`의 로컬 모의 S3 테스트는 5/5 통과했다. 실제 Cloud 프록시를 통과하는 R2 SigV4 요청은 미검증이다.
 
-터널의 Windows 쪽 주소도 `127.0.0.1`로 유지한다. Cloud CA 공개 인증서를 Windows JDK 기본 신뢰 저장소의 별도 복사본에 추가한다. 파일럿 JSON은 바이트 그대로 복사해 `Get-FileHash`를 위 값과 비교한다. Worker에는 Worker DB 자격증명만 노출하고 승인자 설정은 Cloud에 둔다. 시크릿은 승인된 비밀 전달 경로에서 주입한다. Windows에서 동일 규칙으로 `VERIFY_IDENTITY`와 Worker 역할의 읽기 전용 `status`를 먼저 확인한다. 이 마지막 클라이언트 경로와 실제 외부 다운로드·저장은 이번 Cloud 준비에서 실행하지 않았다. [Connector/J 서버 인증](https://dev.mysql.com/doc/connector-j/en/connector-j-server-authentication.html)
+채팅에서 **Edit Environment → Internet Access → Restricted**의 Allowed Domains를 편집할 수 있으면 기존 항목을 보존하고 아래 정확한 호스트만 추가한다. 채팅 편집이 없는 경우 저장된 환경 설정에서 같은 항목을 확인한다. 적용 후 관측 상태를 다시 확인한다.
+
+| 추가할 HTTPS 호스트 | 파일럿에서 필요한 메서드 |
+| --- | --- |
+| `sake-guide.com` | `GET`으로 승인된 원본 다운로드. `HEAD`는 이미지 본문 없는 연결 확인에만 쓴다. |
+| `<실제 32자리 계정 ID>.r2.cloudflarestorage.com` | `GET`으로 저장 검증과 Backend 전달, `PUT`으로 조건부 저장, `DELETE`로 파일럿에서 만든 정확한 키 정리. |
+
+이 환경의 정확한 호스트 허용 규칙은 메서드에도 적용된다. 실제 R2 도메인은 기존 역할 버킷의 `*_R2_ENDPOINT`에 사용한 호스트를 확인해 입력한다. 전체 인터넷, R2 계정 전체 와일드카드, 공개 버킷 도메인은 추가하지 않는다. 현재 R2의 실제 메서드 허용과 SigV4 통과는 확인되지 않았다.
+
+**Environment variables**에는 엔드포인트·버킷·리전처럼 공개 가능한 값만 둔다. 현재 적용된 상태에는 R2 Secret 바인딩과 outbound identity가 없다. Cloud의 도메인 대상 **Secrets**가 HTTPS 네트워크 프록시의 요청 단계 치환만 제공하는 경우, 프로세스 시작 시 `AwsBasicCredentials`로 SigV4를 서명하는 기존 Worker·Backend에 사용할 수 없다. 이 실행에는 실제 값을 JVM 프로세스에 직접 전달하는 플랫폼 지원 비밀 주입 경로가 필요하다. 해당 옵션이 제공될 때 아래 항목을 프로세스별로 바인딩하고 값이 아닌 준비 상태만 확인한다.
+
+- Worker 프로세스에는 STAGING RW의 `IMAGE_STAGING_R2_ACCESS_KEY_ID`, `IMAGE_STAGING_R2_SECRET_ACCESS_KEY`와 PRIVATE_DELIVERY RW의 `IMAGE_PRIVATE_DELIVERY_R2_ACCESS_KEY_ID`, `IMAGE_PRIVATE_DELIVERY_R2_SECRET_ACCESS_KEY`가 필요하다.
+- Backend 프로세스에는 PRIVATE_DELIVERY RO를 동일한 PRIVATE_DELIVERY 변수 이름으로 별도 주입한다. Worker와 Backend가 같은 자격증명 바인딩을 공유하지 않도록 한다.
+
+직접 주입 경로가 제공되지 않으면 현재 구현에서 실제 Cloud 파일럿을 진행할 수 없다. 평문 환경 변수나 파일, 채팅, Git, setup 단계 파일을 통한 대체 저장은 사용하지 않는다. 원본 이용·접근 근거와 사용자 실행 승인이 확보될 때까지 외부 이미지 다운로드 및 실제 R2 읽기·쓰기·정리와 권한 검증은 실행하지 않는다.
 
 ## 실행 승인 범위 제안
 
@@ -104,8 +109,8 @@ catalogImageExecution --args="orphans <run-uuid>"
 
 ## 실제 실행 후 기록
 
-중단 전후 완료 키·자산 UUID·연결·세대와 시도 수를 대조한다. 강제 종료 테스트는 기존 격리 결과를 참고한다. 기존 인증 Chromium 구조로 격리 회원 두 명을 사용하고, `IMG03C_PRIVATE_IMAGES_ENABLED=true`인 로컬 Backend와 Frontend에서 검색 및 상세의 이미지 표시, 소유자만 GET 성공, 타 회원과 비회원 거부, `private, no-store`, 로그아웃 시 Blob 해제, 직접 R2 주소 미노출을 확인한다. 공개 링크와 `PUBLIC_WEB` 기록 증가량은 0이어야 한다.
+중단 전후 완료 키·자산 UUID·연결·세대와 시도 수를 대조한다. 강제 종료 테스트는 기존 격리 결과를 참고한다. 기존 인증 Chromium 구조로 격리 회원 두 명을 사용하고, `IMG03C_PRIVATE_IMAGES_ENABLED=true`인 Cloud Backend와 Frontend에서 검색 및 상세의 이미지 표시, 소유자만 GET 성공, 타 회원과 비회원 거부, `private, no-store`, 로그아웃 시 Blob 해제, 직접 R2 주소 미노출을 확인한다. 공개 링크와 `PUBLIC_WEB` 기록 증가량은 0이어야 한다.
 
 실행 시간, 성공·실패·원본 포맷, 원본·변환 크기 및 변환 시간, 실제 HTTP/SDK 재시도, RSS·heap·DB 작업 상태를 각각 기록한다. 현재 CLI의 `processed`와 DB 완료 행만으로 외부 HTTP 또는 SDK 재시도 수를 확정할 수 없다. 파일럿 전에 비밀값을 출력하지 않는 관측 방법을 확정하고, 계측이 없는 지표는 미측정으로 표시한다. 100·500·4,037건 시간과 보관량은 파일럿의 성공률·평균 크기·처리시간을 확보한 뒤 가정과 함께 계산한다.
 
-이번 준비 중 외부 이미지 다운로드와 변환, R2 요청과 권한 스모크 재실행은 모두 0건이다. 파일럿 Backend·Frontend 및 소유자 검증, 중단·재개, 자원 지표와 전체 이관 추정은 실행 승인 후의 범위다.
+이번 준비 중 외부 이미지 다운로드와 변환, 실제 R2 요청 및 권한 스모크 재실행은 모두 0건이다. 실물 이미지 소유자 검증, 중단·재개, 자원 지표와 전체 이관 추정은 실행 승인 후의 범위다.
