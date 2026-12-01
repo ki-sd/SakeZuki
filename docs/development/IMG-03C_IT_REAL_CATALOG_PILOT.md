@@ -76,16 +76,33 @@ python3 scripts/prepare_catalog_image_pilot.py /workspace/scratch/img03c-pilot-N
 
 세 R2 응답의 Cloudflare 헤더와 XML 오류를 확인했다. HTTPS 전송은 세 메서드 모두 R2까지 도달했다. 인증된 SigV4와 역할별 버킷 권한은 이 프로브의 범위 밖이다. 실제 버킷·객체에 요청하거나 변경하지 않았다. UI의 정확한 호스트 허용 규칙은 HTTP 메서드를 별도로 설정하지 않고 해당 호스트에 적용된다.
 
-같은 JVM의 `InetAddress.getAllByName`은 원본과 R2 모두에서 여전히 `UnknownHostException`이다. 프록시를 통한 HTTPS 연결은 확인했으며, OkHttp 원본 다운로드의 `Proxy.NO_PROXY`와 공인 IP 고정에 필요한 직접 DNS·TLS 경로는 차단 상태다. 승인된 직접 DNS·TLS 경로를 확인할 때 기존 IP 고정·호스트 검사·TLS 검증을 유지한다.
+#### Worker 원본 연결
+
+기준 HEAD `ca59e090d264f851801181ee1ca13658757bb711`에서 기존 직접 연결과 Cloud의 관리형 프록시를 대조했다. [Worker 진입점](../../tools/src/main/java/com/sakezuki/tools/migration/CatalogImageExecution.java)과 [원본 클라이언트](../../tools/src/main/java/com/sakezuki/tools/images/SecureImageDownload.java)를 그대로 유지한다.
+
+- **직접 연결.** Worker는 `Proxy.NO_PROXY`를 사용한다. 원본 URL을 HTTPS/443, 고정 호스트, 해당 실행에 승인된 정확한 경로로 제한하고 리다이렉트마다 다시 검사한다. DNS 응답의 모든 IPv4·IPv6 주소를 검사해 사설망·loopback·link-local·metadata·특수 주소를 거부한다. OkHttp가 검증한 IP로 소켓을 열도록 고정하면서 원본 호스트명으로 TLS 인증서와 호스트를 검증한다. 자동 리다이렉트와 연결 재시도는 끄고 클라이언트가 속도·시간·재시도·응답 크기·MIME을 제한한다.
+- **관리형 CONNECT.** 같은 Cloud JVM에서 원본 직접 DNS는 `UnknownHostException`, JVM 기본 프록시 선택은 `HTTP`였다. 프로젝트의 OkHttp를 별도 프로브로 실행한 홈페이지 `HEAD /`는 HTTPS 200과 TLS 1.3을 반환했다. 직접 경로는 로컬 DNS 단계에서 소켓 연결 전에 중단된다. 프록시 경로는 대상 이름을 프록시에 넘겨 도달할 수 있다. 관측 범위에서 로컬 DNS 실패의 세부 원인까지 특정할 수는 없다.
+- **보안 판단.** 호스트 기반 CONNECT에서 대상 IP는 프록시가 결정한다. 허용 도메인과 TLS 호스트 검사는 최종 연결 IP가 사전 검증한 공인 주소인지 입증하지 못한다. 클라이언트에서 별도로 DNS를 조회해도 프록시의 해석 결과를 고정할 수 없다. 현재 정책에서 프록시의 공인 IP 검사·연결 고정 근거를 확인하지 못해 Worker에 프록시 모드를 추가하지 않았다. 재검토에는 승인된 직접 DNS·TLS 경로 또는 프록시가 실제 연결할 IPv4·IPv6를 검사해 내부·특수 주소를 차단하고 DNS rebinding과 재연결에도 검사된 IP를 고정한다는 플랫폼 근거가 필요하다. 별도 모드를 추가하더라도 고정 호스트, 승인된 URL, 리다이렉트 재검사, TLS 및 기존 속도·응답 한도를 유지해야 한다.
+
+**이번 세션 직접 검증.** Tools에서 아래 명령을 실행해 JUnit XML 기준 88건이 통과했다(파이프라인 50, 원본 경로 14, CLI 24, 실패·오류·스킵 0). 직접 경로의 DNS·주소, URL·리다이렉트, 크기·MIME, 접근 차단·Retry-After 회귀를 포함한다. 별도 loopback 프록시는 합성 호스트명과 포트가 CONNECT에 전달되는 것을 확인했다. 자체 서명 인증서는 `SSLHandshakeException`, 인증서를 테스트용 신뢰 저장소에 추가한 뒤 호스트명만 불일치시킨 경우는 `SSLPeerUnverifiedException`이었다. 두 경우 모두 원본 HTTP 요청은 전송되지 않았다. 이 프로브는 Cloud 프록시의 최종 IP 정책을 검증하지 않는다.
+
+```bash
+cd tools
+bash ./gradlew --no-daemon -q ugcOperationalClasspath test --tests '*ImagePipelineTest' --tests '*GuideImageUrlsTest' --tests '*CatalogImageExecutionTest'
+```
+
+#### R2 서명 자격증명과 실행 단계
 
 R2의 AWS SDK v2 `UrlConnectionHttpClient`는 이전 로컬 합성 프록시에서 HTTP/HTTPS JVM 프록시 설정을 함께 사용해 HTTPS CONNECT를 시작했고, 모의 S3 테스트 5/5가 통과했다. 이번 무서명 전송과 별도로 실제 Cloud 프록시를 통과하는 SDK SigV4 요청 검증이 남아 있다.
 
-**Environment variables**에는 엔드포인트·버킷·리전처럼 공개 가능한 값만 둔다. 현재 적용된 상태에는 R2 Secret 바인딩과 outbound identity가 없다. Cloud의 도메인 대상 **Secrets**가 HTTPS 네트워크 프록시의 요청 단계 치환만 제공하는 경우, 프로세스 시작 시 `AwsBasicCredentials`로 SigV4를 서명하는 기존 Worker·Backend에 사용할 수 없다. 이 실행에는 실제 값을 JVM 프로세스에 직접 전달하는 플랫폼 지원 비밀 주입 경로가 필요하다. 해당 옵션이 제공될 때 아래 항목을 프로세스별로 바인딩하고 값이 아닌 준비 상태만 확인한다.
+**Environment variables**에는 엔드포인트·버킷·리전처럼 공개 가능한 값만 둔다. 적용 중인 revision 18에는 R2 Secret 바인딩과 outbound identity가 없고, 현재 Cloud 설정 인터페이스에서 JVM 실행 단계로 시크릿을 주입하는 기능을 확인하지 못했다. 도메인에 연결된 **Secrets**의 네트워크 프록시 치환은 서명 전에 JVM이 읽어야 하는 `AwsBasicCredentials` 전달 요건을 충족하지 못한다. 파일럿 전용 최소권한·단기 자격증명도 동일하게 프로세스 바인딩이 필요하다. 지원되는 실행 단계 주입 기능을 확인하면 아래 항목을 프로세스별로 바인딩하고 값의 존재 여부만 확인한다.
 
 - Worker 프로세스에는 STAGING RW의 `IMAGE_STAGING_R2_ACCESS_KEY_ID`, `IMAGE_STAGING_R2_SECRET_ACCESS_KEY`와 PRIVATE_DELIVERY RW의 `IMAGE_PRIVATE_DELIVERY_R2_ACCESS_KEY_ID`, `IMAGE_PRIVATE_DELIVERY_R2_SECRET_ACCESS_KEY`가 필요하다.
 - Backend 프로세스에는 PRIVATE_DELIVERY RO를 동일한 PRIVATE_DELIVERY 변수 이름으로 별도 주입한다. Worker와 Backend가 같은 자격증명 바인딩을 공유하지 않도록 한다.
 
-직접 주입 경로가 제공되지 않으면 현재 구현에서 실제 Cloud 파일럿을 진행할 수 없다. 평문 환경 변수나 파일, 채팅, Git, setup 단계 파일을 통한 대체 저장은 사용하지 않는다. 원본 이용·접근 근거와 사용자 실행 승인이 확보될 때까지 외부 이미지 다운로드 및 실제 R2 읽기·쓰기·정리와 권한 검증은 실행하지 않는다.
+**Setup Script**는 격리 DB와 빌드를 준비하는 데 사용할 수 있다. 실제 파일럿에는 승인된 계획에 따른 별도 시작·중단·재개, 해당 실행 기간의 DB 생존, 결과·정리 기록 수집이 필요하다. 현재 설정에서 Setup Script가 안전한 시크릿 주입과 이 실행 계약을 함께 지원한다는 근거가 없어 파일럿 실행 경로로 채택하지 않았다.
+
+현재 도메인 설정은 유지한다. 실행 전 원본 보안 조건과 R2 서명용 비밀 주입 경로를 모두 확인하고, 원본 이용·접근 근거 및 사용자 실행 승인을 확보한 뒤 DB를 다시 준비한다. DB 재생성 시 새 실행 UUID·계획 SHA·파일 SHA 및 기존 20건 범위 SHA를 검증한다.
 
 ## 실행 승인 범위 제안
 
@@ -115,4 +132,4 @@ catalogImageExecution --args="orphans <run-uuid>"
 
 실행 시간, 성공·실패·원본 포맷, 원본·변환 크기 및 변환 시간, 실제 HTTP/SDK 재시도, RSS·heap·DB 작업 상태를 각각 기록한다. 현재 CLI의 `processed`와 DB 완료 행만으로 외부 HTTP 또는 SDK 재시도 수를 확정할 수 없다. 파일럿 전에 비밀값을 출력하지 않는 관측 방법을 확정하고, 계측이 없는 지표는 미측정으로 표시한다. 100·500·4,037건 시간과 보관량은 파일럿의 성공률·평균 크기·처리시간을 확보한 뒤 가정과 함께 계산한다.
 
-이번 네트워크 확인에서 외부 이미지 다운로드·변환, R2 객체 생성·삭제 및 권한 스모크 재실행은 각각 0건이다. R2 요청은 위 계정 루트 전송 확인 3건이다. 실물 이미지 소유자 검증, 중단·재개, 자원 지표와 전체 이관 추정은 실행 승인 후의 범위다.
+관리형 프록시 호환성 확인에서는 실제 원본 홈페이지 HEAD 1건만 전송했다. 외부 이미지 다운로드·변환, R2 요청·객체 생성·삭제, 권한 스모크 재실행은 각각 0건이다. 위 계정 루트 무서명 3건과 Cloud 앱·Chromium 및 DB 결과는 앞선 검증을 재사용했다. 격리 DB와 loopback 포트가 중지된 것을 확인하고 이번에는 재기동하지 않았다. 실물 이미지 소유자 검증, 중단·재개, 자원 지표와 전체 이관 추정은 실행 승인 후의 범위다.
