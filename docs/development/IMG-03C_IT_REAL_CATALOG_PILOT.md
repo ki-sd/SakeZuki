@@ -4,7 +4,7 @@
 
 ## 현재 상태
 
-**Cloud 내부 구성 검증 완료 · 실제 파일럿 차단.** 기존 20건 계획 파일을 보존했고 파일 SHA-256을 다시 대조했다. 네트워크 재확인 시점에 격리 MySQL 컨테이너와 `127.0.0.1:3387` 리스너는 확인되지 않았다. 파일럿 전 격리 DB를 다시 준비하고 계획을 재검증한다. 향후 Worker, Backend, Frontend, Chromium도 같은 Cloud 세션에서 실행한다. 원본 이용·접근 근거와 실행 승인은 대기 상태다.
+**Cloud 개발·검증 완료 · OCI 파일럿 실행 가능성 확인 대기.** 직접 DNS와 IP 고정 경로, 관리형 프록시의 동등한 rebinding 방어, SigV4 시크릿 주입 및 임시 DB 지속성 제약을 근거로 Cloud 전용 호환 기능 개발을 종료한다. 기존 OCI A1을 파일럿 후보로 평가하고 Cloud 실측은 아래에 보존한다. 기존 20건 계획 파일의 SHA-256은 앞선 작업에서 일치했다. 원본 이용·접근 근거와 실행 승인은 대기 상태다. [OCI 사전점검과 실행 구조](IMG-03C_IT_OCI_PREFLIGHT.md)
 
 - 이전 준비에서 MySQL 8.4.13, Flyway V1-V16, 전용 역할, TLS SAN과 Worker 역할의 `PRODUCTION` 읽기 전용 status를 검증했다. 당시 작업 원장은 비어 있었다.
 - 같은 세션의 TLS DB에서 Spring Boot(`127.0.0.1:8387`)와 Next.js(`127.0.0.1:3087`)를 기동했다. 양쪽 HTTP 200, 목록 API의 10,337건, Chromium 156의 홈·상세 표시, 익명 개인 이미지 API 401을 확인했다. 브라우저의 비로컬 요청 13건은 전달 전에 차단했다. 스모크 앱 프로세스는 정리했고 DB는 유지했다. 권리 승인·업로드·소유자 실물 이미지 표시는 파일럿 단계다.
@@ -40,7 +40,7 @@
 | 7981 | 217 | `d20220202lcdzri230317024908.png` |
 | 7990 | 346 | `d202202046ijp6z083953635220.png` |
 
-## 격리 DB와 파일럿 계획 확정
+## 기존 Cloud 격리 DB와 계획 검증
 
 Cloud Linux에서 저장소 루트로 이동하고 Java 21 환경을 활성화한 뒤 실행한다. 기존 [격리 MySQL 구성](../../compose.auth-test.yaml)의 MySQL 8.4·loopback·tmpfs 방식을 사용한다. 아래 준비 스크립트에는 승인, enqueue, Worker 실행 단계가 없다.
 
@@ -128,7 +128,7 @@ catalogImageExecution --args="orphans <run-uuid>"
 
 ## 실제 실행 후 기록
 
-중단 전후 완료 키·자산 UUID·연결·세대와 시도 수를 대조한다. 강제 종료 테스트는 기존 격리 결과를 참고한다. 기존 인증 Chromium 구조로 격리 회원 두 명을 사용하고, `IMG03C_PRIVATE_IMAGES_ENABLED=true`인 Cloud Backend와 Frontend에서 검색 및 상세의 이미지 표시, 소유자만 GET 성공, 타 회원과 비회원 거부, `private, no-store`, 로그아웃 시 Blob 해제, 직접 R2 주소 미노출을 확인한다. 공개 링크와 `PUBLIC_WEB` 기록 증가량은 0이어야 한다.
+중단 전후 완료 키·자산 UUID·연결·세대와 시도 수를 대조한다. 강제 종료 테스트는 기존 격리 결과를 참고한다. 기존 인증 Chromium 구조로 격리 회원 두 명을 사용하고, `IMG03C_PRIVATE_IMAGES_ENABLED=true`인 OCI의 격리 Backend와 Frontend에서 검색 및 상세의 이미지 표시, 소유자만 GET 성공, 타 회원과 비회원 거부, `private, no-store`, 로그아웃 시 Blob 해제, 직접 R2 주소 미노출을 확인한다. 공개 링크와 `PUBLIC_WEB` 기록 증가량은 0이어야 한다.
 
 실행 시간, 성공·실패·원본 포맷, 원본·변환 크기 및 변환 시간, 실제 HTTP/SDK 재시도, RSS·heap·DB 작업 상태를 각각 기록한다. 현재 CLI의 `processed`와 DB 완료 행만으로 외부 HTTP 또는 SDK 재시도 수를 확정할 수 없다. 파일럿 전에 비밀값을 출력하지 않는 관측 방법을 확정하고, 계측이 없는 지표는 미측정으로 표시한다. 100·500·4,037건 시간과 보관량은 파일럿의 성공률·평균 크기·처리시간을 확보한 뒤 가정과 함께 계산한다.
 
