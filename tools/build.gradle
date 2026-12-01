@@ -101,3 +101,13 @@ tasks.register('catalogImageExecution', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'com.sakezuki.tools.migration.CatalogImageExecution'
 }
+
+tasks.register('r2RolePreflightClasspath') {
+    group = 'verification'
+    description = 'Builds the classpath for the separate R2 service role preflight process.'
+    dependsOn testClasses
+    def classpathFile = layout.buildDirectory.file('r2-role-preflight-classpath.txt')
+    doLast {
+        classpathFile.get().asFile.setText(sourceSets.test.runtimeClasspath.asPath, 'UTF-8')
+    }
+}
