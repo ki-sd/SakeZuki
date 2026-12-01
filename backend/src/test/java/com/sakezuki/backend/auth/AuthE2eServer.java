@@ -2,15 +2,18 @@ package com.sakezuki.backend.auth;
 
 import com.sakezuki.backend.BackendApplication;
 import com.sakezuki.backend.image.ImageStores;
+import com.sakezuki.imagecore.ImageFailure;
 import com.sakezuki.imagecore.ImageStorage;
 import com.sakezuki.imagecore.ImageTransform;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import java.io.IOException;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.boot.SpringApplication;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import java.security.SecureRandom;
 import java.util.Base64;
@@ -29,7 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** Test-only server: refuses every DB except the disposable localhost:3308 database. */
 public class AuthE2eServer {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException, ImageFailure {
         String url = System.getenv("AUTH_TEST_JDBC_URL");
         boolean ops = args.length == 1 && args[0].equals("--operational");
         if (ops) {
@@ -52,7 +55,8 @@ public class AuthE2eServer {
                 Map.entry("jwt.secret", Base64.getEncoder().encodeToString(key)),
                 Map.entry("jwt.access-token-expiration", ops ? "30m" : "2s"),
                 Map.entry("ugc.image-approval.enabled", ops ? System.getenv("OPS_WORKER") : "true"), Map.entry("ugc.image-approval.poll-ms", "250"),
-                Map.entry("logging.level.com.zaxxer.hikari", "INFO")
+                Map.entry("logging.level.com.zaxxer.hikari", "INFO"),
+                Map.entry("IMG03C_PRIVATE_IMAGES_ENABLED", Boolean.toString(!ops))
         ).forEach(System::setProperty);
         var application = ops
                 ? new SpringApplication(BackendApplication.class, StagingFixture.class, UgcOperationalProbe.Fixtures.class)
@@ -109,6 +113,9 @@ public class AuthE2eServer {
             Long admin = db.queryForObject("SELECT no FROM MEMBER WHERE email=?",Long.class,adminEmail);
             db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES(?,'ROLE_ADMIN')", admin);
         }
+        var fixtureDb = new JdbcTemplate(new DriverManagerDataSource(
+                url, System.getenv("AUTH_TEST_DB_USER"), System.getenv("AUTH_TEST_DB_PASSWORD")));
+        CatalogImageListFixture.seed(fixtureDb, context.getBean(ImageStores.class), no);
         System.out.println("AUTH_E2E_FOOD="+food);
         System.out.println("AUTH_E2E_READY");
     }
@@ -134,13 +141,18 @@ public class AuthE2eServer {
             String root = System.getenv("OPS_FIXTURE_DIR");
             boolean persistent = "8314".equals(System.getProperty("server.port"));
             var staging = persistent ? UgcOperationalProbe.store(java.nio.file.Path.of(root, "staging"), key -> false)
-                    : store(key -> false);
+                    : store(key -> false, false);
             var delivery = persistent ? UgcOperationalProbe.store(java.nio.file.Path.of(root, "delivery"), failure::contains)
-                    : store(failure::contains);
-            return area -> Optional.of(area == ImageStores.Area.STAGING ? staging : delivery);
+                    : store(failure::contains, true);
+            var privateDelivery = persistent ? delivery : store(key -> false, true);
+            return area -> Optional.of(switch (area) {
+                case STAGING -> staging;
+                case DELIVERY -> delivery;
+                case PRIVATE_DELIVERY -> privateDelivery;
+            });
         }
 
-        private static ImageStorage.Readable store(Predicate<ImageStorage.ObjectKey> failWrites) {
+        private static ImageStorage.Readable store(Predicate<ImageStorage.ObjectKey> failWrites, boolean delivery) {
             var objects = new ConcurrentHashMap<String, ImageStorage.Payload>();
             return new ImageStorage.Readable() {
                 @Override public boolean createIfAbsent(ObjectKey key, String mime, String hash, byte[] bytes) throws java.io.IOException {
@@ -154,6 +166,7 @@ public class AuthE2eServer {
                 }
 
                 @Override public Optional<Payload> readPayload(ObjectKey key,int max) throws java.io.IOException {
+                    if (delivery) CatalogImageListFixture.delay(key);
                     var value = objects.get(key.value());
                     if (value==null) return Optional.empty();
                     if (value.bytes().length>max) throw new ReadLimitExceeded();

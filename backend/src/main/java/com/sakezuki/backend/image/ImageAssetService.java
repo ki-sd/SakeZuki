@@ -341,7 +341,7 @@ public class ImageAssetService {
         }
     }
 
-    private static boolean definitiveDamage(Exception failure) {
+    static boolean definitiveDamage(Exception failure) {
         return failure instanceof ImageStorage.IntegrityMismatch || failure instanceof ImageStorage.ReadLimitExceeded
                 || failure instanceof ImageFailure imageFailure && (imageFailure.category() == ImageFailure.Category.INVALID_IMAGE
                 || imageFailure.category() == ImageFailure.Category.STORAGE_FAILED);

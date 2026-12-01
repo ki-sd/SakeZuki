@@ -77,6 +77,7 @@ tasks.register('catalogIntegrationTest', Test) {
                 !System.getenv('AUTH_TEST_DB_PASSWORD')) {
             throw new GradleException('Use scripts/test_auth_integration.py with its isolated MySQL database.')
         }
+        systemProperty 'catalog.integration.classpath', classpath.asPath
     }
 }
 
@@ -92,4 +93,11 @@ tasks.register('catalogImageDryRun', JavaExec) {
     description = 'Inventories a local MySQL clone and produces or verifies a read-only catalog image plan.'
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'com.sakezuki.tools.migration.CatalogImageDryRun'
+}
+
+tasks.register('catalogImageExecution', JavaExec) {
+    group = 'application'
+    description = 'Inspect or explicitly execute an approved personal Guide image migration.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.sakezuki.tools.migration.CatalogImageExecution'
 }

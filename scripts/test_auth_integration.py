@@ -131,9 +131,18 @@ def verify_test_reports(module, task, exit_code):
 def catalog_role_sql(compose, env, phase):
     template = (ROOT / "scripts/catalog-db-roles.sql").read_text(encoding="utf-8")
     bootstrap, table_grants = template.split("-- Table-specific grants (apply after Flyway).")
+    private_image_grants = (ROOT / "scripts/catalog-image-db-roles.sql").read_text(encoding="utf-8")
     if phase == "tables":
         statements = [table_grants.replace("__CATALOG_SCHEMA__", "sakezuki_auth_it"),
+                      private_image_grants.replace("__CATALOG_SCHEMA__", "sakezuki_auth_it"),
                       "ALTER USER 'catalog_it_migrator'@'%' ACCOUNT LOCK;"]
+        for role in ("approver", "migrator"):
+            password = secrets.token_urlsafe(32)
+            env[f"AUTH_TEST_IMAGE_{role.upper()}_PASSWORD"] = password
+            account = f"'catalog_it_image_{role}'@'%'"
+            statements.extend((f"CREATE USER {account} IDENTIFIED BY '{password}';",
+                               f"GRANT 'catalog_image_{role}' TO {account};",
+                               f"SET DEFAULT ROLE 'catalog_image_{role}' TO {account};"))
     else:
         _, schema_grants = bootstrap.split("-- Schema-wide grants (apply before Flyway).")
         statements = ["CREATE DATABASE sakezuki_roles_it;",
@@ -158,7 +167,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--keep-database", action="store_true", help="Keep only the isolated test container for further testing")
     parser.add_argument("--e2e", action="store_true", help="Also start isolated backend/frontend and run Chromium tests")
+    parser.add_argument("--e2e-grep", help="Playwright test title filter (requires --e2e)")
     args = parser.parse_args()
+    if args.e2e_grep and not args.e2e:
+        parser.error("--e2e-grep requires --e2e")
     env = os.environ.copy()
     env.update(AUTH_TEST_DB_PASSWORD=secrets.token_urlsafe(32), AUTH_TEST_DB_USER="auth_it",
                AUTH_TEST_JDBC_URL="jdbc:mysql://127.0.0.1:3308/sakezuki_auth_it?serverTimezone=UTC&characterEncoding=UTF-8")
@@ -239,8 +251,11 @@ def main():
         wait_http("http://localhost:3001/login", frontend)
         tsconfig_generated = tsconfig.read_bytes()
         wait_http("http://localhost:3001/account", frontend)
-        result = run_owned([npm, "run", "test:e2e"], cwd=ROOT / "frontend", env=env)
-        if result:
+        command = [npm, "run", "test:e2e"]
+        if args.e2e_grep:
+            command += ["--", "--grep", args.e2e_grep]
+        result = run_owned(command, cwd=ROOT / "frontend", env=env)
+        if result or args.e2e_grep:
             return result
         # The second fixture only receives a fresh login. A stale write must not affect its rows or quota.
         counts = subprocess.run(compose + ["exec", "-T", "mysql-auth-test", "sh", "-c",

@@ -64,3 +64,33 @@ test("detail placeholder failure does not restart image requests", async ({page}
     await expect(image).toHaveAttribute("src", fallback);
     expect(requests).toBe(1);
 });
+
+test("personal catalog media is fetched with a session and retired on logout", async ({page}) => {
+    test.setTimeout(60000);
+    const name = "개인 카탈로그 이미지";
+    const imageUrl = "/api/user/catalog-images/42/e25bb37c-421d-4283-b2cc-5caf4a23477d";
+    let requests = 0;
+    await page.route("**/api/sake/42", route => route.fulfill({json: {no: 42, nameJa: name, imageUrl}}));
+    await page.route("**" + imageUrl, async route => {
+        requests++;
+        expect((await route.request().headerValue("Authorization"))?.startsWith("Bearer ")).toBe(true);
+        await route.fulfill({contentType: "image/png", body: pixel});
+    });
+    await page.goto("/sake/42");
+    const image = page.getByRole("img", {name, exact: true});
+    await expect(image).toHaveAttribute("src", fallback);
+    expect(requests).toBe(0);
+    await page.goto("/login?returnTo=%2Fsake%2F42");
+    await page.getByLabel("이메일", {exact: true}).fill(process.env.AUTH_TEST_LOGIN_EMAIL!);
+    await page.getByLabel("비밀번호", {exact: true}).fill(process.env.AUTH_TEST_LOGIN_PASSWORD!);
+    await page.getByRole("button", {name: "이메일로 로그인"}).click();
+    await expect(page).toHaveURL("/sake/42");
+    await expect(image).toHaveAttribute("src", /^blob:/);
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+    // Development Strict Mode can cancel and restart the mounted effect before both requests settle.
+    const authenticatedRequests = requests;
+    expect(authenticatedRequests).toBeGreaterThan(0);
+    await page.getByRole("button", {name: "로그아웃", exact: true}).click();
+    await expect(image).toHaveAttribute("src", fallback);
+    expect(requests).toBe(authenticatedRequests);
+});

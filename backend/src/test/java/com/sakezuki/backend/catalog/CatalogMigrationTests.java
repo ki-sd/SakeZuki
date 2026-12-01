@@ -194,6 +194,39 @@ class CatalogMigrationTests {
         return db.queryForObject("SELECT COUNT(*) FROM " + table, Long.class);
     }
 
+    @Test
+    void v14ImageAndKeySurviveInstantV15AndV16Upgrade() {
+        flyway("14").migrate();
+        String uuid = "e25bb37c-421d-4283-b2cc-5caf4a23477d";
+        String hash = "a".repeat(64);
+        db.update("""
+                INSERT INTO IMAGE_ASSET(id,source_type,evidence_ref,original_mime,original_bytes,original_width,
+                  original_height,original_sha256,transformed_mime,transformed_bytes,transformed_width,
+                  transformed_height,transformed_sha256,transform_version)
+                VALUES(?,'ADMIN','fixture','image/png',128,8,8,?,'image/png',128,8,8,?,'image-v1')
+                """,uuid,hash,hash);
+        db.update("INSERT INTO IMAGE_OBJECT(asset_id,storage_area,object_key,object_version) VALUES(?,'STAGING',?,'image-v1')",
+                uuid,"asset/"+uuid+"/image-v1/"+hash+".png");
+        var asset = db.queryForList("SELECT * FROM IMAGE_ASSET");
+        var objects = db.queryForList("SELECT * FROM IMAGE_OBJECT");
+        var view = db.queryForObject("""
+                SELECT VIEW_DEFINITION FROM INFORMATION_SCHEMA.VIEWS
+                WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='PUBLIC_SAKE_IMAGE'
+                """, String.class);
+        assertEquals(1,flyway("15").migrate().migrationsExecuted);
+        flyway("15").validate();
+        assertEquals(asset, db.queryForList("SELECT * FROM IMAGE_ASSET"));
+        assertEquals(objects, db.queryForList("SELECT * FROM IMAGE_OBJECT"));
+        assertEquals(1,flyway("16").migrate().migrationsExecuted);
+        flyway("16").validate();
+        assertEquals(0, flyway("16").migrate().migrationsExecuted);
+        assertEquals(0, count("CATALOG_IMAGE_RUN"));
+        assertEquals(view, db.queryForObject("""
+                SELECT VIEW_DEFINITION FROM INFORMATION_SCHEMA.VIEWS
+                WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='PUBLIC_SAKE_IMAGE'
+                """, String.class));
+    }
+
     private Flyway flyway(String target) {
         return Flyway.configure().dataSource(ds).cleanDisabled(false).target(target).load();
     }

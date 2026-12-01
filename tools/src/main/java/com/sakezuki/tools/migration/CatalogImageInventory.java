@@ -22,10 +22,20 @@ final class CatalogImageInventory {
     // Read from one consistent SQL statement. Restrict the historical aggregate to the catalog links.
     static List<Row> read(Connection db) throws SQLException {
         if (!db.isReadOnly()) throw new IllegalArgumentException("read_only_connection_required");
+        return read(db, null);
+    }
+
+    static Row current(Connection db, long no) throws SQLException {
+        return read(db, no).stream().findFirst().orElse(null);
+    }
+
+    private static List<Row> read(Connection db, Long no) throws SQLException {
+        String historyFilter = no == null ? "" : "WHERE sake_no=?";
+        String sakeFilter = no == null ? "" : "WHERE s.no=?";
         try (var statement = db.prepareStatement("""
                 WITH history AS (
                     SELECT sake_no, COUNT(*) AS links, SUM(is_primary) AS primary_links
-                    FROM SAKE_IMAGE GROUP BY sake_no
+                    FROM SAKE_IMAGE %s GROUP BY sake_no
                 )
                 SELECT s.no, s.source_id, src.source_system, src.no AS source_row, src.review_status,
                        s.name_ja, s.brewery_no, b.name_ja AS brewery_name, s.brand_no, br.name_ja AS brand_name,
@@ -68,8 +78,13 @@ final class CatalogImageInventory {
                     SELECT MAX(event.id) FROM IMAGE_RIGHTS_EVENT event WHERE event.asset_id=si.asset_id
                 )
                 LEFT JOIN PUBLIC_SAKE_IMAGE p ON p.active_primary_sake=s.no
+                %s
                 ORDER BY s.no
-                """)) {
+                """.formatted(historyFilter, sakeFilter))) {
+            if (no != null) {
+                statement.setLong(1, no);
+                statement.setLong(2, no);
+            }
             statement.setQueryTimeout(30);
             try (var rows = statement.executeQuery()) {
                 var result = new ArrayList<Row>();

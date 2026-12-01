@@ -137,6 +137,7 @@ class ImageAssetRepository {
                 INSERT INTO SAKE_IMAGE (sake_no, asset_id, object_id, rights_event_id, is_primary)
                 SELECT :sake, asset_id, object_id, rights_event_id, TRUE
                 FROM IMAGE_DELIVERY_CANDIDATE WHERE asset_id = :asset
+                  AND NOT EXISTS (SELECT 1 FROM CATALOG_IMAGE_JOB j WHERE j.asset_id=:asset)
                   AND (:object IS NULL OR object_id = :object AND rights_event_id = :grant)
                 """).param("sake", sakeNo).param("asset", id.toString()).param("object", object).param("grant", grant).update();
         if (inserted != 1) throw new IllegalStateException("verified delivery object and current public grant required");
@@ -149,6 +150,28 @@ class ImageAssetRepository {
                 """).params(sakeNo, id.toString()).query((rs, row) -> new PublicImage(rs.getLong("link_id"), rs.getLong("object_id"), rs.getLong("attempt"),
                 rs.getString("object_key"), new ImageTransform.Info(rs.getString("mime"), rs.getInt("byte_length"),
                 rs.getInt("width"), rs.getInt("height"), rs.getString("sha256")))).optional();
+    }
+
+    Optional<PublicImage> privateImage(long sakeNo, UUID id, long owner) {
+        return sql.sql("""
+                SELECT j.sake_no,o.id,o.attempt,o.object_key,a.transformed_mime,a.transformed_bytes,
+                       a.transformed_width,a.transformed_height,a.transformed_sha256
+                FROM CATALOG_IMAGE_JOB j
+                JOIN CATALOG_IMAGE_RUN r ON r.id=j.run_id AND r.use_scope='PERSONAL'
+                JOIN MEMBER m ON m.no=r.owner_no AND m.status='ACTIVE'
+                JOIN IMAGE_ASSET a ON a.id=j.asset_id AND a.source_type='SAKE_GUIDE'
+                JOIN IMAGE_OBJECT o ON o.asset_id=a.id AND o.id=j.delivery_id AND o.storage_area='DELIVERY'
+                WHERE j.active_sake=? AND j.asset_id=? AND r.owner_no=? AND r.state<>'REVOKED'
+                  AND j.state='SUCCEEDED' AND o.storage_state='VERIFIED'
+                  AND o.stored_bytes=a.transformed_bytes AND o.stored_sha256=a.transformed_sha256
+                  AND o.object_version=a.transform_version
+                  AND o.object_key=CONCAT('asset/',a.id,'/',a.transform_version,'/',a.transformed_sha256,
+                                          IF(a.transformed_mime='image/png','.png','.jpg'))
+                  AND NOT EXISTS (SELECT 1 FROM SAKE_IMAGE h WHERE h.sake_no=j.sake_no AND h.is_primary=TRUE)
+                  AND NOT EXISTS (SELECT 1 FROM IMAGE_RIGHTS_EVENT h WHERE h.asset_id=a.id
+                                  AND h.decision IN ('DENIED','REVOKED'))
+                """).params(sakeNo, id.toString(), owner).query((rs, row) -> new PublicImage(rs.getLong(1), rs.getLong(2),
+                rs.getLong(3), rs.getString(4), media(rs, "transformed_"))).optional();
     }
 
     private static ImageTransform.Info media(ResultSet rs, String prefix) throws SQLException {

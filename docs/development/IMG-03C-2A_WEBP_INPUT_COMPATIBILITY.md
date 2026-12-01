@@ -64,3 +64,7 @@ WebP에서 투명 픽셀이 없으면 JPEG 0.95, 있으면 배경 합성 없이 
 로컬에서는 Tools의 `bash ./gradlew --no-daemon :image-core:cleanTest cleanTest test`, Backend의 `bootJar`, `python3 scripts/test_auth_integration.py --e2e`로 검증한다. 독립 QA는 RIFF 경계·알파·메타데이터, 단일 인코딩과 품질 표본, Retry-After 및 권리별 fallback, V10 ENUM 거부, UGC 유효 WebP 415, nested bootJar에서의 정적 WebP 디코딩을 집중 재현한다. 운영 ARM64 및 실제 R2 실기는 별도 승인 이후에 진행한다.
 
 로컬 JVM 보고서에서 image-core 23, Tools 단위 105·MySQL 31, Backend 단위 28·MySQL 153개를 직접 확인했다. 합계 340개가 통과했고 실패·오류·스킵은 0이다. 실제 multipart 유효 WebP는 415이며 같은 회원의 PNG는 성공했다. 이전 반사 위조 테스트는 변환 버전 필드가 생성자에 추가돼 테스트 시그니처를 갱신했으며 위조 저장 거부 단언은 유지했다. Next.js production build, Frontend 단위 40, TypeScript, lint(기존 경고 3개), npm audit가 통과했다. headless JVM에서 Backend `bootJar`의 Spring Boot PropertiesLauncher를 통해 내장 `imageio-webp-3.15.3.jar`를 로드하고 합성 VP8을 JPEG, VP8X alpha를 PNG로 변환했다. Chromium과 동일 SHA 검증은 PR의 실행 결과를 참조한다.
+
+## IMG-03C-2B 실행 경계
+
+V15 원본 WebP MIME 확장 및 V16 개인 이용 실행·작업 모델을 적용한다. 사용자의 실행 승인과 제3자 공개 권리를 분리하고, 실제 외부 요청·개발 R2 실기는 별도 단계로 진행한다. [IMG-03C-2B 개인 실행기](IMG-03C-2B_CATALOG_IMAGE_EXECUTION.md)

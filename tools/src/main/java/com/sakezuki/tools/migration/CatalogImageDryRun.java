@@ -67,7 +67,7 @@ public final class CatalogImageDryRun {
         }
     }
 
-    private static <T> T read(String path, Class<T> type) throws IOException {
+    static <T> T read(String path, Class<T> type) throws IOException {
         try (var stream = Files.newInputStream(Path.of(path))) {
             var bytes = stream.readNBytes(MAX_INPUT_BYTES + 1);
             if (bytes.length > MAX_INPUT_BYTES) throw new IllegalArgumentException("plan_input_too_large");

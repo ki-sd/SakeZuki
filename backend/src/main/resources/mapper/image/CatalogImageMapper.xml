@@ -9,21 +9,35 @@
         (SELECT p.image_url FROM PUBLIC_SAKE_IMAGE p WHERE p.active_primary_sake = s.no)
     </sql>
 
+    <sql id="hasPrivateHistory">
+        EXISTS (SELECT 1 FROM CATALOG_IMAGE_JOB j WHERE j.active_sake=s.no AND j.state='SUCCEEDED')
+    </sql>
+
+    <sql id="privateUrl">
+        (SELECT CONCAT('/api/user/catalog-images/',j.sake_no,'/',j.asset_id)
+         FROM CATALOG_IMAGE_JOB j
+         WHERE j.active_sake=s.no AND j.state='SUCCEEDED')
+    </sql>
+
     <!-- Use the driving SAKE row. The public lookup runs only for rows with management history. -->
     <sql id="catalogUrl">
-        CASE WHEN NOT EXISTS (SELECT 1 FROM SAKE_IMAGE) THEN s.image_url
+        CASE WHEN NOT EXISTS (SELECT 1 FROM SAKE_IMAGE)
+               AND NOT EXISTS (SELECT 1 FROM CATALOG_IMAGE_JOB WHERE state='SUCCEEDED') THEN s.image_url
              WHEN <include refid="com.sakezuki.backend.image.CatalogImageMapper.hasHistory"/>
              THEN <include refid="com.sakezuki.backend.image.CatalogImageMapper.publicUrl"/>
+             WHEN <include refid="com.sakezuki.backend.image.CatalogImageMapper.hasPrivateHistory"/>
+             THEN <include refid="com.sakezuki.backend.image.CatalogImageMapper.privateUrl"/>
              ELSE s.image_url END
     </sql>
 
     <select id="managedImages" resultType="com.sakezuki.backend.image.CatalogImageMapper$ManagedImage">
-        SELECT s.no AS sakeNo, <include refid="com.sakezuki.backend.image.CatalogImageMapper.publicUrl"/> AS imageUrl
+        SELECT s.no AS sakeNo, <include refid="com.sakezuki.backend.image.CatalogImageMapper.catalogUrl"/> AS imageUrl
         FROM SAKE s
         WHERE s.no IN
         <foreach collection="numbers" item="number" open="(" separator="," close=")">
             #{number}
         </foreach>
-        AND <include refid="com.sakezuki.backend.image.CatalogImageMapper.hasHistory"/>
+        AND (<include refid="com.sakezuki.backend.image.CatalogImageMapper.hasHistory"/>
+             OR <include refid="com.sakezuki.backend.image.CatalogImageMapper.hasPrivateHistory"/>)
     </select>
 </mapper>

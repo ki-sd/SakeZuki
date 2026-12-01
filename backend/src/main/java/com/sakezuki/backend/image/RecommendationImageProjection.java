@@ -36,7 +36,9 @@ public class RecommendationImageProjection {
         boolean changed = false;
         for (var sake : sakes) {
             long no = sake.path("no").longValue();
-            if (managed.containsKey(no) || sake.path("imageUrl").asString("").startsWith("/api/images/sakes/")) {
+            String oldUrl = sake.path("imageUrl").asString("");
+            if (managed.containsKey(no) || oldUrl.startsWith("/api/images/sakes/")
+                    || oldUrl.startsWith("/api/user/catalog-images/")) {
                 sake.put("imageUrl", managed.get(no));
                 changed = true;
             }

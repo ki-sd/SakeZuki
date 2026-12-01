@@ -57,6 +57,29 @@ public final class SecureImageDownload {
     private final Clock clock;
     private final Sleeper sleeper;
 
+    public static SecureImageDownload direct(Set<String> allowedHosts, Clock clock, Duration interval) {
+        if (interval.isNegative() || interval.compareTo(Duration.ofSeconds(30)) > 0)
+            throw new IllegalArgumentException("invalid_download_interval");
+        return new SecureImageDownload(allowedHosts, host -> List.of(InetAddress.getAllByName(host)),
+                new Transport() {
+                    private long last;
+                    private boolean started;
+
+                    public synchronized Response get(URI uri, InetAddress address) throws IOException {
+                        try {
+                            long wait = interval.toNanos() - (System.nanoTime() - last);
+                            if (started && wait > 0) Thread.sleep(Duration.ofNanos(wait));
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                            throw new IOException("download interrupted");
+                        }
+                        last = System.nanoTime();
+                        started = true;
+                        return pinnedGet(uri, address);
+                    }
+                }, clock, Thread::sleep);
+    }
+
     public static SecureImageDownload direct(Set<String> allowedHosts, Clock clock) {
         return new SecureImageDownload(allowedHosts, host -> List.of(InetAddress.getAllByName(host)),
                 SecureImageDownload::pinnedGet, clock, Thread::sleep);
@@ -71,6 +94,11 @@ public final class SecureImageDownload {
     }
 
     Download download(URI original, Set<URI> permittedUrls, boolean guideInput) throws ImagePipeline.Failure, ImageFailure {
+        return download(original, permittedUrls, guideInput, () -> true);
+    }
+
+    Download download(URI original, Set<URI> permittedUrls, boolean guideInput,
+                      java.util.function.BooleanSupplier admitted) throws ImagePipeline.Failure, ImageFailure {
         Duration delay = Duration.ZERO;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             if (!delay.isZero()) {
@@ -82,7 +110,7 @@ public final class SecureImageDownload {
                 }
             }
             try {
-                Step result = follow(original, permittedUrls, guideInput);
+                Step result = follow(original, permittedUrls, guideInput, admitted);
                 if (result.download() != null) {
                     return result.download();
                 }
@@ -103,9 +131,11 @@ public final class SecureImageDownload {
         throw new IllegalStateException("download attempt budget exhausted");
     }
 
-    private Step follow(URI original, Set<URI> permittedUrls, boolean guideInput) throws ImagePipeline.Failure, ImageFailure, IOException {
+    private Step follow(URI original, Set<URI> permittedUrls, boolean guideInput,
+                        java.util.function.BooleanSupplier admitted) throws ImagePipeline.Failure, ImageFailure, IOException {
         URI current = original;
         for (int hops = 0; hops <= MAX_REDIRECTS; hops++) {
+            if (!admitted.getAsBoolean()) throw new ImagePipeline.Failure(APPROVAL_PENDING, "execution_fence_lost");
             String host = requireHost(current);
             if (!permittedUrls.contains(current)) {
                 throw new ImagePipeline.Failure(RIGHTS_UNCONFIRMED, "redirect_url_outside_reviewed_grant");
@@ -151,6 +181,9 @@ public final class SecureImageDownload {
         if (status == 404 || status == 410) {
             throw new ImagePipeline.Failure(IMAGE_ABSENT, "source_http_" + status);
         }
+        if (guideInput && (status == 401 || status == 403)) {
+            throw new ImagePipeline.Failure(ACCESS_RESTRICTED, "source_http_" + status);
+        }
         if (status != 200) {
             throw new ImagePipeline.Failure(DOWNLOAD_FAILED, "source_http_" + status);
         }
@@ -158,8 +191,20 @@ public final class SecureImageDownload {
         if (encoding != null && !"identity".equalsIgnoreCase(encoding)) {
             throw new ImagePipeline.Failure(INVALID_IMAGE, "encoded_http_body");
         }
-        String contentType = guideInput ? ImageTransform.requireExternalMime(response.header("Content-Type"))
-                : ImageTransform.requireMime(response.header("Content-Type"));
+        String declared = response.header("Content-Type");
+        if (guideInput && declared != null && (declared.split(";", 2)[0].strip().equalsIgnoreCase("text/html")
+                || declared.split(";", 2)[0].strip().equalsIgnoreCase("application/xhtml+xml")))
+            throw new ImagePipeline.Failure(ACCESS_RESTRICTED, "source_html");
+        String contentType;
+        if (guideInput) {
+            try {
+                contentType = ImageTransform.requireExternalMime(declared);
+            } catch (ImageFailure unsupported) {
+                throw new ImagePipeline.Failure(ACCESS_RESTRICTED, "source_non_image_content_type");
+            }
+        } else {
+            contentType = ImageTransform.requireMime(declared);
+        }
         long advertised = contentLength(response.header("Content-Length"));
         if (advertised > ImageTransform.MAX_BYTES) {
             throw new ImagePipeline.Failure(INVALID_IMAGE, "download_byte_limit");
@@ -171,7 +216,20 @@ public final class SecureImageDownload {
         if (advertised >= 0 && bytes.length != advertised) {
             throw new IOException("incomplete HTTP body");
         }
+        if (guideInput && looksLikeMarkup(bytes))
+            throw new ImagePipeline.Failure(ACCESS_RESTRICTED, "source_html_or_markup");
         return new Step(null, new Download(contentType, bytes, current), null);
+    }
+
+    private static boolean looksLikeMarkup(byte[] bytes) {
+        int start = bytes.length >= 3 && bytes[0] == (byte) 0xef && bytes[1] == (byte) 0xbb
+                && bytes[2] == (byte) 0xbf ? 3 : 0;
+        for (; start < bytes.length; start++) {
+            byte value = bytes[start];
+            if (value != ' ' && value != '\t' && value != '\r' && value != '\n')
+                return value == '<';
+        }
+        return false;
     }
 
     private static long contentLength(String value) throws IOException {
