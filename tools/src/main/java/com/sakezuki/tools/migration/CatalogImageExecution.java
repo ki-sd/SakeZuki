@@ -39,7 +39,7 @@ public final class CatalogImageExecution {
                     + " approved_candidates=" + plan.verify().size() + " run=" + plan.envelope().plan().runId());
             return;
         }
-        boolean approval = Set.of("approve", "pause", "resume", "cancel", "revoke").contains(action);
+        boolean approval = Set.of("approve", "pause", "resume", "cancel", "revoke", "pilot-approver-check").contains(action);
         String requiredRole = approval ? "catalog_image_approver" : "catalog_image_migrator";
         var mode = CatalogImageJobs.Mode.valueOf(setting("IMG03C_EXECUTION_MODE"));
         var source = makeSource(approval ? "IMG03C_APPROVER_" : "IMG03C_WORKER_", mode);
@@ -69,6 +69,16 @@ public final class CatalogImageExecution {
                 requireLength(args, 2);
                 System.out.println(CatalogImagePlan.JSON.writeValueAsString(jobs.status(UUID.fromString(args[1]))));
             }
+            case "pilot-approver-check" -> requireLength(args, 1);
+            case "pilot-plan-check" -> {
+                requireLength(args, 3);
+                jobs.checkCurrent(plan(args[1], args[2]));
+            }
+            case "pilot-report" -> {
+                requireLength(args, 2);
+                System.out.println(CatalogImagePlan.JSON.writeValueAsString(
+                        CatalogImagePilotReport.read(source, UUID.fromString(args[1]))));
+            }
             case "retryable", "orphans" -> {
                 requireLength(args, 2);
                 jobs.report(UUID.fromString(args[1]), "orphans".equals(action), item ->
@@ -96,19 +106,21 @@ public final class CatalogImageExecution {
         var clock = Clock.systemUTC();
         long minGap = Long.parseLong(System.getenv().getOrDefault("IMG03C_MIN_INTERVAL_MS", "1500"));
         if (minGap < 500 || minGap > 30_000) throw new IllegalArgumentException("invalid_request_interval");
-        var download = SecureImageDownload.direct(Set.of("sake-guide.com"), clock, Duration.ofMillis(minGap));
-        try (var staging = storage(stage); var delivery = storage(privateDelivery)) {
+        var metrics = "true".equals(System.getenv("IMG03C_PILOT_REPORT")) ? new CatalogImagePilotMetrics() : null;
+        var download = SecureImageDownload.direct(Set.of("sake-guide.com"), clock, Duration.ofMillis(minGap),
+                metrics == null ? () -> {} : metrics::originAttempt);
+        try (var staging = storage(stage, metrics); var delivery = storage(privateDelivery, metrics)) {
             var worker = new CatalogImageWorker(jobs, staging, delivery, (job, allowed) ->
-                    ImagePipeline.preparePersonal(download, job.target().urls(), job.run().fallback(), allowed));
+                    ImagePipeline.preparePersonal(download, job.target().urls(), job.run().fallback(), allowed), metrics);
             System.out.println("processed=" + worker.execute(id, mode, limit));
             System.out.println(CatalogImagePlan.JSON.writeValueAsString(jobs.status(id)));
         }
     }
 
-    private static R2ImageStorage storage(String prefix) {
+    private static R2ImageStorage storage(String prefix, CatalogImagePilotMetrics metrics) {
         return R2ImageStorage.connect(setting(prefix + "ENDPOINT"), setting(prefix + "BUCKET"),
                 System.getenv().getOrDefault(prefix + "REGION", "auto"), setting(prefix + "ACCESS_KEY_ID"),
-                setting(prefix + "SECRET_ACCESS_KEY"), null);
+                setting(prefix + "SECRET_ACCESS_KEY"), metrics);
     }
 
     private static MysqlDataSource makeSource(String prefix, CatalogImageJobs.Mode mode) throws Exception {

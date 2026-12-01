@@ -123,12 +123,16 @@ def failure_category(output, code, public_build=False):
 
 
 def run(args, *, env=None, cwd=ROOT, input_text=None, expected_error=None, timeout=240,
-        command=None, public_build=False):
+        command=None, public_build=False, observe_stdout=None):
     kind = command or Path(args[0]).name
     try:
         result = subprocess.run(args, cwd=cwd, env=env, input=input_text, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as failure:
+        if observe_stdout and failure.stdout:
+            observe_stdout(failure.stdout.decode(errors="replace"))
         raise RuntimeError(f"{kind}: timeout after {timeout}s") from None
+    if observe_stdout:
+        observe_stdout(result.stdout)
     if expected_error is not None:
         if result.returncode == 0 or expected_error not in result.stderr:
             category = failure_category(result.stderr, result.returncode, public_build)

@@ -58,6 +58,10 @@ public final class SecureImageDownload {
     private final Sleeper sleeper;
 
     public static SecureImageDownload direct(Set<String> allowedHosts, Clock clock, Duration interval) {
+        return direct(allowedHosts, clock, interval, () -> {});
+    }
+
+    public static SecureImageDownload direct(Set<String> allowedHosts, Clock clock, Duration interval, Runnable requestAttempt) {
         if (interval.isNegative() || interval.compareTo(Duration.ofSeconds(30)) > 0)
             throw new IllegalArgumentException("invalid_download_interval");
         return new SecureImageDownload(allowedHosts, host -> List.of(InetAddress.getAllByName(host)),
@@ -75,6 +79,7 @@ public final class SecureImageDownload {
                         }
                         last = System.nanoTime();
                         started = true;
+                        requestAttempt.run();
                         return pinnedGet(uri, address);
                     }
                 }, clock, Thread::sleep);

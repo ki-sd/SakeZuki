@@ -14,7 +14,7 @@
 
 - [IMG-03C-IT 역할별 R2 사전점검](IMG-03C_IT_R2_ROLE_PREFLIGHT.md)의 사용자 Windows 실행이 통과했다. GET 28회·PUT 17회·DELETE 6회, 8,139바이트 저장 및 이번 실행의 객체 6개 정리를 확인했다. [PR #31](https://github.com/ki-sd/SakeZuki/pull/31)에 깨끗한 체크아웃의 클래스패스 준비 수정과 검증 근거를 기록한다. 직접 공개 설정, 격리 DB 및 파일럿 실행 승인은 확인 대기다.
 
-[IMG-03C-IT 파일럿](IMG-03C_IT_REAL_CATALOG_PILOT.md)의 Cloud 검증을 재사용한다. [OCI 런북](IMG-03C_IT_OCI_PREFLIGHT.md)에 사용자의 A1 자원·직접 DNS/TLS 실측과 Java 21 컨테이너·영속 MySQL 구성 절차를 기록했다. OCI ARM64의 첫 setup은 이미지의 0750 홈 디렉터리와 실제 실행 UID 불일치로 실패했다. 고정 컨테이너 마운트 경로를 적용한 뒤 기존 볼륨에서 복구 명령을 실행한다. 원본 이용 허가는 사용자가 받았으며 실제 이미지 실행 승인은 별도다.
+[IMG-03C-IT 파일럿](IMG-03C_IT_REAL_CATALOG_PILOT.md)의 OCI ARM64 SETUP 및 독립 VERIFY는 사용자 실측 PASS다. 기존 DB·계획·UUID를 보존한다. [20건 실행 런북](IMG-03C_IT_OCI_PREFLIGHT.md#검증된-oci-20건-실행)은 preflight, 승인·enqueue, 5건·15건 배치를 구분한다. 실제 이관은 사용자가 OCI에서 명시적으로 실행한다.
 
 ## 중단 시 체크포인트
 

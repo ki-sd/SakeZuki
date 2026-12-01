@@ -4,7 +4,7 @@
 
 ## 현재 상태
 
-**Cloud 개발·검증 완료 · OCI 사전점검 완료 · ARM64 마운트 수정 후 재실행 대기.** 직접 DNS와 IP 고정 경로, 관리형 프록시의 동등한 rebinding 방어, SigV4 시크릿 주입 및 임시 DB 지속성 제약을 근거로 Cloud 전용 호환 기능 개발을 종료한다. OCI A1의 자원 및 직접 HTTPS 사전점검은 사용자 실측으로 확인했으며 Cloud 검증은 아래에 보존한다. 기존 20건 계획 파일의 SHA-256은 앞선 작업에서 일치했다. 사용자가 원본 이미지 이용 허가를 받았다고 확인했다. Codex는 증빙을 직접 검토하지 않았다. 파일럿 실행 승인은 별도다. [OCI 사전점검과 실행 구조](IMG-03C_IT_OCI_PREFLIGHT.md)
+**Cloud 개발·검증 완료 · OCI ARM64 SETUP 및 독립 VERIFY PASS (사용자 실측) · 실제 이관 대기.** 직접 DNS와 IP 고정 경로, 관리형 프록시의 동등한 rebinding 방어, SigV4 시크릿 주입 및 임시 DB 지속성 제약을 근거로 Cloud 전용 호환 기능 개발을 종료한다. OCI A1의 자원 및 직접 HTTPS 사전점검은 사용자 실측으로 확인했으며 Cloud 검증은 아래에 보존한다. 기존 20건 계획 파일의 SHA-256은 앞선 작업에서 일치했다. 사용자가 원본 이미지 이용 허가를 받았다고 확인했다. Codex는 증빙을 직접 검토하지 않았다. 파일럿 실행 승인은 별도다. [OCI 사전점검과 실행 구조](IMG-03C_IT_OCI_PREFLIGHT.md)
 
 - 이전 준비에서 MySQL 8.4.13, Flyway V1-V16, 전용 역할, TLS SAN과 Worker 역할의 `PRODUCTION` 읽기 전용 status를 검증했다. 당시 작업 원장은 비어 있었다.
 - 같은 세션의 TLS DB에서 Spring Boot(`127.0.0.1:8387`)와 Next.js(`127.0.0.1:3087`)를 기동했다. 양쪽 HTTP 200, 목록 API의 10,337건, Chromium 156의 홈·상세 표시, 익명 개인 이미지 API 401을 확인했다. 브라우저의 비로컬 요청 13건은 전달 전에 차단했다. 스모크 앱 프로세스는 정리했고 DB는 유지했다. 권리 승인·업로드·소유자 실물 이미지 표시는 파일럿 단계다.
@@ -104,7 +104,7 @@ R2의 AWS SDK v2 `UrlConnectionHttpClient`는 이전 로컬 합성 프록시에�
 
 현재 도메인 설정은 유지한다. 실행 전 원본 보안 조건과 R2 서명용 비밀 주입 경로를 모두 확인하고, 사용자 별도 실행 승인 전에 격리 DB와 계획을 검증한다. DB 재생성 시 새 실행 UUID·계획 SHA·파일 SHA 및 기존 20건 범위 SHA를 검증한다.
 
-## 실행 승인 범위 제안
+## 실행 승인 범위
 
 - 대상은 상기 범위에서 실제 DB 계획에 적격한 최대 20건이다. 권리·접근 근거, 계획 SHA·범위 SHA, 격리 DB TLS 실측, 테스트 소유자 PK와 정리 절차를 확인한 다음 사용자에게 실행 승인을 받는다.
 - Worker는 `sakezuki-images-staging` RW와 `sakezuki-images-private-delivery` RW를 사용한다. `IMAGE_DELIVERY_R2_BUCKET=sakezuki-images-delivery`는 Worker에서 역할 구분에만 쓴다. Backend 프로세스는 PRIVATE_DELIVERY RO를 별도로 사용한다. 키는 플랫폼이 지원하는 프로세스별 Secret 주입 경로로 전달한다. 기존 R2 권한 스모크는 재실행 대상에서 제외한다.
@@ -112,7 +112,7 @@ R2의 AWS SDK v2 `UrlConnectionHttpClient`는 이전 로컬 합성 프록시에�
 - 정상 신규 저장 20건의 Worker 논리 요청 예상치는 GET 100·PUT 40이다(STAGING 3 GET·1 PUT, PRIVATE_DELIVERY 2 GET·1 PUT씩). UI 확인과 정리 GET, SDK 재시도는 별도 집계한다. 두 버킷 각 최대 20개 키에 `asset/{uuid}/{transformVersion}/{sha256}.{jpg|png}`를 사용한다. 키는 enqueue의 고정 자산 UUID와 변환 SHA가 확정된 뒤 매니페스트에 넣는다.
 - 종료 정책은 **격리 파일럿 객체 정리**를 제안한다. UI 확인 후 격리 연결을 철회하고 증거를 보존한다. 파일럿에서 생성·검증한 정확한 키만 DB 참조와 매니페스트를 대조해 각 RW 권한으로 삭제하고 미존재 GET을 확인한다. 정상 20건이면 최대 DELETE 40회와 삭제 전·후 검증 GET 최대 80회다. 다른 실행의 객체, 불명확한 성공 여부, 참조가 남은 객체는 정리 실패 목록과 함께 보류한다. 운영 DB 재연결은 별도 승인과 정합성 재검증이 필요하다.
 
-승인 후 사용하는 기존 CLI 순서는 아래와 같다. `PRODUCTION` 모드와 `production-private` 확인값은 역할 버킷 사용과 TLS 검증을 위한 실행 계약이다. 대상 DB는 격리 DB로 유지한다. 승인·제어 명령은 승인자 환경에서, enqueue·실행·상태 조회는 Worker DB 환경에서 수행한다. `status`와 `retryable`을 배치 사이에 확인한다.
+OCI 운영자는 [전용 파일럿 실행 도구](IMG-03C_IT_OCI_PREFLIGHT.md#검증된-oci-20건-실행)를 사용한다. 아래 CLI는 도구가 사용하는 기반 계약이다. `PRODUCTION` 모드와 `production-private` 확인값은 역할 버킷 사용과 TLS 검증을 위한 실행 계약이다. 대상 DB는 격리 DB로 유지한다. 승인·제어 명령은 승인자 환경에서, enqueue·실행·상태 조회는 Worker DB 환경에서 수행한다. `status`와 `retryable`을 배치 사이에 확인한다.
 
 ```text
 catalogImageExecution --args="approve '<plan>' <scope> <owner-no> 20 allow-fallback"

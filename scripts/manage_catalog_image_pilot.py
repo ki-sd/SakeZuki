@@ -75,7 +75,7 @@ class Pilot:
             if owners != [self.owner] * len(ids):
                 raise RuntimeError("Pilot project contains resources owned by a different state directory")
 
-    def jvm_run(self, args, *, cwd=CONTAINER_REPO, env=None, expected_error=None, service="pilot-java"):
+    def jvm_run(self, args, *, cwd=CONTAINER_REPO, env=None, expected_error=None, service="pilot-java", observe_stdout=None):
         # Values go to the exec process via stdin. Compose and Docker exec arguments carry no secrets.
         gradle = args[:2] == ["bash", "./gradlew"]
         if gradle:
@@ -89,7 +89,7 @@ class Pilot:
              'set -e; unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy; '
              'source /dev/stdin; exec "$@"', "pilot", *args],
             input_text=exports, expected_error=expected_error, timeout=900,
-            command="Gradle" if gradle else "Java container command", public_build=gradle,
+            command="Gradle" if gradle else "Java container command", public_build=gradle, observe_stdout=observe_stdout,
         )
 
     def inventory_run(self, args, cwd, env):
@@ -266,16 +266,16 @@ class Pilot:
 
     def status(self):
         self.assert_owner()
-        print(self.compose_run(["--profile", "worker", "--profile", "inventory", "ps", "-a"]))
+        print(self.compose_run(["--profile", "worker", "--profile", "inventory", "--profile", "approver", "ps", "-a"]))
         if (self.state / "setup-ready").is_file():
             print((self.state / "evidence.txt").read_text().strip())
 
     def stop(self):
-        self.stop_services("pilot-worker", "pilot-inventory", "pilot-java", "pilot-db")
+        self.stop_services("pilot-worker", "pilot-approver", "pilot-inventory", "pilot-java", "pilot-db")
 
     def stop_services(self, *services):
         self.assert_owner()
-        profiles = ["--profile", "worker", "--profile", "inventory"]
+        profiles = ["--profile", "worker", "--profile", "inventory", "--profile", "approver"]
         existing = set(self.compose_run(profiles + ["ps", "-a", "--services"]).splitlines())
         targets = [service for service in services if service in existing]
         if targets:
@@ -284,11 +284,14 @@ class Pilot:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "setup", "recover", "verify", "status", "stop"))
+    parser.add_argument("action", choices=("check", "setup", "recover", "verify", "status", "stop", "pilot"))
     parser.add_argument("state", type=Path)
+    parser.add_argument("operation", nargs="?", choices=("preflight", "register", "first", "remaining", "pause", "resume", "report"))
     parser.add_argument("--port", type=int, default=3387)
     parser.add_argument("--sudo", action="store_true", help="Use sudo -n for the local Docker socket only")
     options = parser.parse_args()
+    if (options.action == "pilot") != (options.operation is not None):
+        parser.error("pilot requires an operation and other commands take none")
     os.umask(0o077)
     state = options.state.resolve()
     if not all(re.fullmatch(r"/[A-Za-z0-9_./-]+", str(path)) for path in (state, ROOT)):
@@ -316,7 +319,11 @@ def main():
             lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
             with os.fdopen(lock_fd, "w") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                getattr(pilot, options.action)()
+                if options.action == "pilot":
+                    from catalog_image_pilot_run import execute
+                    execute(pilot, options.operation)
+                else:
+                    getattr(pilot, options.action)()
 
 
 if __name__ == "__main__":

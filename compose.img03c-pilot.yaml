@@ -89,6 +89,25 @@ services:
         bind:
           create_host_path: false
 
+  pilot-approver:
+    <<: *pilot-java
+    profiles: ["approver"]
+    mem_limit: 768m
+    memswap_limit: 768m
+    volumes:
+      - <<: *checkout
+        read_only: true
+      - <<: *gradle
+        read_only: true
+      - <<: *bootstrap
+        read_only: true
+      - type: bind
+        source: ${PILOT_STATE:?}/pilot-approver.env
+        target: /workspace/credentials/approver.env
+        read_only: true
+        bind:
+          create_host_path: false
+
   pilot-inventory:
     <<: *pilot-java
     profiles: ["inventory"]

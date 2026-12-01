@@ -63,6 +63,8 @@ class CatalogImageWorkerMySqlTest {
         verifyAndEnqueueWithCli(fixture, plan, owner, id);
         assertEquals(0, work.enqueue(plan, DEVELOPMENT));
         assertEquals(Map.of("PENDING:", 4037L), work.status(id));
+        var initialReport = CatalogImagePilotReport.read(db("migrator"), id);
+        assertEquals(4037, ((List<?>) initialReport.get("objects")).size());
         assertThrows(IllegalStateException.class, () ->
                 work.enqueue(new CatalogExecutionPlan(plan.envelope(), plan.scope().subList(0, 4036)), DEVELOPMENT));
         var firstRow = plan.envelope().plan().items().getFirst().catalog();
@@ -106,13 +108,24 @@ class CatalogImageWorkerMySqlTest {
         assertThrows(CatalogImageJobs.LeaseLost.class, () -> work.verified(old, stored, "DELIVERY"));
         delivery.afterWrite = () -> {};
         var restarted = new CatalogImageWorker(new CatalogImageJobs(db("migrator")), stage, delivery,
-                (job, admitted) -> fail("verified staging should avoid a second download"));
+                (job, admitted) -> fail("verified staging should avoid a second download"),
+                new CatalogImagePilotMetrics());
         assertEquals(1, restarted.execute(id, DEVELOPMENT, 1));
         assertEquals(1L, work.status(id).get("SUCCEEDED:"));
         assertEquals(1, stage.writes);
         assertEquals(1, delivery.writes);
         assertTrue(stored.key().value().contains("/image-v2/"));
         assertTrue(stored.key().value().endsWith(".png"));
+        var report = CatalogImagePlan.JSON.valueToTree(CatalogImagePilotReport.read(db("migrator"), id));
+        int objects = 0;
+        for (var row : report.path("objects")) {
+            if (!old.asset().toString().equals(row.path("asset_id").asText())) continue;
+            assertEquals(stored.key().value(), row.path("object_key").asText());
+            assertEquals("VERIFIED", row.path("storage_state").asText());
+            assertEquals(stored.media().sha256(), row.path("stored_sha256").asText());
+            objects++;
+        }
+        assertEquals(2, objects);
         try (var connection = admin.getConnection(); var statement = connection.prepareStatement("""
                 SELECT original_mime,original_sha256,transformed_mime,
                        (SELECT COUNT(*) FROM IMAGE_RIGHTS_EVENT WHERE asset_id=a.id) AS rights,
@@ -159,9 +172,13 @@ class CatalogImageWorkerMySqlTest {
         assertEquals(java.util.List.of(changedDuringIo.get().asset()),
                 orphans.stream().map(CatalogImageJobs.Orphan::asset).toList());
 
+        var pilotDenied = new CatalogImageWorker(work, stage, delivery, (job, admitted) ->
+                new ImagePipeline.PersonalPreparation(null, ImagePipeline.Status.ACCESS_RESTRICTED, "source_html", null),
+                new CatalogImagePilotMetrics());
+        assertEquals(1, pilotDenied.execute(id, DEVELOPMENT, 10));
         var denied = new CatalogImageWorker(work, stage, delivery, (job, admitted) ->
                 new ImagePipeline.PersonalPreparation(null, ImagePipeline.Status.ACCESS_RESTRICTED, "source_html", null));
-        assertEquals(3, denied.execute(id, DEVELOPMENT, 10));
+        assertEquals(2, denied.execute(id, DEVELOPMENT, 10));
         assertEquals(3L, work.status(id).get("FAILED:SOURCE_HTML"));
         assertNull(work.claim(id, DEVELOPMENT, UUID.randomUUID()));
         approve.control(id, "resume");

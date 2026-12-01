@@ -89,7 +89,7 @@ tasks.register('catalogIntegrationTest', Test) {
 }
 
 tasks.register('ugcOperationalClasspath') {
-    dependsOn testClasses
+    dependsOn testClasses, configurations.testRuntimeClasspath
     doLast {
         layout.buildDirectory.file('ugc-operational-classpath.txt').get().asFile.text = sourceSets.test.runtimeClasspath.asPath
     }

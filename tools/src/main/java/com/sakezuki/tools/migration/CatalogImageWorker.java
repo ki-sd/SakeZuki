@@ -20,12 +20,19 @@ final class CatalogImageWorker {
     private final ImageStorage.Readable staging;
     private final ImageStorage.Readable delivery;
     private final Download download;
+    private final CatalogImagePilotMetrics metrics;
 
     CatalogImageWorker(CatalogImageJobs jobs, ImageStorage.Readable staging, ImageStorage.Readable delivery, Download download) {
+        this(jobs, staging, delivery, download, null);
+    }
+
+    CatalogImageWorker(CatalogImageJobs jobs, ImageStorage.Readable staging, ImageStorage.Readable delivery,
+                       Download download, CatalogImagePilotMetrics metrics) {
         this.jobs = jobs;
         this.staging = staging;
         this.delivery = delivery;
         this.download = download;
+        this.metrics = metrics;
     }
 
     int execute(UUID run, CatalogImageJobs.Mode mode, int limit) throws Exception {
@@ -35,10 +42,15 @@ final class CatalogImageWorker {
         int processed = 0;
         while (processed < limit && System.nanoTime() - start < Duration.ofMinutes(10).toNanos()
                 && !Thread.currentThread().isInterrupted()) {
-            var job = jobs.claim(run, mode, worker);
+            var job = jobs.claim(run, mode, worker, metrics != null);
             if (job == null) break;
             processed++;
-            if (!process(job)) break;
+            if (metrics != null) metrics.begin();
+            try {
+                if (!process(job)) break;
+            } finally {
+                if (metrics != null) metrics.finish(job);
+            }
         }
         return processed;
     }
@@ -61,16 +73,20 @@ final class CatalogImageWorker {
                     boolean retry = fetched.failure() == ImagePipeline.Status.DOWNLOAD_FAILED
                             || fetched.failure() == ImagePipeline.Status.TRANSFORM_FAILED;
                     recordFailure(job, fetched.reason(), retry, false, restricted || retry, fetched.retryAfter());
-                    return fetched.retryAfter() == null;
+                    return metrics == null && fetched.retryAfter() == null;
                 }
                 stored = jobs.intent(job, fetched.media());
                 if (!jobs.isLive(job)) return false;
-                VerifiedImageStorage.store(staging, stored.key(), fetched.media().output());
+                boolean created = VerifiedImageStorage.store(staging, stored.key(), fetched.media().output());
+                if (metrics != null) metrics.object(job, "STAGING", stored.key(), created);
                 copy = VerifiedImageStorage.readForCopy(staging, stored.key(), stored.media());
+            } else if (metrics != null) {
+                metrics.object(job, "STAGING", stored.key(), false);
             }
             jobs.verified(job, stored, "STAGING");
             if (!jobs.isLive(job)) return false;
-            VerifiedImageStorage.storeCopy(delivery, copy);
+            boolean created = VerifiedImageStorage.storeCopy(delivery, copy);
+            if (metrics != null) metrics.object(job, "PRIVATE_DELIVERY", stored.key(), created);
             jobs.verified(job, stored, "DELIVERY");
             jobs.complete(job, stored);
             return true;
@@ -85,7 +101,7 @@ final class CatalogImageWorker {
             recordFailure(job, "OBJECT_IO_FAILED", true, false, true, null);
         }
         // A DB error leaves the current lease to expire, keeping the object intent recoverable.
-        return true;
+        return metrics == null;
     }
 
     private boolean live(CatalogImageJobs.Job job) {

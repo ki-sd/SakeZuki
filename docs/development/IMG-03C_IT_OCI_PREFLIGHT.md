@@ -163,3 +163,43 @@ Gradle과 Flyway는 `/workspace/repo` 아래에서 실행한다. JVM은 컨테�
 Cloud amd64의 Temurin 21 컨테이너에서도 이미지의 `/home/ubuntu`가 1000:1000·0750인 상태로 실행 UID:GID 1001:1001을 지정했다. 호스트 마운트 원본도 1001:1001로 맞췄다. 기존 절대경로 접근 실패를 재현했고, 고정 경로에서는 실행 UID가 checkout·Gradle 캐시·bootstrap에 실제로 파일을 쓸 수 있었다. Worker는 역할 파일을 읽었으며 checkout·캐시·bootstrap 쓰기는 차단됐다. 같은 UID의 빈 캐시에서 실제 Wrapper 다운로드 단계까지 도달했고, Cloud DNS가 `services.gradle.org`을 해석하지 못해 완주하지 못했다.
 
 별도의 Cloud amd64 통합 리허설에서는 기준 HEAD `cde1c66`이 남긴 미완료 DB를 새 도구로 복구했다. 호스트 UID 1000과 기존 캐시 사본을 사용했다. Java 컨테이너 ID가 바뀌고 MySQL 볼륨의 이름과 생성 시각은 일치했다. Flyway V1–V16, 20건 계획과 범위 SHA, TLS가 적용된 Worker 조회 및 정지를 확인했다. 고정 경로에서 생성된 Backend·Tools classpath는 모두 `/workspace/repo` 또는 `/workspace/gradle` 아래였다. 수정 버전의 OCI ARM64 통합 재실행은 대기 상태다.
+
+## 검증된 OCI 20건 실행
+
+**사용자 제공 ARM64 실측.** 기준 `b224a5f`의 고정 마운트 경로로 recover의 14단계가 모두 통과했다. OpenJDK 21.0.13.1, MySQL 8.4.13, 빈 Gradle 캐시에서 Backend와 Tools 초기 빌드, Flyway V1–V16, 카탈로그 10,337건·레거시 4,037건 및 빈 승인·작업 원장을 확인했다. 네 역할은 TLS_AES_256_GCM_SHA384를 사용했고 권한 밖 읽기는 1142로 차단됐다. JDBC VERIFY_IDENTITY에서 잘못된 SAN과 CA를 거부했다. MySQL 재생성 후 기존 영속 볼륨과 계획을 유지했고 독립 `verify`는 `Worker (TLS verified) job status: {}`를 반환했다. 운영 readiness는 UP이며 네 운영 컨테이너가 계속 기동했다. 파일럿 MySQL 459.5 MiB/1 GiB·CPU 0.17%, 호스트 MemAvailable 3,864 MiB·swap 0 MiB는 Worker 상태 조회 종료 후 표본이다. Codex는 OCI에 접속하지 않았다.
+
+기존 파일럿 MySQL을 기동 상태로 유지한다. [아래 실행 도구](../../scripts/catalog_image_pilot_run.py)는 기존 `setup-ready`, 전용 네트워크·DB 마운트, 만료까지 하루 이상 남은 CA/인증서, 새 Java 실행 코드와 classpath, 기존 파일·계획·범위 SHA를 대조한다. classpath는 최초 실행이나 검증 커밋 변경 시 Tools만 갱신한다. 초기 상태에서 기존 상품 매핑을 읽기 전용으로 대조하고 등록 후에는 작업 원장을 계획과 대조한다. 개인 이용을 위한 소유자 1, 원래 UUID `c22aa0c3-615b-4623-a3e6-740b9c7b4944`, 후보 20건을 사용한다. `setup`, `recover`, DB와 계획 재생성은 이 절차에서 생략한다.
+
+| 고정 증거 | 값 |
+| --- | --- |
+| Plan SHA | `8f45fb0dd37d316f78d709494d40adf152e9e031e38caeb1e3d4910f7104157a` |
+| Scope SHA | `03a7c3491cbb5f0edc3135118405dbf163db040b57b9039514754737b7f38772` |
+| Plan 파일 SHA-256 | `a6cf90728f57074edc47b55a58bd8fae4f5cf4e9bda8b2e28e63baff8c006738` |
+
+기존 파일럿 checkout에 리뷰한 커밋을 받은 뒤 OCI SSH의 대화형 터미널에서 실행한다. `register`는 승인자와 Worker를 분리해 DB만 갱신한다. 같은 승인 계약과 정확한 작업 범위가 이미 있으면 재사용한다. `first`와 `remaining`만 실제 원본 요청 및 R2 저장을 시작하므로 해당 작업을 진행할 때 각각 호출한다.
+
+```bash
+cd /home/ubuntu/SakeZuki-pilot
+pilot() { python3 scripts/manage_catalog_image_pilot.py --sudo pilot /home/ubuntu/img03c-pilot-state "$@"; }
+pilot preflight
+pilot register
+pilot first
+pilot report
+# 첫 5건이 모두 VERIFIED이고 운영 상태를 검토한 후 진행
+pilot pause
+pilot resume
+pilot remaining
+pilot report
+```
+
+Worker는 R2 HTTPS 계정 엔드포인트와 STAGING RW, PRIVATE_DELIVERY RW의 서로 다른 토큰을 비에코 입력으로 받는다. 입력값은 Docker exec의 표준입력에서 Java 자식 프로세스로만 전달된다. DELIVERY는 이름만 사용한다. 기존 공개 연결 차단·요청 간격 1,500ms·DNS/IP 고정·TLS·형식 및 크기 제한·fencing을 유지한다. 첫 오류에서 해당 호출을 멈춘다. `report`에서 원인과 원장의 retry 상태를 확인한다. live lease와 cooldown 동안 재실행하지 않는다. 재시도 가능한 상태에서 같은 배치 명령을 호출하면 완료 건을 제외하고 기존 retry를 우선한다. 영구 실패, 제외, 취소 또는 반복 차단이 있으면 해당 원장을 보존하고 후속 배치를 중단한다. 운영 readiness가 UP인 경우에만 실제 배치를 시작한다.
+
+상태 디렉터리의 `pilot-manifest.json`에는 원장에 등록된 정확한 버킷·키, 상품·출처·자산 ID, MIME·치수·크기·SHA, 변환 버전, 객체 검증과 작업·실패·재시도 상태가 들어간다. DB의 저장 영역 DELIVERY는 이 개인 실행에서 PRIVATE_DELIVERY다. 조건부 PUT 결과가 확인된 경우에만 CREATED 또는 REUSED를 기록한다. 중단 직전에 PUT이 완료됐을 가능성과 같이 증거가 부족한 경우 UNKNOWN으로 남긴다. `pilot-events.log`의 요청 수는 원본 요청 시도와 SDK 전송 시도이며 성공 응답이나 과금 내역과 구분한다. 프로세스 강제 종료로 관측이 남지 않은 시도도 가능하다. 정리에는 이 자료와 참조·소유권의 별도 검토가 필요하다. 이 도구에는 객체 삭제가 없다.
+
+`pilot-resources.log`는 배치 전후 운영 readiness, 배치 경과시간, 실행 중 Worker·DB CPU/메모리, 호스트 가용 메모리·swap·스왑 I/O 카운터를 남긴다. 컨테이너 메모리 표본의 최댓값은 프로세스 peak RSS와 구분한다. 개별 이미지 처리 시간 및 요청은 매니페스트의 시도 기록을 사용한다. 파일럿 종료 후 `docker ps`에서 운영 네 컨테이너 상태를 재확인한다.
+
+### 후속 조회 및 UI
+
+Worker를 정지하고 동일한 파일럿 DB·TLS CA를 사용한다. OCI의 별도 파일럿 Backend에 기존 파일럿 Backend DB 역할, `SPRING_FLYWAY_ENABLED=false`, 별도 JWT 키와 `IMG03C_PRIVATE_IMAGES_ENABLED=true`를 적용한다. `IMAGE_PRIVATE_DELIVERY_R2_*`에는 Backend 전용 PRIVATE_DELIVERY RO 자격증명을 전달한다. 운영 환경 파일은 읽지 않는다. Backend 8387/약 512 MiB, Frontend 3087/약 256 MiB를 loopback에만 두고 필요 시 기존 SSH 포워딩을 사용한다. 실제 조회 전에 테스트 소유자 번호 1 및 비교 회원의 로그인 수단을 격리 환경에서 준비한다. 목록·상세·이미지 실패 fallback, 소유자만 성공, 비회원·타 회원 거부, private/no-store, 로그아웃 Blob 제거, 직접 R2 URL·공개 링크 미생성을 확인한다. 기존 [Chromium 및 검증 계약](IMG-03C_IT_REAL_CATALOG_PILOT.md#실제-실행-후-기록)을 재사용한다. 이 PR에서 해당 앱을 실제 OCI에 기동하지 않았다.
+
+사용자 확인 원본 이미지 이용 허가와 PRIVATE_DELIVERY 범위를 기록했다. 실제 Java 원본 DNS/IP 고정, ARM64 이미지 변환, SigV4와 PUT/GET, 요청량·자원 최댓값 및 격리 UI 실물 검증은 사용자 실행 이후 확인한다. 20건의 포맷·fallback·시간·저장량을 측정한 뒤 표본 한계를 적어 4,037건을 추정한다.

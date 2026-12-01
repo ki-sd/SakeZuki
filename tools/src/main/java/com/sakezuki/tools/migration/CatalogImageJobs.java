@@ -75,6 +75,10 @@ final class CatalogImageJobs {
     }
 
     Job claim(UUID id, Mode mode, UUID worker) throws Exception {
+        return claim(id, mode, worker, false);
+    }
+
+    Job claim(UUID id, Mode mode, UUID worker, boolean prioritizeRetry) throws Exception {
         return write(db -> {
             var run = run(db, id, "FOR UPDATE");
             if (run == null || run.mode() != mode || !run.state().equals("ACTIVE") || run.blocked() >= 3 || run.delayed()) return null;
@@ -88,13 +92,17 @@ final class CatalogImageJobs {
                     WHERE run_id=? AND state='RUNNING' AND attempts>=?
                       AND (run_generation<>? OR lease_until<=UTC_TIMESTAMP(6))
                     """, id, MAX_ATTEMPTS, run.generation());
+            if (prioritizeRetry && one(db, """
+                    SELECT EXISTS (SELECT 1 FROM CATALOG_IMAGE_JOB
+                    WHERE run_id=? AND state='RETRY' AND retry_at>UTC_TIMESTAMP(6))
+                    """, r -> r.getBoolean(1), id)) return null;
             var job = one(db, """
                     SELECT sake_no,source_id,catalog_sha,legacy_url,preferred_url,fallback_url,asset_id,generation,attempts
                     FROM CATALOG_IMAGE_JOB WHERE run_id=? AND (
                       (state IN ('PENDING','RETRY') AND retry_at<=UTC_TIMESTAMP(6))
                       OR (state='RUNNING' AND (run_generation<>? OR lease_until<=UTC_TIMESTAMP(6))))
-                    ORDER BY retry_at,sake_no LIMIT 1 FOR UPDATE SKIP LOCKED
-                    """, r -> new Job(run, target(r), UUID.fromString(r.getString("asset_id")), worker,
+                    ORDER BY %sretry_at,sake_no LIMIT 1 FOR UPDATE SKIP LOCKED
+                    """.formatted(prioritizeRetry ? "state IN ('RETRY','RUNNING') DESC," : ""), r -> new Job(run, target(r), UUID.fromString(r.getString("asset_id")), worker,
                     r.getLong("generation") + 1, r.getInt("attempts") + 1), id, run.generation());
             if (job != null) {
                 update(db, """
@@ -283,6 +291,13 @@ final class CatalogImageJobs {
                 || !targets.fallback().toString().equals(row.getString("fallback_url")))
             throw new IllegalStateException("job_urls_changed");
         return new CatalogExecutionPlan.Target(row.getLong("sake_no"), sourceId, row.getString("catalog_sha"), legacy, targets);
+    }
+
+    void checkCurrent(CatalogExecutionPlan plan) throws Exception {
+        try (var db = source.getConnection()) {
+            db.setReadOnly(true);
+            for (var target : plan.verify()) requireCurrent(db, target);
+        }
     }
 
     private static void requireCurrent(Connection db, CatalogExecutionPlan.Target target) throws Exception {
