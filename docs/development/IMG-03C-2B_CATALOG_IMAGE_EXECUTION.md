@@ -121,3 +121,5 @@ Antigravity R16에서는 합성 파일과 모의 S3로 4,037건 승인 1.6초·�
 - Chromium 선별 실행에서 혼합 로그아웃 1/1 통과. 공개 6개는 같은 Blob URL을 유지했고, 개인 Blob은 한 번 회수됐다. 대기·진행 요청과 재시도를 취소한 뒤 다른 계정에 이전 응답이 표시되지 않았다. 이 검증에는 기존 HTTP 테스트 환경과 모의 이미지 응답을 사용했으며 제품 이미지 코드는 변경하지 않았다. Antigravity 전체 매트릭스의 독립 재실행은 수행하지 않았다.
 
 로컬 R16은 격리 MySQL을 준비한 뒤 Tools `catalogIntegrationTest --tests '*CatalogImageWorkerMySqlTest'`에 포함된다. 혼합 로그아웃은 `python3 scripts/test_auth_integration.py --e2e --e2e-grep 'R14 retires blobs'`에서 확인한다. 최종 HEAD 전체 GitHub Actions 결과는 PR에 기록한다. 실제 R2·외부 이미지·OCI·Gemini 요청은 0건이다.
+
+첫 후속 HEAD `557b9b0`의 원격 CI는 프런트 검사 단계에서 중단됐다. 로컬에서 ESLint의 간접 의존성 `cross-spawn@7.0.6`에 대한 새 보안 권고를 재현했다. 잠금 파일의 해당 항목만 `7.1.2`로 갱신했으며 `npm ci`와 `npm audit --audit-level=low`에서 취약점 0건을 확인했다. [첫 CI](https://github.com/ki-sd/SakeZuki/actions/runs/46592300905) · [보안 권고](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
