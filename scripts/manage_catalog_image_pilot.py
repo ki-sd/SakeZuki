@@ -19,6 +19,9 @@ PROJECT = "sakezuki-img03c-it"
 OWNER = "com.sakezuki.pilot.state"
 IMAGES = ("mysql:8.4.13", "eclipse-temurin:21-jdk")
 DB_URL = f"jdbc:mysql://pilot-db:3306/{SCHEMA}"
+CONTAINER_REPO = Path("/workspace/repo")
+CONTAINER_BOOTSTRAP = Path("/workspace/bootstrap")
+CONTAINER_WORKER_ENV = "/workspace/credentials/worker.env"
 JVM_ENV = {"JAVA_TOOL_OPTIONS": "-XX:ActiveProcessorCount=1 -Xmx384m"}
 SNAPSHOT = f"""USE {SCHEMA};
     SELECT COUNT(*) FROM SAKE;
@@ -72,7 +75,7 @@ class Pilot:
             if owners != [self.owner] * len(ids):
                 raise RuntimeError("Pilot project contains resources owned by a different state directory")
 
-    def jvm_run(self, args, *, cwd=ROOT, env=None, expected_error=None, service="pilot-java"):
+    def jvm_run(self, args, *, cwd=CONTAINER_REPO, env=None, expected_error=None, service="pilot-java"):
         # Values go to the exec process via stdin. Compose and Docker exec arguments carry no secrets.
         gradle = args[:2] == ["bash", "./gradlew"]
         if gradle:
@@ -200,12 +203,13 @@ class Pilot:
                     raise RuntimeError("Java 21 required")
                 print(version.splitlines()[0], flush=True)
                 self.jvm_run(["bash", "-c",
-                             'test -w "$PWD" && test -w "$GRADLE_USER_HOME" && test -r ./gradlew || '
-                             '{ printf "Permission denied: checkout or Gradle home\n" >&2; exit 1; }'],
-                             cwd=ROOT / "backend")
+                             'test -w "$PWD" && test -w "$GRADLE_USER_HOME" && test -w "$1" && test -r ./gradlew || '
+                             '{ printf "Permission denied: checkout, Gradle home or bootstrap\n" >&2; exit 1; }',
+                             "pilot", str(CONTAINER_BOOTSTRAP)], cwd=CONTAINER_REPO / "backend")
             initialize(self.state, self.port, PROJECT, DB_URL, "pilot-db-unverified", password,
                        self.sql, self.jvm_run, JVM_ENV, inventory_url=f"jdbc:mysql://127.0.0.1:3306/{SCHEMA}",
-                       java_state=self.state / "java-bootstrap", step=self.step, prebuild_tools=True)
+                       java_state=self.state / "java-bootstrap", execution_repo=CONTAINER_REPO,
+                       execution_bootstrap=CONTAINER_BOOTSTRAP, step=self.step, prebuild_tools=True)
             with self.step("Persistent MySQL recreation"):
                 self.stop_services("pilot-java")
                 before = self.sql(SNAPSHOT)
@@ -238,9 +242,9 @@ class Pilot:
         classpath = (ROOT / "tools/build/ugc-operational-classpath.txt").read_text().strip()
         status = self.jvm_run(
             ["bash", "-c", 'source "$1"; shift; exec java -cp "$@"', "pilot",
-             str(self.state / "pilot-worker.env"), classpath,
+             CONTAINER_WORKER_ENV, classpath,
              "com.sakezuki.tools.migration.CatalogImageExecution", "status", run_id],
-            cwd=ROOT / "tools", service="pilot-worker",
+            cwd=CONTAINER_REPO / "tools", service="pilot-worker",
         )
         print("Worker (TLS verified) job status:", json.dumps(json.loads(status), ensure_ascii=False))
 

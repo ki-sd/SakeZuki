@@ -126,7 +126,7 @@ Cloud Linux amd64에서 Docker Compose 설정, Java 21.0.13.1, MySQL 8.4.13, Fly
 
 사용자의 OCI 실행에서 네이티브 ARM64 이미지와 MySQL readiness 및 OpenJDK 21.0.13.1 확인까지 통과했다. 이후 기준 HEAD `bde9268`은 최상위 프로세스 이름인 `sudo 1`만 표시했다. 기존 파일럿 볼륨과 상태는 남아 있고 운영 컨테이너는 계속 기동 중이었다. `sudo -v`는 암호를 요구했으며 실제 실행에 필요한 `sudo -n docker`는 동작했다. 호스트 sudo 정책 변경은 필요 없다.
 
-이전 출력으로는 정확한 실패 단계나 원인을 확정할 수 없다. Java 버전 확인에 이어 실행되는 첫 단계는 Backend `authE2eClasspath`다. OCI의 신규 Gradle 사용자 홈은 캐시가 없었고 이전 Cloud 성공 실측은 캐시를 재사용했다. 별도 Cloud amd64 빈 캐시 검사는 Gradle 9.7.1 Wrapper가 `services.gradle.org`을 해석하지 못해 실패했다. 이는 Cloud 컨테이너에서 직접 재현한 결과다. OCI의 컨테이너 DNS·TLS 및 아티팩트 경로, UID/GID 쓰기 권한, checkout 경로, 메모리와 후속 DB 단계는 아래 재실행의 진단 결과로 판별한다. 현재 OCI에서 sudo 권한 오류, OOM, ARM64 비호환을 확인한 근거는 없다. 기준 HEAD의 [전체 CI](https://github.com/ki-sd/SakeZuki/actions/runs/46670992006)는 성공했다.
+이전 출력으로는 정확한 실패 단계나 원인을 확정할 수 없다. Java 버전 확인에 이어 실행되는 첫 단계는 Backend `authE2eClasspath`다. OCI의 신규 Gradle 사용자 홈은 캐시가 없었고 이전 Cloud 성공 실측은 캐시를 재사용했다. 별도 Cloud amd64 빈 캐시 검사는 Gradle 9.7.1 Wrapper가 `services.gradle.org`을 해석하지 못해 실패했다. 이는 Cloud 컨테이너에서 직접 재현한 결과다. OCI의 컨테이너 DNS·TLS 및 아티팩트 경로, UID/GID 쓰기 권한, checkout 경로, 메모리와 후속 DB 단계는 아래 재실행의 진단 결과로 판별한다. 후속 OCI 실측으로 직접 원인을 아래에서 확정했다. 기준 HEAD의 [전체 CI](https://github.com/ki-sd/SakeZuki/actions/runs/46670992006)는 성공했다.
 
 관리 도구는 각 단계의 START/OK/FAIL과 실패한 명령 종류, 종료 코드 및 분류를 출력한다. `setup-diagnostics.log`에는 이 요약만 이어 쓴다. Wrapper·의존성 실패에서 DNS/TLS, 아티팩트 HTTP 상태, 권한, Java heap 부족 또는 daemon 종료 신호를 구분한다. SQL, 환경변수, 명령행이나 자식 프로세스의 로그 원문은 출력하지 않는다. Backend·Tools 클래스패스 준비는 DB 역할 생성과 Flyway 이전에 실행한다.
 
@@ -140,8 +140,26 @@ python3 scripts/manage_catalog_image_pilot.py --sudo recover "$pilot_state"
 python3 scripts/manage_catalog_image_pilot.py --sudo verify "$pilot_state"
 ```
 
-실패하면 단계의 `[FAIL]`과 `Pilot setup:` 분류 한 줄만 공유하면 된다. 승인·작업 이력 또는 부분 초기화 때문에 거부된 환경은 자동 초기화 대상에서 제외한다. 진단·복구는 기존 컨테이너를 재활용하고 볼륨·캐시·실패 증거를 보존한다.
+실패하면 단계의 `[FAIL]`과 `Pilot setup:` 분류 한 줄만 공유하면 된다. 승인·작업 이력 또는 부분 초기화 때문에 거부된 환경은 자동 초기화 대상에서 제외한다. 진단·복구는 Compose 변경에 따라 Java 컨테이너를 재생성할 수 있으며 볼륨·캐시·실패 증거를 보존한다.
 
 사용자가 원본 이미지 이용 허가를 받았다고 확인했다. Codex는 증빙을 직접 검토하지 않았다. PRIVATE_DELIVERY 구조를 유지하며 이 작업에서는 실제 원본 이미지 다운로드나 R2 쓰기를 하지 않았다.
 
 Cloud 전체 setup도 빈 캐시에서 `Gradle authE2eClasspath`의 `exit=1 (dns-resolution)`으로 중단됐다. 기존 Cloud 캐시 사본을 해당 파일럿에 채운 후 같은 상태 디렉터리와 볼륨에서 `recover`가 성공했다. Flyway V1–V16, 20건 범위 SHA, 영속 DB 재생성 및 Worker TLS 상태를 확인했다. 완료 표식이 있거나 초기화된 테이블이 있는 경우는 모두 재초기화를 거부했다. 기존 Cloud 준비 스크립트도 캐시를 사용해 별도 격리 DB에서 검증했다. Cloud 빈 캐시 빌드 완주와 OCI ARM64 재시도는 아직 검증되지 않았다.
+
+
+### OCI 상위 디렉터리 권한 원인 확정 및 마운트 수정
+
+사용자 OCI 재현에서 스키마·원장 검증, MySQL readiness 및 Java 21 버전 확인은 통과했다. 그 뒤 쓰기 사전점검은 Gradle을 실행하기 전에 실패했다. 양쪽 bind mount는 쓰기 가능으로 설정돼 있었고, 컨테이너 실행 UID:GID와 실제 호스트 파일 소유자는 1001:1001이었다. 컨테이너 내부의 상위 디렉터리 `/home/ubuntu`는 이미지의 1000:1000 소유이며 모드는 0750이었다. 절대경로를 탐색할 때 실행 사용자가 이 디렉터리를 통과할 수 없는 것이 직접 원인이다. 위 Cloud DNS 결과는 별도의 빈 캐시 실측이다.
+
+| 호스트에서 유지하는 경로 | Java 컨테이너의 고정 경로 |
+| --- | --- |
+| 파일럿 checkout | `/workspace/repo` |
+| 상태 디렉터리의 `gradle` | `/workspace/gradle` |
+| 상태 디렉터리의 `java-bootstrap` | `/workspace/bootstrap` |
+| 상태 디렉터리의 `pilot-worker.env` | `/workspace/credentials/worker.env` |
+
+Gradle과 Flyway는 `/workspace/repo` 아래에서 실행한다. JVM은 컨테이너에서 생성한 classpath를 그대로 사용한다. Python은 호스트에서 helper 및 계획 파일을 쓰고 읽으며 JDBC helper, CA, truststore와 계획을 JVM에 넘길 때는 `/workspace/bootstrap`을 사용한다. 인벤토리의 DB loopback 접근, Worker의 읽기 전용 마운트와 JDBC TLS는 유지한다. 기존 OCI의 실패 상태에서는 위 `recover` 명령을 같은 checkout 및 상태 경로로 실행한다. 초기화 이전의 실패 상태인지 점검하고, 새 Compose에 맞춰 Java를 재생성하며 기존 MySQL 볼륨은 보존한다.
+
+Cloud amd64의 Temurin 21 컨테이너에서도 이미지의 `/home/ubuntu`가 1000:1000·0750인 상태로 실행 UID:GID 1001:1001을 지정했다. 호스트 마운트 원본도 1001:1001로 맞췄다. 기존 절대경로 접근 실패를 재현했고, 고정 경로에서는 실행 UID가 checkout·Gradle 캐시·bootstrap에 실제로 파일을 쓸 수 있었다. Worker는 역할 파일을 읽었으며 checkout·캐시·bootstrap 쓰기는 차단됐다. 같은 UID의 빈 캐시에서 실제 Wrapper 다운로드 단계까지 도달했고, Cloud DNS가 `services.gradle.org`을 해석하지 못해 완주하지 못했다.
+
+별도의 Cloud amd64 통합 리허설에서는 기준 HEAD `cde1c66`이 남긴 미완료 DB를 새 도구로 복구했다. 호스트 UID 1000과 기존 캐시 사본을 사용했다. Java 컨테이너 ID가 바뀌고 MySQL 볼륨의 이름과 생성 시각은 일치했다. Flyway V1–V16, 20건 계획과 범위 SHA, TLS가 적용된 Worker 조회 및 정지를 확인했다. 고정 경로에서 생성된 Backend·Tools classpath는 모두 `/workspace/repo` 또는 `/workspace/gradle` 아래였다. 수정 버전의 OCI ARM64 통합 재실행은 대기 상태다.

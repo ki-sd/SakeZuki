@@ -212,25 +212,30 @@ def prepare(state, port):
 
 
 def initialize(state, port, container, db_url, wrong_host, password, sql, jvm_run, jvm_env, *,
-               inventory_url=None, java_state=None, step=phase, prebuild_tools=False):
+               inventory_url=None, java_state=None, execution_repo=ROOT, execution_bootstrap=None,
+               step=phase, prebuild_tools=False):
     backend = ROOT / "backend"
+    java_backend = execution_repo / "backend"
+    java_tools = execution_repo / "tools"
+    java_state = java_state or state
+    execution_bootstrap = execution_bootstrap or java_state
     gradle = ["bash", "./gradlew", "-q", "--console=plain"]
     with step("Gradle authE2eClasspath"):
-        jvm_run(gradle + ["authE2eClasspath"], cwd=backend)
-        classpath = (backend / "build/auth-e2e-classpath.txt").read_text()
+        jvm_run(gradle + ["authE2eClasspath"], cwd=java_backend)
+        classpath = (backend / "build/auth-e2e-classpath.txt").read_text().strip()
 
     if prebuild_tools:
         with step("Gradle ugcOperationalClasspath"):
-            jvm_run(gradle + ["ugcOperationalClasspath"], cwd=ROOT / "tools")
+            jvm_run(gradle + ["ugcOperationalClasspath"], cwd=java_tools)
 
-    java_state = java_state or state
     with step("Java TLS truststore"):
-        helper = java_state / "PilotJdbc.java"
-        helper.write_text(JDBC_PROBE, encoding="utf-8")
-        trust = java_state / "pilot-truststore"
+        (java_state / "PilotJdbc.java").write_text(JDBC_PROBE, encoding="utf-8")
+        helper = execution_bootstrap / "PilotJdbc.java"
+        trust = execution_bootstrap / "pilot-truststore"
+        ca = execution_bootstrap / "ca.pem" if java_state != state else state / "tls/ca.pem"
         jvm_run(["bash", "-c", 'cp "$JAVA_HOME/lib/security/cacerts" "$1"', "pilot", str(trust)])
         jvm_run(["keytool", "-importcert", "-noprompt", "-alias", "sakezuki-pilot",
-                 "-file", str(java_state / "ca.pem" if java_state != state else state / "tls/ca.pem"),
+                 "-file", str(ca),
                  "-keystore", str(trust), "-storepass", "changeit"])
 
     def account(user, role):
@@ -252,7 +257,7 @@ def initialize(state, port, container, db_url, wrong_host, password, sql, jvm_ru
                    expected_error=expected_error)
 
     with step("Flyway migrate/validate and DB grants"):
-        jdbc("schema", "migrate", db_url, str(backend / "src/main/resources/db/migration"))
+        jdbc("schema", "migrate", db_url, str(java_backend / "src/main/resources/db/migration"))
         private = (ROOT / "scripts/catalog-image-db-roles.sql").read_text().replace("__CATALOG_SCHEMA__", SCHEMA)
         sql(grants + private + """CREATE ROLE 'pilot_inventory';
             GRANT 'catalog_reader' TO 'pilot_inventory';
@@ -309,7 +314,7 @@ def initialize(state, port, container, db_url, wrong_host, password, sql, jvm_ru
     plan = java_state / "catalog-pilot-plan.json"
     with step("Gradle catalogImageDryRun"):
         plan.write_text(jvm_run(tools + ["catalogImageDryRun", "--args=--dry-run"],
-                            env=dict(child_env, **roles["inventory"]), cwd=ROOT / "tools"), encoding="utf-8")
+                            env=dict(child_env, **roles["inventory"]), cwd=java_tools), encoding="utf-8")
 
     candidates = re.findall(r"^\| (\d+) \| (\d+) \| `([^\x60]+)` \|$", PILOT.read_text(), re.MULTILINE)
     if len(candidates) != 20:
@@ -321,12 +326,12 @@ def initialize(state, port, container, db_url, wrong_host, password, sql, jvm_ru
         if (str(row["sourceId"]) != source or row["legacyUrl"] != "https://sake-guide.com/images/sake/main/big_" + filename):
             raise RuntimeError("Catalog candidate differs from the reviewed list")
     with step("Catalog scope and worker status"):
-        result = jvm_run(tools + ["catalogImageExecution", f"--args=verify '{plan}' {scope}"], env=child_env, cwd=ROOT / "tools").strip()
+        result = jvm_run(tools + ["catalogImageExecution", f"--args=verify '{execution_bootstrap / plan.name}' {scope}"], env=child_env, cwd=java_tools).strip()
         if ("approved_candidates=20 " not in result or
                 f"scope_sha={SCOPE_SHA} " not in result):
             raise RuntimeError("Plan scope verification failed")
         run_uuid = result.rsplit("run=", 1)[1]
-        status = jvm_run(tools + ["catalogImageExecution", f"--args=status {run_uuid}"], env=dict(child_env, **roles["worker"]), cwd=ROOT / "tools").strip()
+        status = jvm_run(tools + ["catalogImageExecution", f"--args=status {run_uuid}"], env=dict(child_env, **roles["worker"]), cwd=java_tools).strip()
         if json.loads(status) != {}:
             raise RuntimeError("Pilot has unexpected job state")
 

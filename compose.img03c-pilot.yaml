@@ -11,7 +11,7 @@ x-java: &pilot-java
   entrypoint: ["sleep", "infinity"]
   environment:
     HOME: /tmp
-    GRADLE_USER_HOME: ${PILOT_STATE:?}/gradle
+    GRADLE_USER_HOME: /workspace/gradle
 
 services:
   pilot-db:
@@ -54,19 +54,19 @@ services:
       - &checkout
         type: bind
         source: ${PILOT_REPO:?}
-        target: ${PILOT_REPO:?}
+        target: /workspace/repo
         bind:
           create_host_path: false
       - &gradle
         type: bind
         source: ${PILOT_STATE:?}/gradle
-        target: ${PILOT_STATE:?}/gradle
+        target: /workspace/gradle
         bind:
           create_host_path: false
       - &bootstrap
         type: bind
         source: ${PILOT_STATE:?}/java-bootstrap
-        target: ${PILOT_STATE:?}/java-bootstrap
+        target: /workspace/bootstrap
         bind:
           create_host_path: false
 
@@ -84,7 +84,7 @@ services:
         read_only: true
       - type: bind
         source: ${PILOT_STATE:?}/pilot-worker.env
-        target: ${PILOT_STATE:?}/pilot-worker.env
+        target: /workspace/credentials/worker.env
         read_only: true
         bind:
           create_host_path: false
