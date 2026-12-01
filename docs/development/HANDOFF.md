@@ -12,6 +12,8 @@
 
 - [UGC-03B 관리자 화면](UGC-03B_ADMIN_REVIEW_UI.md)의 경로·API·독립 검증 절차를 확인한다. [PR #21 독립 QA 후속](UGC-03B_QA_PR21.md)에서 권한 재확인과 빈 polling을 재현한다. 별도 승인 전까지 운영 선행 조건과 이미지 Worker 기본 비활성 정책을 유지한다.
 
+- [IMG-03C-IT 역할별 R2 사전점검](IMG-03C_IT_R2_ROLE_PREFLIGHT.md)의 사용자 Windows 실행이 통과했다. GET 28회·PUT 17회·DELETE 6회, 8,139바이트 저장 및 이번 실행의 객체 6개 정리를 확인했다. [PR #31](https://github.com/ki-sd/SakeZuki/pull/31)에 깨끗한 체크아웃의 클래스패스 준비 수정과 검증 근거를 기록한다. 직접 공개 설정, 격리 DB 및 파일럿 실행 승인은 확인 대기다.
+
 ## 중단 시 체크포인트
 
 안전한 변경을 커밋·push하고 필요한 경우 Draft PR을 만든다. 사용자 로컬 파일이나 민감 데이터가 섞이면 분리 전에는 커밋하지 않는다. 작업별 Issue/PR 또는 해당 문서에 아래 최소 정보만 적는다.
