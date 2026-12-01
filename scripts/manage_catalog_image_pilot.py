@@ -12,7 +12,7 @@ import shlex
 from tempfile import NamedTemporaryFile
 
 from prepare_catalog_image_pilot import (
-    ROOT, SCHEMA, DOCKER, DOCKER_ENV, certificates, check_port, initialize, run, wait_for_mysql,
+    ROOT, SCHEMA, DOCKER, DOCKER_ENV, certificates, check_port, initialize, phase, run, wait_for_mysql,
 )
 
 PROJECT = "sakezuki-img03c-it"
@@ -40,10 +40,20 @@ class Pilot:
                                       str(ROOT / "compose.img03c-pilot.yaml"), "-p", PROJECT]
 
     def docker_run(self, args):
-        return run(self.docker + args, env=DOCKER_ENV).strip()
+        return run(self.docker + args, env=DOCKER_ENV, command=f"docker {args[0]}").strip()
 
     def compose_run(self, args, **kwargs):
+        kwargs.setdefault("command", f"docker compose {args[0]}")
         return run(self.compose + args, env=COMPOSE_ENV, **kwargs).strip()
+
+    def report(self, message):
+        print(message, flush=True)
+        if self.state.is_dir():
+            with (self.state / "setup-diagnostics.log").open("a", encoding="utf-8") as log:
+                print(message, file=log)
+
+    def step(self, name):
+        return phase(name, report=self.report)
 
     def resources(self):
         project_label = f"label=com.docker.compose.project={PROJECT}"
@@ -64,7 +74,8 @@ class Pilot:
 
     def jvm_run(self, args, *, cwd=ROOT, env=None, expected_error=None, service="pilot-java"):
         # Values go to the exec process via stdin. Compose and Docker exec arguments carry no secrets.
-        if args[:2] == ["bash", "./gradlew"]:
+        gradle = args[:2] == ["bash", "./gradlew"]
+        if gradle:
             args = args[:2] + ["--no-daemon", "--max-workers=1"] + args[2:]
         if env and "IMG03C_JDBC_URL" in env:
             # The dry-run CLI only permits loopback. Share the isolated DB namespace for this read.
@@ -75,6 +86,7 @@ class Pilot:
              'set -e; unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy; '
              'source /dev/stdin; exec "$@"', "pilot", *args],
             input_text=exports, expected_error=expected_error, timeout=900,
+            command="Gradle" if gradle else "Java container command", public_build=gradle,
         )
 
     def inventory_run(self, args, cwd, env):
@@ -83,7 +95,7 @@ class Pilot:
             ["run", "--rm", "-T", "--no-deps", "--pull", "never", "--workdir", str(cwd),
              "--entrypoint", "bash", "pilot-inventory", "-c", 'set -e; source /dev/stdin; exec "$@"',
              "pilot", *args],
-            input_text=exports, timeout=900,
+            input_text=exports, timeout=900, command="Gradle inventory", public_build=True,
         )
 
     def sql(self, statement):
@@ -91,7 +103,7 @@ class Pilot:
             ["exec", "-T", "pilot-db", "sh", "-c",
              'MYSQL_PWD="$(cat /run/secrets/pilot_mysql_password)" '
              'exec mysql -uroot -N -B --default-character-set=utf8mb4'],
-            input_text=statement,
+            input_text=statement, command="MySQL",
         )
 
     def check(self):
@@ -129,40 +141,92 @@ class Pilot:
         if self.state.exists():
             raise RuntimeError("Setup requires a new state directory")
         self.state.mkdir(mode=0o700)
-        for name in ("gradle", "java-bootstrap"):
-            (self.state / name).mkdir()
-        tls = certificates(self.state, "pilot-db")
-        java_state = self.state / "java-bootstrap"
-        (java_state / "ca.pem").write_bytes((tls / "ca.pem").read_bytes())
-        password = {role: secrets.token_hex(24) for role in ("root", "schema", "reader", "approver", "worker", "backend")}
-        (self.state / "mysql-root.password").write_text(password["root"], encoding="utf-8")
-        (self.state / "compose-port").write_text(str(self.port), encoding="utf-8")
+        with self.step("Private state and TLS certificates"):
+            for name in ("gradle", "java-bootstrap"):
+                (self.state / name).mkdir()
+            tls = certificates(self.state, "pilot-db")
+            (self.state / "java-bootstrap/ca.pem").write_bytes((tls / "ca.pem").read_bytes())
+            password = {role: secrets.token_hex(24) for role in
+                        ("root", "schema", "reader", "approver", "worker", "backend")}
+            (self.state / "mysql-root.password").write_text(password["root"], encoding="utf-8")
+            (self.state / "compose-port").write_text(str(self.port), encoding="utf-8")
+        self.finish_setup(password)
+
+    def recover(self):
+        self.assert_owner()
+        if not self.state.is_dir() or (self.state / "setup-ready").exists():
+            raise RuntimeError("Recovery requires an incomplete setup state")
+        if self.docker_run(["ps", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}"]):
+            raise RuntimeError("Stop the pilot before recovery")
+        db_id = self.compose_run(["ps", "-a", "-q", "pilot-db"])
+        if not re.fullmatch(r"[0-9a-f]{12,64}", db_id):
+            raise RuntimeError("Expected exactly one existing pilot database container")
+        mount = self.docker_run(["container", "inspect", "--format",
+            '{{range .Mounts}}{{if eq .Destination "/run/secrets/pilot_mysql_password"}}{{.Source}}{{end}}{{end}}', db_id])
+        if mount != str(self.state / "mysql-root.password"):
+            raise RuntimeError("Pilot database secret mount does not match this state directory")
+        root_password = (self.state / "mysql-root.password").read_text()
+        if not re.fullmatch(r"[0-9a-f]{48}", root_password):
+            raise RuntimeError("Invalid generated pilot database credentials")
+        with self.step("Recovery read-only ledger and schema check"):
+            self.compose_run(["start", "pilot-db"])
+            try:
+                wait_for_mysql(self.sql, self.port)
+                tables = set(self.sql(
+                    f"SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA='{SCHEMA}';"
+                ).splitlines())
+                for table in ("CATALOG_IMAGE_RUN", "CATALOG_IMAGE_JOB"):
+                    if table in tables and self.sql(f"SELECT COUNT(*) FROM {SCHEMA}.{table};") != "0":
+                        raise RuntimeError("Pilot approval or image job data exists; recovery refused")
+                accounts = self.sql("SELECT COUNT(*) FROM mysql.user WHERE LEFT(User, 6)='pilot_' "
+                                    "OR LEFT(User, 8)='catalog_';")
+                if tables or accounts != "0":
+                    raise RuntimeError("Pilot database is partially initialized; preserved for review")
+            finally:
+                self.stop_services("pilot-db")
+        password = {role: secrets.token_hex(24) for role in ("schema", "reader", "approver", "worker", "backend")}
+        password["root"] = root_password
+        self.finish_setup(password)
+
+    def finish_setup(self, password):
         try:
-            self.compose_run(["up", "-d", "--no-build", "--pull", "never", "pilot-db", "pilot-java"])
-            self.assert_owner()
-            wait_for_mysql(self.sql, self.port)
-            version = self.jvm_run(["java", "--version"])
-            if not re.match(r"^openjdk 21(?:[.\s]|$)", version):
-                raise RuntimeError("Java 21 required")
-            print(version.splitlines()[0], flush=True)
+            with self.step("Compose startup and MySQL readiness"):
+                self.compose_run(["up", "-d", "--no-build", "--pull", "never", "pilot-db", "pilot-java"])
+                self.assert_owner()
+                wait_for_mysql(self.sql, self.port)
+            with self.step("Java 21 and writable checkout"):
+                version = self.jvm_run(["java", "--version"])
+                if not re.match(r"^openjdk 21(?:[.\s]|$)", version):
+                    raise RuntimeError("Java 21 required")
+                print(version.splitlines()[0], flush=True)
+                self.jvm_run(["bash", "-c",
+                             'test -w "$PWD" && test -w "$GRADLE_USER_HOME" && test -r ./gradlew || '
+                             '{ printf "Permission denied: checkout or Gradle home\n" >&2; exit 1; }'],
+                             cwd=ROOT / "backend")
             initialize(self.state, self.port, PROJECT, DB_URL, "pilot-db-unverified", password,
                        self.sql, self.jvm_run, JVM_ENV, inventory_url=f"jdbc:mysql://127.0.0.1:3306/{SCHEMA}",
-                       java_state=java_state)
-            self.jvm_run(["bash", "./gradlew", "-q", "ugcOperationalClasspath"], cwd=ROOT / "tools")
-            self.stop_services("pilot-java")
-            before = self.sql(SNAPSHOT)
-            old = self.compose_run(["ps", "-q", "pilot-db"])
-            self.compose_run(["up", "-d", "--force-recreate", "--no-deps",
-                              "--no-build", "--pull", "never", "pilot-db"])
-            self.assert_owner()
-            wait_for_mysql(self.sql, self.port)
-            if not old or old == self.compose_run(["ps", "-q", "pilot-db"]) or before != self.sql(SNAPSHOT):
-                raise RuntimeError("Pilot DB persistence check failed")
-            self.check_worker()
+                       java_state=self.state / "java-bootstrap", step=self.step, prebuild_tools=True)
+            with self.step("Persistent MySQL recreation"):
+                self.stop_services("pilot-java")
+                before = self.sql(SNAPSHOT)
+                old = self.compose_run(["ps", "-q", "pilot-db"])
+                self.compose_run(["up", "-d", "--force-recreate", "--no-deps",
+                                  "--no-build", "--pull", "never", "pilot-db"])
+                self.assert_owner()
+                wait_for_mysql(self.sql, self.port)
+                if not old or old == self.compose_run(["ps", "-q", "pilot-db"]) or before != self.sql(SNAPSHOT):
+                    raise RuntimeError("Pilot DB persistence check failed")
+            with self.step("Worker TLS status"):
+                self.check_worker()
             (self.state / "setup-ready").touch()
-            print("Persistent MySQL recreation, worker TLS and original plan verified")
-        except BaseException:
-            self.stop()
+            self.report("Persistent MySQL recreation, worker TLS and original plan verified")
+        except BaseException as failure:
+            if isinstance(failure, RuntimeError):
+                self.report(f"Pilot setup: {failure}")
+            try:
+                self.stop()
+            except RuntimeError:
+                self.report("Pilot cleanup failed; inspect the isolated project before retrying")
             raise
 
     def worker_status(self):
@@ -216,7 +280,7 @@ class Pilot:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "setup", "verify", "status", "stop"))
+    parser.add_argument("action", choices=("check", "setup", "recover", "verify", "status", "stop"))
     parser.add_argument("state", type=Path)
     parser.add_argument("--port", type=int, default=3387)
     parser.add_argument("--sudo", action="store_true", help="Use sudo -n for the local Docker socket only")

@@ -75,7 +75,7 @@ HTTP 000, DNS 실패 또는 TLS 오류는 연결 미확인이다. 인증서 검�
 
 1. 격리 실행을 승인받은 뒤 Flyway·계정별 TLS와 읽기 권한을 확인한다. 신규 DB의 20개 `SAKE.no`·`source_id`·레거시 파일명과 적격성을 대조한다. 새 실행 UUID, 계획 SHA, 파일 SHA-256을 기록한다. 범위 SHA는 정렬된 내부 번호만 해시하므로 `03a7c3491cbb5f0edc3135118405dbf163db040b57b9039514754737b7f38772` 일치와 실제 매핑 대조를 각각 요구한다. 기존 계획은 증거로 보존하고 새 실행 승인에는 OCI에서 생성한 계획을 사용한다.
 2. 승인 이후 R2 키는 기존 비밀관리 경로에서 파일럿 프로세스에만 주입한다. 별도 파일럿 키를 사용하고 Worker는 STAGING RW·PRIVATE_DELIVERY RW, Backend는 별도 PRIVATE_DELIVERY RO로 나눈다. 기존 서명 호환 변수 이름은 [역할별 주입 계약](IMG-03C_IT_REAL_CATALOG_PILOT.md#r2-서명-자격증명과-실행-단계)을 따른다. 운영 `.env` 재사용, 명령행 인자·셸 이력·Git·로그 노출은 금지한다. 기존 비밀관리 경로가 없으면 승인된 운영자가 별도 SSH 세션의 비에코 입력으로 필요한 프로세스 환경만 구성하고 종료 후 정리한다. 추적 모드와 환경 덤프도 사용하지 않는다.
-3. 권리·접근 근거, 새 계획 및 실행 승인 확보 후에만 실제 다운로드와 R2 작업을 시작한다. 기존 R2 역할 테스트, Cloud MySQL·TLS·Chromium과 단위 테스트 결과는 재사용한다. 이번 검토에서는 OCI 로그인·DB 기동·이미지 다운로드·R2 요청을 수행하지 않았다.
+3. 새 계획 검토 및 실행 승인 후에만 실제 다운로드와 R2 작업을 시작한다. 기존 R2 역할 테스트, Cloud MySQL·TLS·Chromium과 단위 테스트 결과는 재사용한다. 이번 검토에서는 OCI 로그인·DB 기동·이미지 다운로드·R2 요청을 수행하지 않았다.
 
 Draft PR #32의 검토 시작 HEAD `ba5087ce8f800f6cbd27398c91c4ff8f80df26b8`에서 Windows R2 오프라인 사전점검과 전체 `verify`가 성공했다. 이 CI는 OCI 적합성이나 새 실행 계획을 승인하는 증거로 쓰지 않는다. [기준 HEAD CI](https://github.com/ki-sd/SakeZuki/actions/runs/46661427479)
 
@@ -103,9 +103,8 @@ CPU shares는 서비스당 128이며 소진 시 강제로 작업을 끊는 CPU �
 운영자 SSH에서 **리뷰한 PR 커밋을 별도 디렉터리에 checkout**한 후 해당 checkout의 루트에서 실행한다. 호스트의 Python 3·OpenSSL과 Docker만 사용한다. 사전점검에서 태그가 이미 확인되면 해당 pull은 생략할 수 있다.
 
 ```bash
-sudo -v
-sudo docker --host=unix:///var/run/docker.sock pull mysql:8.4.13
-sudo docker --host=unix:///var/run/docker.sock pull eclipse-temurin:21-jdk
+sudo -n docker --host=unix:///var/run/docker.sock pull mysql:8.4.13
+sudo -n docker --host=unix:///var/run/docker.sock pull eclipse-temurin:21-jdk
 pilot_state="$HOME/img03c-pilot-state"
 python3 scripts/manage_catalog_image_pilot.py --sudo check "$pilot_state"
 python3 scripts/manage_catalog_image_pilot.py --sudo setup "$pilot_state"
@@ -122,3 +121,27 @@ DB 자격증명과 CA 자료는 장비의 0700 상태 디렉터리에 남는다.
 Cloud Linux amd64에서 Docker Compose 설정, Java 21.0.13.1, MySQL 8.4.13, Flyway V1–V16, 네 JDBC 역할의 TLS, SAN 불일치·신뢰되지 않은 CA 거부, 기존 시드 10,337건 및 레거시 URL 4,037건을 확인했다. Cloud의 기존 Gradle 캐시는 별도 준비 디렉터리에 사본으로 재사용했다. OCI의 ARM64 기동, 신규 Gradle 캐시 초기화 속도, 컨테이너 직접 원본 경로, SigV4와 실제 이미지 작업은 미검증이다. Eclipse Temurin 21 JDK의 ARM64 매니페스트도 확인했다(`sha256:35c2a7e18b72eb4e5c9c6d3fbaf453129f163f640117f1a0c18d8bae3c5eacb9`).
 
 같은 리허설에서 20건 매핑과 범위 SHA를 대조했다. MySQL 컨테이너를 새 ID로 재생성한 뒤 기존 볼륨에서 데이터·계정·빈 원장을 다시 읽었다. `stop → verify → status → stop`이 끝났고, 768 MiB Worker의 TLS 상태 조회는 빈 작업 상태를 반환했다. 다른 상태 디렉터리에서 같은 Compose 프로젝트를 조회하면 소유 라벨 불일치로 거부된다.
+
+## OCI ARM64 첫 setup 실패와 기존 상태 복구 (2026-12-02 KST)
+
+사용자의 OCI 실행에서 네이티브 ARM64 이미지와 MySQL readiness 및 OpenJDK 21.0.13.1 확인까지 통과했다. 이후 기준 HEAD `bde9268`은 최상위 프로세스 이름인 `sudo 1`만 표시했다. 기존 파일럿 볼륨과 상태는 남아 있고 운영 컨테이너는 계속 기동 중이었다. `sudo -v`는 암호를 요구했으며 실제 실행에 필요한 `sudo -n docker`는 동작했다. 호스트 sudo 정책 변경은 필요 없다.
+
+이전 출력으로는 정확한 실패 단계나 원인을 확정할 수 없다. Java 버전 확인에 이어 실행되는 첫 단계는 Backend `authE2eClasspath`다. OCI의 신규 Gradle 사용자 홈은 캐시가 없었고 이전 Cloud 성공 실측은 캐시를 재사용했다. 별도 Cloud amd64 빈 캐시 검사는 Gradle 9.7.1 Wrapper가 `services.gradle.org`을 해석하지 못해 실패했다. 이는 Cloud 컨테이너에서 직접 재현한 결과다. OCI의 컨테이너 DNS·TLS 및 아티팩트 경로, UID/GID 쓰기 권한, checkout 경로, 메모리와 후속 DB 단계는 아래 재실행의 진단 결과로 판별한다. 현재 OCI에서 sudo 권한 오류, OOM, ARM64 비호환을 확인한 근거는 없다. 기준 HEAD의 [전체 CI](https://github.com/ki-sd/SakeZuki/actions/runs/46670992006)는 성공했다.
+
+관리 도구는 각 단계의 START/OK/FAIL과 실패한 명령 종류, 종료 코드 및 분류를 출력한다. `setup-diagnostics.log`에는 이 요약만 이어 쓴다. Wrapper·의존성 실패에서 DNS/TLS, 아티팩트 HTTP 상태, 권한, Java heap 부족 또는 daemon 종료 신호를 구분한다. SQL, 환경변수, 명령행이나 자식 프로세스의 로그 원문은 출력하지 않는다. Backend·Tools 클래스패스 준비는 DB 역할 생성과 Flyway 이전에 실행한다.
+
+기준 HEAD를 실행한 **기존 파일럿 checkout과 상태 경로를 유지**한다. 최신 PR 커밋으로 갱신한 뒤 아래 명령을 실행한다. `recover`는 소유 라벨과 DB 시크릿 마운트, 미완료 표식, 컨테이너 정지 상태를 확인한다. 격리 DB만 잠시 시작해 스키마, 파일럿 계정 및 승인·작업 원장을 읽는다. 초기 상태에서만 같은 볼륨으로 준비를 이어간다. DB에 작업·승인 또는 부분 초기화 데이터가 있으면 멈추고 볼륨을 보존한다. `setup-ready` 표식이 생성되면 `verify`를 사용한다.
+
+```bash
+cd /home/ubuntu/SakeZuki-pilot
+pilot_state=/home/ubuntu/img03c-pilot-state
+python3 scripts/manage_catalog_image_pilot.py --sudo recover "$pilot_state"
+# recover 성공 후
+python3 scripts/manage_catalog_image_pilot.py --sudo verify "$pilot_state"
+```
+
+실패하면 단계의 `[FAIL]`과 `Pilot setup:` 분류 한 줄만 공유하면 된다. 승인·작업 이력 또는 부분 초기화 때문에 거부된 환경은 자동 초기화 대상에서 제외한다. 진단·복구는 기존 컨테이너를 재활용하고 볼륨·캐시·실패 증거를 보존한다.
+
+사용자가 원본 이미지 이용 허가를 받았다고 확인했다. Codex는 증빙을 직접 검토하지 않았다. PRIVATE_DELIVERY 구조를 유지하며 이 작업에서는 실제 원본 이미지 다운로드나 R2 쓰기를 하지 않았다.
+
+Cloud 전체 setup도 빈 캐시에서 `Gradle authE2eClasspath`의 `exit=1 (dns-resolution)`으로 중단됐다. 기존 Cloud 캐시 사본을 해당 파일럿에 채운 후 같은 상태 디렉터리와 볼륨에서 `recover`가 성공했다. Flyway V1–V16, 20건 범위 SHA, 영속 DB 재생성 및 Worker TLS 상태를 확인했다. 완료 표식이 있거나 초기화된 테이블이 있는 경우는 모두 재초기화를 거부했다. 기존 Cloud 준비 스크립트도 캐시를 사용해 별도 격리 DB에서 검증했다. Cloud 빈 캐시 빌드 완주와 OCI ARM64 재시도는 아직 검증되지 않았다.
