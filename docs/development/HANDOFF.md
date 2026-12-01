@@ -14,7 +14,7 @@
 
 - [IMG-03C-IT 역할별 R2 사전점검](IMG-03C_IT_R2_ROLE_PREFLIGHT.md)의 사용자 Windows 실행이 통과했다. GET 28회·PUT 17회·DELETE 6회, 8,139바이트 저장 및 이번 실행의 객체 6개 정리를 확인했다. [PR #31](https://github.com/ki-sd/SakeZuki/pull/31)에 깨끗한 체크아웃의 클래스패스 준비 수정과 검증 근거를 기록한다. 직접 공개 설정, 격리 DB 및 파일럿 실행 승인은 확인 대기다.
 
-[IMG-03C-IT 파일럿](IMG-03C_IT_REAL_CATALOG_PILOT.md)의 Cloud DB·TLS·20건 계획·브라우저 결과는 재사용한다. Cloud 전용 프록시 지원 개발을 종료하고 기존 OCI A1을 실행 후보로 검토한다. [OCI 사전점검](IMG-03C_IT_OCI_PREFLIGHT.md)의 호스트 자원·서비스·직접 DNS/TLS, 격리 DB 지속성 및 ARM64 실기, 원본 이용 근거와 실행 승인이 남아 있다.
+[IMG-03C-IT 파일럿](IMG-03C_IT_REAL_CATALOG_PILOT.md)의 Cloud 검증을 재사용한다. [OCI 런북](IMG-03C_IT_OCI_PREFLIGHT.md)에 사용자의 A1 자원·직접 DNS/TLS 실측과 Java 21 컨테이너·영속 MySQL 구성 절차를 기록했다. OCI ARM64 기동, 원본 이용 근거와 실제 이미지 실행 승인이 남아 있다.
 
 ## 중단 시 체크포인트
 

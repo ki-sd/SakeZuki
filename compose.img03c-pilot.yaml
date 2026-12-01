@@ -1,0 +1,114 @@
+# Standalone project. Invoke through scripts/manage_catalog_image_pilot.py.
+x-java: &pilot-java
+  image: eclipse-temurin:21-jdk
+  user: "${PILOT_UID:?}:${PILOT_GID:?}"
+  mem_limit: 1152m
+  memswap_limit: 1152m
+  cpu_shares: 128
+  init: true
+  labels:
+    com.sakezuki.pilot.state: ${PILOT_OWNER:?}
+  entrypoint: ["sleep", "infinity"]
+  environment:
+    HOME: /tmp
+    GRADLE_USER_HOME: ${PILOT_STATE:?}/gradle
+
+services:
+  pilot-db:
+    image: mysql:8.4.13
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpu_shares: 128
+    labels:
+      com.sakezuki.pilot.state: ${PILOT_OWNER:?}
+    environment:
+      MYSQL_DATABASE: sakezuki_img03c_it
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/pilot_mysql_password
+    secrets:
+      - pilot_mysql_password
+    command:
+      - --ssl-ca=/pilot-tls/ca.pem
+      - --ssl-cert=/pilot-tls/server.pem
+      - --ssl-key=/pilot-tls/server-key.pem
+      - --require-secure-transport=ON
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=24
+    ports:
+      - "127.0.0.1:${PILOT_PORT:?}:3306"
+    volumes:
+      - pilot-db-data:/var/lib/mysql
+      - type: bind
+        source: ${PILOT_STATE:?}/tls
+        target: /pilot-tls
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      default:
+        aliases:
+          - pilot-db-unverified
+
+  pilot-java:
+    <<: *pilot-java
+    volumes:
+      - &checkout
+        type: bind
+        source: ${PILOT_REPO:?}
+        target: ${PILOT_REPO:?}
+        bind:
+          create_host_path: false
+      - &gradle
+        type: bind
+        source: ${PILOT_STATE:?}/gradle
+        target: ${PILOT_STATE:?}/gradle
+        bind:
+          create_host_path: false
+      - &bootstrap
+        type: bind
+        source: ${PILOT_STATE:?}/java-bootstrap
+        target: ${PILOT_STATE:?}/java-bootstrap
+        bind:
+          create_host_path: false
+
+  pilot-worker:
+    <<: *pilot-java
+    profiles: ["worker"]
+    mem_limit: 768m
+    memswap_limit: 768m
+    volumes:
+      - <<: *checkout
+        read_only: true
+      - <<: *gradle
+        read_only: true
+      - <<: *bootstrap
+        read_only: true
+      - type: bind
+        source: ${PILOT_STATE:?}/pilot-worker.env
+        target: ${PILOT_STATE:?}/pilot-worker.env
+        read_only: true
+        bind:
+          create_host_path: false
+
+  pilot-inventory:
+    <<: *pilot-java
+    profiles: ["inventory"]
+    network_mode: service:pilot-db
+    volumes:
+      - *checkout
+      - *gradle
+      - <<: *bootstrap
+        read_only: true
+
+secrets:
+  pilot_mysql_password:
+    file: ${PILOT_STATE:?}/mysql-root.password
+
+volumes:
+  pilot-db-data:
+    labels:
+      com.sakezuki.pilot.state: ${PILOT_OWNER:?}
+
+networks:
+  default:
+    labels:
+      com.sakezuki.pilot.state: ${PILOT_OWNER:?}

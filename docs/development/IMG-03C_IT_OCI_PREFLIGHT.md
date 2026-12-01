@@ -2,7 +2,7 @@
 
 2026-12-01 KST. 사용자가 Cloud 전용 네트워크 호환 기능 개발을 종료하고 기존 OCI를 실제 파일럿 후보로 검토하기로 결정했다. 제품의 DNS rebinding·SSRF·TLS 방어와 `production-private` 계약을 유지한다. [기존 Cloud 검증과 20건 범위](IMG-03C_IT_REAL_CATALOG_PILOT.md)
 
-과거 운영 기록에는 A1 ARM64, Ubuntu 24.04, 1 OCPU, RAM 6GB, swap 2GB, Docker Compose, MySQL·Backend·Frontend·Nginx 기동이 있다. 현재 Cloud 세션에는 등록된 OCI 연결과 사용할 SSH 에이전트가 없으며 승인된 OCI 호스트 주소도 확인되지 않았다. 현재 자원량·프로세스·DB 상태·Java 설치·네트워크는 미측정이다. [운영 상태](PROJECT_STATE.md#사용자-제공-운영-기록) · [OCI 배포 문서](../oci-public-deployment.md)
+과거 운영 기록에는 A1 ARM64, Ubuntu 24.04, 1 OCPU, RAM 6GB, swap 2GB, Docker Compose, MySQL·Backend·Frontend·Nginx 기동이 있다. 현재 OCI 실측은 아래의 사용자 제공 기록으로 갱신한다. [운영 상태](PROJECT_STATE.md#사용자-제공-운영-기록) · [OCI 배포 문서](../oci-public-deployment.md)
 
 ## 운영자 읽기 전용 점검
 
@@ -68,8 +68,7 @@ HTTP 000, DNS 실패 또는 TLS 오류는 연결 미확인이다. 인증서 검�
 ## ARM64 준비와 자원 배치
 
 - Docker Hub의 `mysql:8.4.13` 인덱스에서 `linux/arm64/v8` 매니페스트 `sha256:ca75bd73d5bdbd296b5a2136f5b9cc24ef59e79231dfd7cd86b05a075bb0f2b5`를 확인했다. OCI 로컬 이미지와 Java 21 JDK, Python 3, OpenSSL, Docker 소켓, Gradle 의존성 접근을 현장에서 확인한다. WebP는 순수 Java TwelveMonkeys를 쓰며 OCI ARM64 실기 결과는 없다. [WebP 구현](IMG-03C-2A_WEBP_INPUT_COMPATIBILITY.md#디코더와-보안-경계)
-- 권장 구성은 별도 Compose 프로젝트 `sakezuki-img03c-it`, 파일럿 전용 컨테이너·네트워크·이름 있는 볼륨 및 `sakezuki_img03c_it` 스키마다. DB는 호스트 `127.0.0.1:3387` 등 비어 있는 포트에 바인딩한다. 운영 Compose 이름·네트워크·볼륨·계정과 공유하지 않는다. Worker와 파일럿 Backend를 호스트에서 실행하면 기존 IP SAN `127.0.0.1`과 JDBC `VERIFY_IDENTITY`를 그대로 재사용할 수 있다. Backend를 Compose로 옮기려면 전용 서비스 DNS를 인증서 SAN과 JDBC에 일치시키고 다시 검증해야 한다.
-- [준비 스크립트](../../scripts/prepare_catalog_image_pilot.py)는 Linux, 로컬 Docker 소켓, 미리 받은 MySQL 이미지(`--pull=never`)를 사용한다. 컨테이너마다 임의 이름을 만들고 전용 CA·TLS·권한 분리·Flyway V1–V16·dry-run·20건 적격성·빈 작업 원장을 검증한다. 현재 데이터 디렉터리는 `tmpfs`이며, 별도 Compose의 기존 DB를 초기화하는 입력이나 영속 볼륨 옵션은 없다. 승인된 일회성 격리 리허설에는 그대로 사용할 수 있다. 실제 파일럿의 중단·재개를 위해서는 별도 승인된 전용 볼륨 구성이 필요하다. 적용 시 초기화 대상의 컨테이너·볼륨·포트·스키마를 문서화하고 재시작 후 데이터·작업 원장·TLS 보존을 입증한다. CA 키는 발급 후 제거되며 인증서는 14일 유효하므로 실행 기간을 확인한다.
+- OCI 구성과 Linux ARM64용 준비 명령은 아래의 격리 실행 도구 절을 따른다. 전용 CA는 발급 후 서명 키를 제거하며 서버 인증서는 14일 유효하다.
 - 사양이 과거 기록과 같다면 **단계 실행을 기본안**으로 삼는다. 기존 운영 서비스는 유지한다. 정상/부하 시 `MemAvailable`, `vmstat`의 swap 입출력·CPU 대기, 컨테이너 사용량, Docker 볼륨·이미지·빌드 캐시가 쓰이는 파일시스템과 inode를 확인한다. 시험 DB 기동 후에 다시 측정하고 운영 readiness가 저하되거나 swap I/O가 지속되면 다음 단계 진입을 보류한다. 처음에는 격리 DB와 Worker 1개만 실행한다. Worker를 종료한 뒤 격리 DB를 보존하고 Backend·Frontend를 별도 loopback 포트에서 기동해 브라우저 확인을 진행한다. Chromium이나 빌드까지 같이 실행할 여유가 부족하면 빌드·브라우저를 별도 시점에 실행하고 기존 SSH 포워딩으로 파일럿 앱만 확인할 수 있다. 테스트 DB 포트의 외부 공개는 필요 없다.
 
 ## 계획과 시크릿 승인 경계
@@ -79,3 +78,47 @@ HTTP 000, DNS 실패 또는 TLS 오류는 연결 미확인이다. 인증서 검�
 3. 권리·접근 근거, 새 계획 및 실행 승인 확보 후에만 실제 다운로드와 R2 작업을 시작한다. 기존 R2 역할 테스트, Cloud MySQL·TLS·Chromium과 단위 테스트 결과는 재사용한다. 이번 검토에서는 OCI 로그인·DB 기동·이미지 다운로드·R2 요청을 수행하지 않았다.
 
 Draft PR #32의 검토 시작 HEAD `ba5087ce8f800f6cbd27398c91c4ff8f80df26b8`에서 Windows R2 오프라인 사전점검과 전체 `verify`가 성공했다. 이 CI는 OCI 적합성이나 새 실행 계획을 승인하는 증거로 쓰지 않는다. [기준 HEAD CI](https://github.com/ki-sd/SakeZuki/actions/runs/46661427479)
+
+## 사용자 제공 OCI 실측 (2026-12-01 KST)
+
+운영자 SSH 출력으로 `alwaysfree-a1-2`의 aarch64, 1 OCPU, RAM 5,903 MiB 중 MemAvailable 4,345 MiB, swap 2,047 MiB 및 I/O 0을 확인했다. CPU idle 98–100%, 부하 평균 0.08/0.02/0.01, 루트 디스크 가용 38 GB, inode 사용률 5%였다. Compose v5.8.0이며 `ubuntu` 사용자의 `sudo docker` 접속은 정상이다. 호스트 Java·javac 및 3387/8387/3087 리스너는 없었다.
+
+기존 프로젝트는 `sakezuki`이며 `/home/ubuntu/SakeZuki/docker-compose.yaml`과 `/home/ubuntu/sakezuki-local.yaml`을 사용한다. 네 컨테이너는 4일간 기동했고 MySQL은 healthy였다. Nginx/Frontend/Backend/MySQL 메모리는 각각 2.973/50.55/294.7/479.9 MiB(약 828 MiB)였다. Nginx와 MySQL은 127.0.0.1:80 및 :3307이다. Docker 이미지 2.083 GB, 로컬 볼륨 239.5 MB, 빌드 캐시 3.112 GB로 보고됐다. `mysql:8.4`가 있었으며 파일럿 고정 태그 `mysql:8.4.13`과 Java 이미지는 별도로 받는다.
+
+같은 OCI 셸에서 원본과 R2 계정 엔드포인트의 IPv4/IPv6 DNS 및 무프록시 TLS 검증이 성공했다. 원본 홈페이지 HEAD 200, R2 무인증 계정 루트 HEAD 400, 양쪽 TLS verify 0이다. 이 결과는 사용자 제공 실측이다. Java 컨테이너의 실제 원본 IP 고정 연결과 실제 SigV4는 실행 단계의 확인 사항이다.
+
+## 격리 실행 도구
+
+[전용 Compose](../../compose.img03c-pilot.yaml)와 [관리 스크립트](../../scripts/manage_catalog_image_pilot.py)는 운영 프로젝트와 다른 checkout, Compose 프로젝트, 볼륨, 네트워크, 스키마 및 계정을 쓴다. 기존 운영 checkout이나 .env를 경유하지 않는다. Docker는 명시적인 로컬 소켓을 사용하고 `--sudo`는 Docker 명령에만 적용한다. `setup`은 새 상태 디렉터리와 빈 전용 프로젝트, 가용 포트, 호스트와 일치하는 로컬 이미지를 요구한다. 프로젝트 리소스의 소유 라벨을 점검한다.
+
+| 서비스 | 제한 | 실행 |
+| --- | --- | --- |
+| MySQL 8.4.13 | 메모리·memswap 1 GiB, InnoDB 버퍼 256 MiB, 최대 연결 24 | 파일럿 전용 영속 볼륨·127.0.0.1:3387. Compose의 별도 파일에서 부트스트랩 비밀번호를 읽는다. |
+| Java 21 준비·인벤토리 | 메모리·memswap 1,152 MiB, Gradle worker 1 | 같은 JDK 이미지를 사용한다. 인벤토리에서만 격리 DB 네트워크 namespace를 공유해 기존 loopback 정책을 유지한다. |
+| Java 21 Worker | 메모리·memswap 768 MiB, Java heap 최대 384 MiB, JVM 1 CPU 인식 | 전용 브리지에서 `pilot-db:3306`과 DNS SAN을 검증한다. 읽기 전용 checkout·classpath·Worker 역할 파일만 마운트한다. |
+| 격리 Backend·Frontend | 후속 예산 약 512·256 MiB | 이 도구에서 기동하지 않는다. 별도 검증 단계를 승인한 뒤 Worker를 종료한 상태에서 8387/3087 등 loopback 포트를 사용한다. |
+
+CPU shares는 서비스당 128이며 소진 시 강제로 작업을 끊는 CPU 쿼터를 두지 않는다. 1 OCPU에서 준비와 Worker는 순차 실행한다. OCI 실기에서 Docker 제한 적용, 실제 peak RSS와 운영 readiness를 다시 측정한다.
+
+운영자 SSH에서 **리뷰한 PR 커밋을 별도 디렉터리에 checkout**한 후 해당 checkout의 루트에서 실행한다. 호스트의 Python 3·OpenSSL과 Docker만 사용한다. 사전점검에서 태그가 이미 확인되면 해당 pull은 생략할 수 있다.
+
+```bash
+sudo -v
+sudo docker --host=unix:///var/run/docker.sock pull mysql:8.4.13
+sudo docker --host=unix:///var/run/docker.sock pull eclipse-temurin:21-jdk
+pilot_state="$HOME/img03c-pilot-state"
+python3 scripts/manage_catalog_image_pilot.py --sudo check "$pilot_state"
+python3 scripts/manage_catalog_image_pilot.py --sudo setup "$pilot_state"
+python3 scripts/manage_catalog_image_pilot.py --sudo verify "$pilot_state"
+python3 scripts/manage_catalog_image_pilot.py --sudo status "$pilot_state"
+```
+
+`setup`은 Flyway 및 역할·TLS 검증, DB 기반 20건 계획 작성, MySQL 컨테이너 재생성과 시드·검증용 회원·Flyway 및 작업 원장 상태 비교를 수행한다. 새 UUID·계획 SHA·계획 파일 SHA와 기존 범위 SHA를 기록한다. `verify`는 영속 DB를 시작하고 768 MiB Worker에서 기존 CLI의 읽기 전용 `status`를 실행하며 Worker를 종료한다. `stop`은 같은 상태 경로를 지정하며 파일럿 컨테이너만 정지하고 DB 볼륨과 상태 파일을 유지한다. 운영 서비스는 명령 대상에서 제외된다.
+
+DB 자격증명과 CA 자료는 장비의 0700 상태 디렉터리에 남는다. 파일럿 실행은 별도 승인 단계다. 승인 뒤 기존 비밀관리 경로 또는 SSH 비에코 입력을 사용하고, Worker 프로세스에만 시크릿을 전송한다. Docker 서비스 환경, 명령 인자, 셸 이력 또는 로그에는 실키를 넣지 않는다. 이 도구는 R2 키 입력·승인 기록·큐 등록·실제 이미지 처리·객체 삭제를 제공하지 않는다. 쓰기 실행 전 대상 UUID와 역할을 뒷받침하는 승인 증거 및 작업 원장과 저장 객체를 연결한 정확한 버킷·키 매니페스트 기록 절차를 확정한다. 기존 `orphans` 출력의 자산 ID만으로 삭제 대상을 확정할 수 없다.
+
+### Cloud 실측 범위
+
+Cloud Linux amd64에서 Docker Compose 설정, Java 21.0.13.1, MySQL 8.4.13, Flyway V1–V16, 네 JDBC 역할의 TLS, SAN 불일치·신뢰되지 않은 CA 거부, 기존 시드 10,337건 및 레거시 URL 4,037건을 확인했다. Cloud의 기존 Gradle 캐시는 별도 준비 디렉터리에 사본으로 재사용했다. OCI의 ARM64 기동, 신규 Gradle 캐시 초기화 속도, 컨테이너 직접 원본 경로, SigV4와 실제 이미지 작업은 미검증이다. Eclipse Temurin 21 JDK의 ARM64 매니페스트도 확인했다(`sha256:35c2a7e18b72eb4e5c9c6d3fbaf453129f163f640117f1a0c18d8bae3c5eacb9`).
+
+같은 리허설에서 20건 매핑과 범위 SHA를 대조했다. MySQL 컨테이너를 새 ID로 재생성한 뒤 기존 볼륨에서 데이터·계정·빈 원장을 다시 읽었다. `stop → verify → status → stop`이 끝났고, 768 MiB Worker의 TLS 상태 조회는 빈 작업 상태를 반환했다. 다른 상태 디렉터리에서 같은 Compose 프로젝트를 조회하면 소유 라벨 불일치로 거부된다.

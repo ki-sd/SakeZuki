@@ -7,13 +7,13 @@ from pathlib import Path
 import re
 import secrets
 import shlex
-import shutil
 import socket
 import subprocess
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = "sakezuki_img03c_it"
+SCOPE_SHA = "03a7c3491cbb5f0edc3135118405dbf163db040b57b9039514754737b7f38772"
 PILOT = ROOT / "docs/development/IMG-03C_IT_REAL_CATALOG_PILOT.md"
 DOCKER = ["docker", "--host=unix:///var/run/docker.sock"]
 DOCKER_ENV = {k: v for k, v in os.environ.items() if k not in {
@@ -74,8 +74,8 @@ class PilotJdbc {
 """
 
 
-def run(args, *, env=None, cwd=ROOT, input_text=None, expected_error=None):
-    result = subprocess.run(args, cwd=cwd, env=env, input=input_text, capture_output=True, text=True, timeout=240)
+def run(args, *, env=None, cwd=ROOT, input_text=None, expected_error=None, timeout=240):
+    result = subprocess.run(args, cwd=cwd, env=env, input=input_text, capture_output=True, text=True, timeout=timeout)
     if expected_error is not None:
         if result.returncode == 0 or expected_error not in result.stderr:
             raise RuntimeError("Expected TLS certificate rejection")
@@ -87,7 +87,7 @@ def run(args, *, env=None, cwd=ROOT, input_text=None, expected_error=None):
     return result.stdout
 
 
-def certificates(state):
+def certificates(state, dns_name=None):
     mounted = state / "tls"
     mounted.mkdir(mode=0o755)
     mounted.chmod(0o755)  # Parent state directory remains 0700.
@@ -99,32 +99,41 @@ def certificates(state):
     run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes",
          "-subj", "/CN=SakeZuki isolated pilot", "-keyout", str(server_key), "-out", str(request)])
     extensions = state / "server.ext"
-    extensions.write_text("basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n",
+    san = "IP:127.0.0.1" + (f",DNS:{dns_name}" if dns_name else "")
+    extensions.write_text(f"basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName={san}\n",
                           encoding="utf-8")
     run(["openssl", "x509", "-req", "-in", str(request), "-CA", str(ca), "-CAkey", str(key),
          "-set_serial", "1", "-days", "14", "-extfile", str(extensions), "-out", str(server)])
     for pem in (ca, server, server_key):
         pem.chmod(0o644)  # mysql UID in the container can read the bind-mounted files.
     key.unlink()  # Pilot has no further certificate issuance.
-    trust = state / "pilot-truststore"
-    shutil.copyfile(Path(os.environ["JAVA_HOME"]) / "lib/security/cacerts", trust)
-    run(["keytool", "-importcert", "-noprompt", "-alias", "sakezuki-pilot", "-file", str(ca),
-         "-keystore", str(trust), "-storepass", "changeit"])
     run(["openssl", "verify", "-CAfile", str(ca), "-verify_ip", "127.0.0.1", str(server)])
-    return mounted, trust
+    if dns_name:
+        run(["openssl", "verify", "-CAfile", str(ca), "-verify_hostname", dns_name, str(server)])
+    return mounted
+
+
+def check_port(port):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", port))
+
+
+def wait_for_mysql(sql, port):
+    for _ in range(75):
+        try:
+            if sql("SELECT @@require_secure_transport;").strip() == "1":
+                with socket.create_connection(("127.0.0.1", port), timeout=2):
+                    return
+        except (RuntimeError, OSError):
+            pass
+        time.sleep(1)
+    raise RuntimeError("Pilot MySQL readiness timed out")
 
 
 def prepare(state, port):
-    with socket.socket() as probe:
-        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        probe.bind(("127.0.0.1", port))
+    check_port(port)
     run(DOCKER + ["info", "--format", "{{.ServerVersion}}"], env=DOCKER_ENV)
-    backend = ROOT / "backend"
-    run(["bash", "./gradlew", "-q", "--console=plain", "authE2eClasspath"], cwd=backend)
-    classpath = (backend / "build/auth-e2e-classpath.txt").read_text()
-    mounted, trust = certificates(state)
-    helper = state / "PilotJdbc.java"
-    helper.write_text(JDBC_PROBE, encoding="utf-8")
+    mounted = certificates(state)
     db_url = f"jdbc:mysql://127.0.0.1:{port}/{SCHEMA}"
     password = {role: secrets.token_hex(24) for role in ("root", "schema", "reader", "approver", "worker", "backend")}
     credentials = state / "mysql.env"
@@ -142,112 +151,121 @@ def prepare(state, port):
                                  'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -B --default-character-set=utf8mb4'],
                        env=DOCKER_ENV, input_text=statement)
 
-        for _ in range(75):
-            try:
-                if sql("SELECT @@require_secure_transport;").strip() == "1":
-                    with socket.create_connection(("127.0.0.1", port), timeout=2):
-                        break
-            except (RuntimeError, OSError):
-                pass
-            time.sleep(1)
-        else:
-            raise RuntimeError("Pilot MySQL readiness timed out")
-
-        def account(user, role):
-            return (f"CREATE USER 'pilot_{user}'@'%' IDENTIFIED BY '{password[user]}' REQUIRE SSL;\n"
-                    f"GRANT '{role}' TO 'pilot_{user}'@'%';\n"
-                    f"SET DEFAULT ROLE '{role}' TO 'pilot_{user}'@'%';\n")
-
-        base_sql = (ROOT / "scripts/catalog-db-roles.sql").read_text().replace("__CATALOG_SCHEMA__", SCHEMA)
-        bootstrap, grants = base_sql.split("-- Table-specific grants (apply after Flyway).")
-        sql(bootstrap + account("schema", "catalog_migrator"))
-        trust_flags = f"-Djavax.net.ssl.trustStore={trust} -Djavax.net.ssl.trustStorePassword=changeit"
-        child_env = dict(os.environ, JAVA_TOOL_OPTIONS=(os.environ.get("JAVA_TOOL_OPTIONS", "") + " " + trust_flags).strip())
-
-        def jdbc(role, *args, env=child_env, expected_error=None):
-            return run(["java", "-Djava.net.preferIPv4Stack=true", "-cp", classpath, str(helper), *args],
-                       env=dict(env, PILOT_JDBC_USER=f"pilot_{role}", PILOT_JDBC_PASSWORD=password[role]),
-                       expected_error=expected_error)
-
-        jdbc("schema", "migrate", db_url, str(backend / "src/main/resources/db/migration"))
-        private = (ROOT / "scripts/catalog-image-db-roles.sql").read_text().replace("__CATALOG_SCHEMA__", SCHEMA)
-        sql(grants + private + """CREATE ROLE 'pilot_inventory';
-            GRANT 'catalog_reader' TO 'pilot_inventory';
-            """ + "".join(f"GRANT SELECT ON `{SCHEMA}`.`{table}` TO 'pilot_inventory';\n" for table in
-                          ("SAKE_IMAGE", "IMAGE_ASSET", "IMAGE_OBJECT", "IMAGE_RIGHTS_EVENT", "PUBLIC_SAKE_IMAGE"))
-            + account("reader", "pilot_inventory") + account("approver", "catalog_image_approver")
-            + account("worker", "catalog_image_migrator") + account("backend", "catalog_backend_runtime"))
-        for role, default, forbidden in (
-                ("reader", "pilot_inventory", "MEMBER"),
-                ("approver", "catalog_image_approver", "IMAGE_OBJECT"),
-                ("worker", "catalog_image_migrator", "MEMBER"),
-                ("backend", "catalog_backend_runtime", None)):
-            result = jdbc(role, "check", db_url, *([f"SELECT * FROM {forbidden} LIMIT 1"] if forbidden else []))
-            if f"role=`{default}`@`%`" not in result:
-                raise RuntimeError("Unexpected default role")
-            print(result.strip(), flush=True)
-        jdbc("worker", "check", db_url.replace("127.0.0.1", "localhost"), expected_error="tls_certificate_rejected")
-        jdbc("worker", "check", db_url, env=os.environ, expected_error="tls_certificate_rejected")
-        print("VERIFY_IDENTITY rejected both SAN mismatch and untrusted CA", flush=True)
-
-        counts = sql(f"""USE {SCHEMA};
-            SELECT COUNT(*),SUM(image_url IS NOT NULL AND image_url <> '') FROM SAKE;
-            SELECT GROUP_CONCAT(CAST(version AS UNSIGNED) ORDER BY installed_rank)
-                FROM flyway_schema_history WHERE success=1 AND version IS NOT NULL;
-            SELECT (SELECT COUNT(*) FROM CATALOG_IMAGE_RUN),(SELECT COUNT(*) FROM CATALOG_IMAGE_JOB);
-        """).splitlines()
-        if counts != ["10337\t4037", ",".join(map(str, range(1, 17))), "0\t0"]:
-            raise RuntimeError("Schema or fixture counts differ")
-        print("Flyway V1-V16 validated; catalog=10337 legacy=4037; approvals=0 jobs=0", flush=True)
-        owners = sql(f"""USE {SCHEMA};
-            INSERT INTO MEMBER(email,name,address1,phone) VALUES
-                 ('pilot-owner@example.invalid','Pilot owner','Test fixture','pilot-owner'),
-                 ('pilot-other@example.invalid','Pilot other','Test fixture','pilot-other');
-            INSERT INTO MEMBER_AUTHORITY(member_no,authority)
-                 SELECT no,'ROLE_USER' FROM MEMBER WHERE email IN ('pilot-owner@example.invalid','pilot-other@example.invalid');
-            SELECT no FROM MEMBER WHERE email='pilot-owner@example.invalid';
-            """).strip()
-        roles = {
-            "inventory": dict(IMG03C_JDBC_URL=db_url, IMG03C_DB_USER="pilot_reader",
-                              IMG03C_DB_PASSWORD=password["reader"], IMG03C_INVENTORY_SSL_MODE="VERIFY_IDENTITY"),
-            "approver": dict(IMG03C_EXECUTION_MODE="PRODUCTION", IMG03C_EXECUTION_JDBC_URL=db_url,
-                             IMG03C_APPROVER_DB_USER="pilot_approver", IMG03C_APPROVER_DB_PASSWORD=password["approver"]),
-            "worker": dict(IMG03C_EXECUTION_MODE="PRODUCTION", IMG03C_EXECUTION_JDBC_URL=db_url,
-                           IMG03C_WORKER_DB_USER="pilot_worker", IMG03C_WORKER_DB_PASSWORD=password["worker"]),
-            "backend": dict(SPRING_DATASOURCE_URL=db_url + "?sslMode=VERIFY_IDENTITY",
-                            MYSQL_USER="pilot_backend", MYSQL_PASSWORD=password["backend"],
-                            SPRING_FLYWAY_ENABLED="false"),
-        }
-        tools = ["bash", "./gradlew", "-q", "--console=plain"]
-        plan = state / "catalog-pilot-plan.json"
-        plan.write_text(run(tools + ["catalogImageDryRun", "--args=--dry-run"],
-                            env=dict(child_env, **roles["inventory"]), cwd=ROOT / "tools"), encoding="utf-8")
-        candidates = re.findall(r"^\| (\d+) \| (\d+) \| `([^\x60]+)` \|$", PILOT.read_text(), re.MULTILINE)
-        if len(candidates) != 20:
-            raise RuntimeError("Expected the existing 20 pilot candidates")
-        scope = ",".join(row[0] for row in candidates)
-        items = {str(item["catalog"]["no"]): item for item in json.loads(plan.read_text())["plan"]["items"]}
-        for pk, source, filename in candidates:
-            row = items[pk]["catalog"]
-            if (str(row["sourceId"]) != source or row["legacyUrl"] != "https://sake-guide.com/images/sake/main/big_" + filename):
-                raise RuntimeError("Catalog candidate differs from the reviewed list")
-        result = run(tools + ["catalogImageExecution", f"--args=verify '{plan}' {scope}"], env=child_env, cwd=ROOT / "tools").strip()
-        if "approved_candidates=20 " not in result:
-            raise RuntimeError("Plan scope verification failed")
-        run_uuid = result.rsplit("run=", 1)[1]
-        status = run(tools + ["catalogImageExecution", f"--args=status {run_uuid}"], env=dict(child_env, **roles["worker"]), cwd=ROOT / "tools").strip()
-        if json.loads(status) != {}:
-            raise RuntimeError("Pilot has unexpected job state")
-        for name, settings in roles.items():
-            (state / f"pilot-{name}.env").write_text(
-                "".join(f"export {key}={shlex.quote(value)}\n" for key, value in settings.items())
-                + f'export JAVA_TOOL_OPTIONS="${{JAVA_TOOL_OPTIONS:-}} {trust_flags}"\n', encoding="utf-8")
-        (state / "evidence.txt").write_text(f"{result}\nfile_sha256={sha256(plan.read_bytes()).hexdigest()}\n"
-            f"owner_fixture_no={owners}\ncontainer={container}\nport={port}\n", encoding="utf-8")
-        print((state / "evidence.txt").read_text(), end="")
+        wait_for_mysql(sql, port)
+        initialize(state, port, container, db_url, "localhost", password, sql, run, os.environ)
     except BaseException:
         run(DOCKER + ["rm", "-f", cid], env=DOCKER_ENV)
         raise
+
+
+def initialize(state, port, container, db_url, wrong_host, password, sql, jvm_run, jvm_env, *,
+               inventory_url=None, java_state=None):
+    backend = ROOT / "backend"
+    gradle = ["bash", "./gradlew", "-q", "--console=plain"]
+    jvm_run(gradle + ["authE2eClasspath"], cwd=backend)
+    classpath = (backend / "build/auth-e2e-classpath.txt").read_text()
+    java_state = java_state or state
+    helper = java_state / "PilotJdbc.java"
+    helper.write_text(JDBC_PROBE, encoding="utf-8")
+    trust = java_state / "pilot-truststore"
+    jvm_run(["bash", "-c", 'cp "$JAVA_HOME/lib/security/cacerts" "$1"', "pilot", str(trust)])
+    jvm_run(["keytool", "-importcert", "-noprompt", "-alias", "sakezuki-pilot",
+             "-file", str(java_state / "ca.pem" if java_state != state else state / "tls/ca.pem"),
+             "-keystore", str(trust), "-storepass", "changeit"])
+
+    def account(user, role):
+        return (f"CREATE USER 'pilot_{user}'@'%' IDENTIFIED BY '{password[user]}' REQUIRE SSL;\n"
+                f"GRANT '{role}' TO 'pilot_{user}'@'%';\n"
+                f"SET DEFAULT ROLE '{role}' TO 'pilot_{user}'@'%';\n")
+
+    base_sql = (ROOT / "scripts/catalog-db-roles.sql").read_text().replace("__CATALOG_SCHEMA__", SCHEMA)
+    bootstrap, grants = base_sql.split("-- Table-specific grants (apply after Flyway).")
+    sql(bootstrap + account("schema", "catalog_migrator"))
+    trust_flags = f"-Djavax.net.ssl.trustStore={trust} -Djavax.net.ssl.trustStorePassword=changeit"
+    child_env = dict(jvm_env, JAVA_TOOL_OPTIONS=(jvm_env.get("JAVA_TOOL_OPTIONS", "") + " " + trust_flags).strip())
+
+    def jdbc(role, *args, env=child_env, expected_error=None):
+        return jvm_run(["java", "-Djava.net.preferIPv4Stack=true", "-cp", classpath, str(helper), *args],
+                   env=dict(env, PILOT_JDBC_USER=f"pilot_{role}", PILOT_JDBC_PASSWORD=password[role]),
+                   expected_error=expected_error)
+
+    jdbc("schema", "migrate", db_url, str(backend / "src/main/resources/db/migration"))
+    private = (ROOT / "scripts/catalog-image-db-roles.sql").read_text().replace("__CATALOG_SCHEMA__", SCHEMA)
+    sql(grants + private + """CREATE ROLE 'pilot_inventory';
+        GRANT 'catalog_reader' TO 'pilot_inventory';
+        """ + "".join(f"GRANT SELECT ON `{SCHEMA}`.`{table}` TO 'pilot_inventory';\n" for table in
+                      ("SAKE_IMAGE", "IMAGE_ASSET", "IMAGE_OBJECT", "IMAGE_RIGHTS_EVENT", "PUBLIC_SAKE_IMAGE"))
+        + account("reader", "pilot_inventory") + account("approver", "catalog_image_approver")
+        + account("worker", "catalog_image_migrator") + account("backend", "catalog_backend_runtime"))
+    for role, default, forbidden in (
+            ("reader", "pilot_inventory", "MEMBER"),
+            ("approver", "catalog_image_approver", "IMAGE_OBJECT"),
+            ("worker", "catalog_image_migrator", "MEMBER"),
+            ("backend", "catalog_backend_runtime", None)):
+        result = jdbc(role, "check", db_url, *([f"SELECT * FROM {forbidden} LIMIT 1"] if forbidden else []))
+        if f"role=`{default}`@`%`" not in result:
+            raise RuntimeError("Unexpected default role")
+        print(result.strip(), flush=True)
+    jdbc("worker", "check", re.sub(r"(?<=//)[^:]+", wrong_host, db_url, count=1), expected_error="tls_certificate_rejected")
+    jdbc("worker", "check", db_url, env=jvm_env, expected_error="tls_certificate_rejected")
+    print("VERIFY_IDENTITY rejected both SAN mismatch and untrusted CA", flush=True)
+
+    counts = sql(f"""USE {SCHEMA};
+        SELECT COUNT(*),SUM(image_url IS NOT NULL AND image_url <> '') FROM SAKE;
+        SELECT GROUP_CONCAT(CAST(version AS UNSIGNED) ORDER BY installed_rank)
+            FROM flyway_schema_history WHERE success=1 AND version IS NOT NULL;
+        SELECT (SELECT COUNT(*) FROM CATALOG_IMAGE_RUN),(SELECT COUNT(*) FROM CATALOG_IMAGE_JOB);
+    """).splitlines()
+    if counts != ["10337\t4037", ",".join(map(str, range(1, 17))), "0\t0"]:
+        raise RuntimeError("Schema or fixture counts differ")
+    print("Flyway V1-V16 validated; catalog=10337 legacy=4037; approvals=0 jobs=0", flush=True)
+    owners = sql(f"""USE {SCHEMA};
+        INSERT INTO MEMBER(email,name,address1,phone) VALUES
+             ('pilot-owner@example.invalid','Pilot owner','Test fixture','pilot-owner'),
+             ('pilot-other@example.invalid','Pilot other','Test fixture','pilot-other');
+        INSERT INTO MEMBER_AUTHORITY(member_no,authority)
+             SELECT no,'ROLE_USER' FROM MEMBER WHERE email IN ('pilot-owner@example.invalid','pilot-other@example.invalid');
+        SELECT no FROM MEMBER WHERE email='pilot-owner@example.invalid';
+        """).strip()
+    roles = {
+        "inventory": dict(IMG03C_JDBC_URL=inventory_url or db_url, IMG03C_DB_USER="pilot_reader",
+                          IMG03C_DB_PASSWORD=password["reader"], IMG03C_INVENTORY_SSL_MODE="VERIFY_IDENTITY"),
+        "approver": dict(IMG03C_EXECUTION_MODE="PRODUCTION", IMG03C_EXECUTION_JDBC_URL=db_url,
+                         IMG03C_APPROVER_DB_USER="pilot_approver", IMG03C_APPROVER_DB_PASSWORD=password["approver"]),
+        "worker": dict(IMG03C_EXECUTION_MODE="PRODUCTION", IMG03C_EXECUTION_JDBC_URL=db_url,
+                       IMG03C_WORKER_DB_USER="pilot_worker", IMG03C_WORKER_DB_PASSWORD=password["worker"]),
+        "backend": dict(SPRING_DATASOURCE_URL=db_url + "?sslMode=VERIFY_IDENTITY",
+                        MYSQL_USER="pilot_backend", MYSQL_PASSWORD=password["backend"],
+                        SPRING_FLYWAY_ENABLED="false"),
+    }
+    tools = ["bash", "./gradlew", "-q", "--console=plain"]
+    plan = java_state / "catalog-pilot-plan.json"
+    plan.write_text(jvm_run(tools + ["catalogImageDryRun", "--args=--dry-run"],
+                        env=dict(child_env, **roles["inventory"]), cwd=ROOT / "tools"), encoding="utf-8")
+    candidates = re.findall(r"^\| (\d+) \| (\d+) \| `([^\x60]+)` \|$", PILOT.read_text(), re.MULTILINE)
+    if len(candidates) != 20:
+        raise RuntimeError("Expected the existing 20 pilot candidates")
+    scope = ",".join(row[0] for row in candidates)
+    items = {str(item["catalog"]["no"]): item for item in json.loads(plan.read_text())["plan"]["items"]}
+    for pk, source, filename in candidates:
+        row = items[pk]["catalog"]
+        if (str(row["sourceId"]) != source or row["legacyUrl"] != "https://sake-guide.com/images/sake/main/big_" + filename):
+            raise RuntimeError("Catalog candidate differs from the reviewed list")
+    result = jvm_run(tools + ["catalogImageExecution", f"--args=verify '{plan}' {scope}"], env=child_env, cwd=ROOT / "tools").strip()
+    if ("approved_candidates=20 " not in result or
+            f"scope_sha={SCOPE_SHA} " not in result):
+        raise RuntimeError("Plan scope verification failed")
+    run_uuid = result.rsplit("run=", 1)[1]
+    status = jvm_run(tools + ["catalogImageExecution", f"--args=status {run_uuid}"], env=dict(child_env, **roles["worker"]), cwd=ROOT / "tools").strip()
+    if json.loads(status) != {}:
+        raise RuntimeError("Pilot has unexpected job state")
+    for name, settings in roles.items():
+        (state / f"pilot-{name}.env").write_text(
+            "".join(f"export {key}={shlex.quote(value)}\n" for key, value in settings.items())
+            + f'export JAVA_TOOL_OPTIONS="${{JAVA_TOOL_OPTIONS:-}} {trust_flags}"\n', encoding="utf-8")
+    (state / "evidence.txt").write_text(f"{result}\nfile_sha256={sha256(plan.read_bytes()).hexdigest()}\n"
+        f"owner_fixture_no={owners}\ncontainer={container}\nport={port}\n", encoding="utf-8")
+    print((state / "evidence.txt").read_text(), end="")
 
 
 if __name__ == "__main__":
