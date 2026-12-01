@@ -58,6 +58,11 @@ public final class CatalogImageDryRun {
         properties.setProperty("password", password);
         properties.setProperty("connectTimeout", "5000");
         properties.setProperty("socketTimeout", "35000");
+        String tlsMode = System.getenv("IMG03C_INVENTORY_SSL_MODE");
+        if (tlsMode != null) {
+            if (!"VERIFY_IDENTITY".equals(tlsMode)) throw new IllegalArgumentException("invalid_inventory_ssl_mode");
+            properties.setProperty("sslMode", tlsMode);
+        }
         // Use the app's UTC convention when reading catalog timestamps.
         properties.setProperty("connectionTimeZone", "UTC");
         properties.setProperty("forceConnectionTimeZoneToSession", "true");

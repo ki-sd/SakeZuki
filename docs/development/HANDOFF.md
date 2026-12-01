@@ -14,7 +14,7 @@
 
 - [IMG-03C-IT 역할별 R2 사전점검](IMG-03C_IT_R2_ROLE_PREFLIGHT.md)의 사용자 Windows 실행이 통과했다. GET 28회·PUT 17회·DELETE 6회, 8,139바이트 저장 및 이번 실행의 객체 6개 정리를 확인했다. [PR #31](https://github.com/ki-sd/SakeZuki/pull/31)에 깨끗한 체크아웃의 클래스패스 준비 수정과 검증 근거를 기록한다. 직접 공개 설정, 격리 DB 및 파일럿 실행 승인은 확인 대기다.
 
-- [IMG-03C-IT 파일럿 준비](IMG-03C_IT_REAL_CATALOG_PILOT.md)에서 시드 후보 20건과 실행 승인 조건을 정리했다. PR #28과 #31은 병합됐고, 세 버킷의 직접 공개 비활성은 사용자 확인으로 기록했다. 격리 MySQL TLS 검증, DB 기반 계획 SHA, 원본 이용 근거와 실제 실행 승인이 남았다.
+[IMG-03C-IT 파일럿](IMG-03C_IT_REAL_CATALOG_PILOT.md)은 Codex Cloud 격리 MySQL, JDBC TLS 및 기존 후보 20건의 DB 계획을 검증했다. Windows Docker·MySQL 설치가 필요 없으며 Windows SSH 포워딩, 원본 이용 근거와 실행 승인이 남아 있다.
 
 ## 중단 시 체크포인트
 
