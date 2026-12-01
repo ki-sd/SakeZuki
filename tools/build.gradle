@@ -20,6 +20,13 @@ dependencies {
     compileOnly 'org.projectlombok:lombok:1.18.42'
     annotationProcessor 'org.projectlombok:lombok:1.18.42'
 
+    // 실제 R2 사전점검의 정확한 키 삭제는 image-core의 제품 API에 노출하지 않는다.
+    def awsVersion = '2.42.12'
+    testImplementation("software.amazon.awssdk:s3:${awsVersion}") {
+        exclude group: 'software.amazon.awssdk', module: 'apache-client'
+        exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
+    }
+    testImplementation "software.amazon.awssdk:url-connection-client:${awsVersion}"
     testImplementation platform('org.junit:junit-bom:6.0.0')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
