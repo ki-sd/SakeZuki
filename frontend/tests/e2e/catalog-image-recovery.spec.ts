@@ -7,11 +7,12 @@ function imagePath(id: number, personal = false) {
     return `/api/${personal ? "user/catalog-images" : "images/sakes"}/${id}/fddddddd-aaaa-4444-bbbb-${String(id).padStart(12, "0")}`;
 }
 
-async function list(page: Page, ids: number[], personal = false) {
+async function list(page: Page, ids: number[], personal = false, publicIds: number[] = []) {
+    const items = [...publicIds, ...ids];
     await page.route(url => url.pathname === "/api/sake/list" && url.searchParams.get("fd") === "R14Mock",
         route => route.fulfill({json: {
-            count: ids.length, curpage: 1, totalpage: 1, startPage: 1, endPage: 1,
-            list: ids.map(no => ({no, nameJa: `Fixture ${no}`, imageUrl: imagePath(no, personal)})),
+            count: items.length, curpage: 1, totalpage: 1, startPage: 1, endPage: 1,
+            list: items.map(no => ({no, nameJa: `Fixture ${no}`, imageUrl: imagePath(no, personal && !publicIds.includes(no))})),
         }}));
 }
 
@@ -74,7 +75,10 @@ test("R14 retires blobs, in-flight requests, queued requests and retry timers on
     });
 
     const ids = Array.from({length: 9}, (_, index) => 801 + index);
-    await list(page, ids, true);
+    const publicIds = [811, 812, 813, 814, 815, 816];
+    await list(page, ids, true, publicIds);
+    await page.route("**/api/images/sakes/*/*", route => route.fulfill({contentType: "image/png", body: pixel}));
+    const publicImages = publicIds.map(id => page.getByRole("img", {name: `Fixture ${id}`, exact: true}));
     const original = new Set<string>();
     const accountA: number[] = [], accountB: number[] = [];
     let retired = false;
@@ -107,15 +111,22 @@ test("R14 retires blobs, in-flight requests, queued requests and retry timers on
         await login(page, "LOGIN");
         await expect(first).toHaveAttribute("src", /^blob:/);
         const url = (await first.getAttribute("src"))!;
+        const publicUrls = await Promise.all(publicImages.map(async image => {
+            await expect(image).toHaveAttribute("src", /^blob:/);
+            return (await image.getAttribute("src"))!;
+        }));
         await expect.poll(() => accountA.length).toBe(5);
         expect([...accountA].sort()).toEqual(ids.slice(0, 5));
         await page.getByRole("button", {name: "로그아웃", exact: true}).click();
         await expect(first).toHaveAttribute("src", placeholder);
-        expect(await page.evaluate(blob => {
+        for (const [index, image] of publicImages.entries())
+            await expect(image).toHaveAttribute("src", publicUrls[index]);
+        expect(await page.evaluate(({privateUrl, publicUrls}) => {
             const state = (window as unknown as {imageObjectUrls: {created: string[]; revoked: string[]}}).imageObjectUrls;
-            return state.created.filter(item => item === blob).length === 1
-                && state.revoked.filter(item => item === blob).length === 1;
-        }, url)).toBe(true);
+            return state.created.filter(item => item === privateUrl).length === 1
+                && state.revoked.filter(item => item === privateUrl).length === 1
+                && publicUrls.every(url => state.created.includes(url) && !state.revoked.includes(url));
+        }, {privateUrl: url, publicUrls})).toBe(true);
 
         // Keep the logged-out document alive past A's Retry-After before signing in as B.
         await new Promise(resolve => setTimeout(resolve, 2_200));
@@ -126,7 +137,8 @@ test("R14 retires blobs, in-flight requests, queued requests and retry timers on
         await expect.poll(() => accountB.length).toBe(ids.length);
         expect([...accountB].sort()).toEqual(ids);
         expect(accountA).toHaveLength(5);
-        await expect(page.locator("main article img[src^='blob:']")).toHaveCount(0);
+        await expect(page.locator("main article img[src^='blob:']")).toHaveCount(publicIds.length);
+        for (const image of publicImages) await expect(image).toHaveAttribute("src", /^blob:/);
         await expect(first).toHaveAttribute("src", placeholder);
     } finally {
         release();

@@ -8,7 +8,7 @@ import java.io.IOException;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -128,10 +128,24 @@ public final class CatalogImageExecution {
     }
 
     private static CatalogExecutionPlan plan(String path, String scope) throws IOException {
-        if (!scope.matches("[1-9][0-9]*(?:,[1-9][0-9]*)*") || scope.length() > 81_000)
-            throw new IllegalArgumentException("invalid_scope");
-        List<Long> ids = Arrays.stream(scope.split(",")).map(Long::parseLong).toList();
+        var ids = parseScope(scope);
         return new CatalogExecutionPlan(CatalogImageDryRun.read(path, CatalogImagePlan.Envelope.class), ids);
+    }
+
+    static List<Long> parseScope(String scope) {
+        if (scope.length() > 81_000) throw new IllegalArgumentException("invalid_scope");
+        String[] tokens = scope.split(",", -1);
+        var ids = new ArrayList<Long>(tokens.length);
+        for (String token : tokens) {
+            if (token.isEmpty() || token.charAt(0) < '1' || token.charAt(0) > '9')
+                throw new IllegalArgumentException("invalid_scope");
+            for (int i = 1; i < token.length(); i++) {
+                char digit = token.charAt(i);
+                if (digit < '0' || digit > '9') throw new IllegalArgumentException("invalid_scope");
+            }
+            ids.add(Long.parseLong(token));
+        }
+        return ids;
     }
 
     private static String setting(String name) {
