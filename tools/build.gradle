@@ -112,9 +112,11 @@ tasks.register('catalogImageExecution', JavaExec) {
 tasks.register('r2RolePreflightClasspath') {
     group = 'verification'
     description = 'Builds the classpath for the separate R2 service role preflight process.'
-    dependsOn testClasses
+    // 파일 경로를 기록하기 전에 Composite Build의 런타임 JAR까지 준비한다.
+    def runtimeClasspath = sourceSets.test.runtimeClasspath
+    dependsOn runtimeClasspath
     def classpathFile = layout.buildDirectory.file('r2-role-preflight-classpath.txt')
     doLast {
-        classpathFile.get().asFile.setText(sourceSets.test.runtimeClasspath.asPath, 'UTF-8')
+        classpathFile.get().asFile.setText(runtimeClasspath.asPath, 'UTF-8')
     }
 }

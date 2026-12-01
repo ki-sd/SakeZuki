@@ -10,6 +10,19 @@ concurrency:
   group: verify-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  r2-preflight-offline:
+    name: Windows R2 사전점검 오프라인 검증
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: 새 체크아웃에서 사전점검 런타임 준비 및 자체 검증
+        shell: pwsh
+        run: .\scripts\test_r2_role_preflight.ps1 -OfflineCheck
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 25
