@@ -38,12 +38,13 @@ dc() { sudo -n docker compose -p sakezuki -f docker-compose.yaml -f /home/ubuntu
 dc config --quiet
 dc build backend frontend
 dc up -d --no-deps --no-build --pull never backend frontend
-dc exec -T nginx nginx -t && dc exec -T nginx nginx -s reload
-curl -fsS https://sakezuki.duckdns.org/api/health/ready
+dc up -d --no-deps --pull never --force-recreate nginx
+dc exec -T nginx nginx -t
+curl -fsS --retry 20 --retry-all-errors --retry-delay 2 https://sakezuki.duckdns.org/api/health/ready
 curl -fsS https://sakezuki.duckdns.org/api/auth/signup-policy
 ```
 
-Backend가 V18을 적용한다. MySQL 컨테이너, 볼륨과 HTTPS 인증서 설정은 기존 상태를 유지한다. 정책 응답의 `enabled`와 `demoEnabled`를 확인한다. 신규 회원의 실제 로그인·잔액 및 체험 로그인·추천 화면이 필요한 설정대로 동작하는지 확인한다.
+Backend가 V18을 적용한다. Nginx는 변경된 인증 요청 제한 파일을 새로 마운트한다. MySQL 컨테이너, 볼륨과 HTTPS 인증서 설정은 기존 상태를 유지한다. 정책 응답의 `enabled`와 `demoEnabled`를 확인한다. 신규 회원의 실제 로그인·잔액 및 체험 로그인·추천 화면이 필요한 설정대로 동작하는지 확인한다.
 
 ### 기존 1번 운영자 계정 최초 크레딧
 
@@ -53,7 +54,7 @@ Backend가 V18을 적용한다. MySQL 컨테이너, 볼륨과 HTTPS 인증서 �
 grant_owner_once() {
   local grant
   grant="$(dc exec -T backend sh -ec 'printf "%s\n" "${CREDITS_INITIAL_GRANT:-10}"')" || return
-  [[ "$grant" =~ ^[0-9]{1,4}$ ]] || return 1
+  [[ "$grant" =~ ^([0-9]{1,4}|10000)$ ]] || return 1
   test "$(dc exec -T mysql sh -ec 'printf "%s\n" "$MYSQL_DATABASE"')" = sakezuki || return 1
   {
     printf 'SET @grant = %s;\n' "$grant"
@@ -68,8 +69,9 @@ INSERT INTO CREDIT_ACCOUNT (member_no,balance)
 INSERT INTO CREDIT_LEDGER (member_no,reference_id,kind,delta,balance_after,created_at_epoch)
   SELECT 1,'INITIAL','GRANT',@grant,balance,UNIX_TIMESTAMP()
   FROM CREDIT_ACCOUNT WHERE member_no=1 AND @eligible;
-SELECT ROW_COUNT() AS newly_granted;
+SET @newly_granted = ROW_COUNT();
 COMMIT;
+SELECT @newly_granted AS newly_granted;
 SQL
   } | dc exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-force --database="$MYSQL_DATABASE"'
 }
