@@ -101,7 +101,7 @@ test("public legal drafts are available while signup policy is disabled", async 
         json: { enabled: false, termsVersion: "", privacyVersion: "", termsUrl: "", privacyUrl: "" },
     }));
     await page.goto("/signup/social");
-    await expect(page.getByRole("alert")).toContainText("회원가입 약관을 준비 중입니다");
+    await expect(page.getByRole("alert").filter({ hasText: "회원가입 약관을 준비 중입니다" })).toBeVisible();
     await expect(page.getByRole("button", { name: "가입 완료" })).toHaveCount(0);
 
     await page.goto("/login");
