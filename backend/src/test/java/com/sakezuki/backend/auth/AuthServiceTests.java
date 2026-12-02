@@ -44,7 +44,13 @@ class AuthServiceTests {
         var dto = new LoginRequestDTO(); dto.setEmail("member@example.com"); dto.setPassword(password); return dto;
     }
     private SocialSignupRequestDTO signup() {
-        var dto=new SocialSignupRequestDTO();dto.setTermsVersion("test-v1");dto.setPrivacyVersion("test-v1");return dto;
+        var dto = new SocialSignupRequestDTO();
+        dto.setName("가입 이름");
+        dto.setTermsVersion("test-v1");
+        dto.setPrivacyVersion("test-v1");
+        dto.setTermsAccepted(true);
+        dto.setPrivacyAccepted(true);
+        return dto;
     }
 
     @Test void normalLoginUsesBcryptAndIssuesTokens() {
@@ -82,7 +88,7 @@ class AuthServiceTests {
         when(members.createSocialMember(any(), any())).thenReturn(1L);
         when(members.getLoginData("member@example.com")).thenReturn(null, saved);
         when(refresh.issue(1L)).thenReturn(new RefreshTokenService.Issued(1L, "opaque"));
-        var dto = signup(); dto.setAddress1("서울시"); dto.setPhone("010-1234-5678");
+        var dto = signup(); dto.setPhone("010-1234-5678");
         assertNotNull(service().socialSignup(new SocialSignupDTO("GOOGLE", "sub", "member@example.com", "이름"), dto));
         verify(members).createSocialMember(argThat(m -> m.getPassword() == null && "01012345678".equals(m.getPhone())),
                 argThat(s -> "GOOGLE".equals(s.getProvider()) && "sub".equals(s.getProviderUserId())));
@@ -90,7 +96,7 @@ class AuthServiceTests {
 
     @Test void duplicateEmailOrSocialIdentityDoesNotLinkAccounts() {
         var info = new SocialSignupDTO("GOOGLE", "sub", "member@example.com", "이름");
-        var dto = signup(); dto.setAddress1("서울시"); dto.setPhone("01012345678");
+        var dto = signup(); dto.setPhone("01012345678");
         when(members.getLoginData("member@example.com")).thenReturn(member(null));
         assertThrows(ResponseStatusException.class, () -> service().socialSignup(info, dto));
         when(members.findSocialAccount("GOOGLE", "sub")).thenReturn(new SocialAccountVO());
@@ -99,9 +105,11 @@ class AuthServiceTests {
     }
 
     @Test void validatesSignupInput() {
+        var missingName = signup();
+        missingName.setName(null);
         assertThrows(IllegalArgumentException.class, () -> service().socialSignup(
-                new SocialSignupDTO("GOOGLE", "sub", "member@example.com", "이름"), signup()));
-        var dto = signup(); dto.setAddress1("서울시"); dto.setPhone("-------");
+                new SocialSignupDTO("GOOGLE", "sub", "member@example.com", "이름"), missingName));
+        var dto = signup(); dto.setPhone("-------");
         assertThrows(IllegalArgumentException.class, () -> service().socialSignup(
                 new SocialSignupDTO("GOOGLE", "sub", "member@example.com", "이름"), dto));
     }

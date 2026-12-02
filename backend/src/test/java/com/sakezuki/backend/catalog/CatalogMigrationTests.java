@@ -227,6 +227,33 @@ class CatalogMigrationTests {
                 """, String.class));
     }
 
+    @Test
+    void v17PreservesV16MembersAndCatalogWhileAllowingMultipleMembersWithoutContact() {
+        flyway("16").migrate();
+        db.update("""
+                INSERT INTO MEMBER(email,name,address1,address2,phone)
+                VALUES('legacy@example.invalid','기존 회원','기존 주소','상세 주소','01012345678')
+                """);
+        var members = db.queryForList("SELECT * FROM MEMBER");
+        var counts = CATALOG.stream().collect(Collectors.toMap(table -> table, this::count));
+        assertEquals(10_337L, counts.get("SAKE"));
+
+        assertEquals(1, flyway("17").migrate().migrationsExecuted);
+        flyway("17").validate();
+        assertEquals(members, db.queryForList("""
+                SELECT no,email,password,name,address1,address2,phone,status,created_at,updated_at FROM MEMBER
+                """));
+        assertEquals(counts, CATALOG.stream().collect(Collectors.toMap(table -> table, this::count)));
+        assertEquals(2, db.update("""
+                INSERT INTO MEMBER(email,name) VALUES('first@example.invalid','첫 회원'),('second@example.invalid','둘째 회원')
+                """));
+        assertEquals(2, db.queryForObject("""
+                SELECT COUNT(*) FROM MEMBER WHERE address1 IS NULL AND address2 IS NULL
+                AND phone IS NULL AND phone_verified_at IS NULL
+                """, Integer.class));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM MEMBER WHERE phone_verified_at IS NOT NULL", Integer.class));
+    }
+
     private Flyway flyway(String target) {
         return Flyway.configure().dataSource(ds).cleanDisabled(false).target(target).load();
     }

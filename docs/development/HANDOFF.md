@@ -45,3 +45,7 @@ PR #28 독립 QA의 R14 조건부 판정과 대량 CLI·R16·혼합 로그아웃
 PR #32 병합 이후 [IMG-03D 운영 런북](IMG-03D_OPERATING_IMAGE_MIGRATION.md)에 2스레드 처리, 원본 제한, 사전점검·백업·승인과 같은 Run의 재개를 기록한다. 운영 인증서·계정과 백업 복구를 확인하고 최종 PR 검증 후 운영자가 명시적으로 실행한다. 실제 운영 실행은 미실행이다.
 
 PR #33의 `1856088841a76f98b805ae6828436e6533389d4f`에서 Antigravity Hydrogen 독립 QA는 PASS였다. P0/P1은 0건이고, P2 1건은 STAGING 이벤트가 매니페스트에서 `UNKNOWN`으로 기록되는 문제였다. 로그 필터 수정 및 회귀 검증은 [운영 런북의 독립 QA 후속](IMG-03D_OPERATING_IMAGE_MIGRATION.md#pr-33-독립-qa-후속)에 기록했다.
+
+## AUTH-01 가입 정책
+
+Google 신규 가입에서 주소를 제거하고 전화번호를 선택 사항으로 전환한다. 운영자는 승인된 두 정책 문서의 버전과 URL을 설정한 뒤 직접 가입하고, 실제 활성 회원 번호로 IMG-03D를 별도 승인한다. AUTH-02 이메일 가입과 PASS/SMS 보류 범위는 [가입·배포 안내](AUTH-01_SIGNUP_POLICY.md)에 기록했다.

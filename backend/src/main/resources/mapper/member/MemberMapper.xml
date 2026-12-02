@@ -40,15 +40,11 @@
         INSERT INTO MEMBER(
             email,
             name,
-            address1,
-            address2,
             phone
         )
         VALUES (
             #{email},
             #{name},
-            #{address1},
-            #{address2},
             #{phone}
         )
     </insert>

@@ -60,8 +60,12 @@ export default function LoginForm({ returnTo, oauthError }: { returnTo: string |
             </form>
             <div className="my-6 border-t border-stone-200" />
             <button type="button" onClick={google} disabled={busy} className="ui-button-secondary w-full">Google로 계속하기</button>
-            <p className="mt-4 text-xs leading-6 text-stone-500">처음 이용하신다면 Google 인증 후 추가 정보를 입력해 가입할 수 있습니다. 기존 이메일 계정은 자동으로 연결되지 않습니다.</p>
-            <Link href="/sake" className="mt-6 inline-block text-sm underline underline-offset-4">사케 둘러보기</Link>
+            <p className="mt-4 text-xs leading-6 text-stone-500">처음 이용하신다면 Google 인증 후 이름을 입력하고 약관에 동의해 가입할 수 있습니다. 기존 이메일 계정은 자동으로 연결되지 않습니다.</p>
+            <nav aria-label="서비스 안내" className="mt-6 flex flex-wrap gap-4 text-sm underline underline-offset-4">
+                <Link href="/sake">사케 둘러보기</Link>
+                <Link href="/terms">이용약관 초안</Link>
+                <Link href="/privacy">개인정보 처리방침 초안</Link>
+            </nav>
         </section>
     </main></>;
 }

@@ -45,13 +45,13 @@ export default function AccountPage() {
                             <p className="mt-3 text-sm leading-7 text-stone-600">새 추천은 캐시 사용 여부와 관계없이 1크레딧입니다. 최근 {account.data.historyDays}일 기록의 재열람은 무료입니다.</p>
                             {account.data.balance === 0 && <p className="mt-2 text-sm">새 추천을 위한 크레딧이 부족합니다. 아래 이전 기록과 공개 예시는 무료로 볼 수 있습니다.</p>}
                             <p className="mt-2 text-sm text-stone-500">유료 충전은 준비 중입니다.</p></div>
-                        <p className="font-medium">{account.data.verified ? "본인확인·성인확인 완료" : "본인확인·성인확인 대기"}</p>
+                        <p className="font-medium">{account.data.verified ? "본인확인·성인확인 완료" : "본인확인·성인확인 미완료"}</p>
                         {!account.data.verified && (account.data.verificationAvailable ? <div className="mt-4 space-y-3">
                             <p className="text-sm text-stone-600">최초 본인확인 완료 시 {account.data.initialGrant}크레딧을 지급하며 동일인에게 한 번만 지급합니다.</p>
                             <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} />
                                 <span><a href={account.data.termsUrl} target="_blank" rel="noopener noreferrer" className="underline">이용약관</a> 및 <a href={account.data.privacyUrl} target="_blank" rel="noopener noreferrer" className="underline">개인정보 처리방침</a>에 동의합니다.</span></label>
                             <button className="ui-button" disabled={!consent || busy} onClick={verify}>본인확인 시작</button>
-                        </div> : <div className="mt-3 text-sm leading-7 text-stone-600"><p>본인확인 서비스 연결을 준비 중입니다. 지금은 인증을 완료할 수 없으며, 연결 후 최초 확인 시 {account.data.initialGrant}크레딧을 지급합니다.</p><p>사케 탐색과 무료 공개 예시는 바로 이용할 수 있습니다.</p></div>)}
+                        </div> : <div className="mt-3 text-sm leading-7 text-stone-600"><p>본인확인 서비스 연결을 준비 중입니다. 지금은 인증을 완료할 수 없으며, 연결 후 최초 확인 시 {account.data.initialGrant}크레딧을 지급합니다.</p><p>사케 탐색, 무료 공개 예시 및 본인 소유의 개인 이미지는 본인확인 없이 이용할 수 있습니다.</p></div>)}
                     </>}
                 <div className="mt-6 flex flex-wrap gap-3"><Link href="/account/submissions" className="ui-button-secondary">내 사케 제보</Link><Link href="/examples" className="ui-button-secondary">무료 페어링 예시 보기</Link><Link href="/recommend" className="ui-button-secondary">AI 추천 이용 안내</Link></div>
             </section>
