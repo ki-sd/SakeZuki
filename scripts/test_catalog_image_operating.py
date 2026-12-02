@@ -4,9 +4,10 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from catalog_image_pilot_run import assert_no_operating_worker, assert_no_pilot_ui
-from manage_catalog_image_operating import exports, locked, pressured, write_json
+from manage_catalog_image_operating import Operating, exports, locked, pressured, write_json
 
 
 class OperatingTest(unittest.TestCase):
@@ -43,6 +44,24 @@ class OperatingTest(unittest.TestCase):
             write_json(path, {"done": 2})
             self.assertEqual(json.loads(path.read_text()), {"done": 2})
             self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_configure_uses_bash_for_the_non_executable_gradle_wrapper(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            classpath = root / "tools/build/ugc-operational-classpath.txt"
+            classpath.parent.mkdir(parents=True)
+            classpath.write_text("/workspace/repo/tools/build/classes/java/main\n")
+            ca = root / "synthetic-ca.pem"
+            ca.write_text("fixture")
+            state = root / "state"
+            with patch("manage_catalog_image_operating.ROOT", root), patch(
+                    "manage_catalog_image_operating.run"), patch("manage_catalog_image_operating.revision", return_value="fixture"):
+                operator = Operating(state, False)
+                with patch.object(operator, "docker") as docker:
+                    operator.configure("sakezuki_synthetic", 8, ca)
+                shell_command = docker.call_args.args[0][-1]
+                self.assertIn("bash ./gradlew --no-daemon", shell_command)
+                self.assertTrue((state / "build.json").is_file())
 
     def test_shell_values_are_literal(self):
         import subprocess

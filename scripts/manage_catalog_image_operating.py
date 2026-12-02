@@ -74,7 +74,7 @@ class Operating:
                     'cp "$JAVA_HOME/lib/security/cacerts" /workspace/state/truststore; '
                     'keytool -importcert -noprompt -alias image-operating-db -file /workspace/state/mysql-ca.pem '
                     '-keystore /workspace/state/truststore -storepass changeit; '
-                    './gradlew --no-daemon --max-workers=1 -q ugcOperationalClasspath'], timeout=900,
+                    'bash ./gradlew --no-daemon --max-workers=1 -q ugcOperationalClasspath'], timeout=900,
                     public_build=True)
         cp = ROOT / "tools/build/ugc-operational-classpath.txt"
         write_json(self.state / "build.json", {"commit": revision(), "classpath": digest(cp)})
