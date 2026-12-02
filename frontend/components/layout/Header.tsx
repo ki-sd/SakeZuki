@@ -20,7 +20,7 @@ export default function Header (){
         const operation = logout();
         const valid = guard();
         try { await operation; }
-        catch(error) { if (valid()) setError("서버 로그아웃을 확인하지 못했습니다. " + errorMessage(error)); }
+        catch(error) { if (valid()) setError("로그아웃을 완료하지 못했습니다. " + errorMessage(error)); }
         finally { if (valid()) setBusy(false); }
     }
     return (
@@ -31,7 +31,7 @@ export default function Header (){
                 </Link>
 
                 <nav aria-label={"주 메뉴"} className={"flex w-full flex-wrap items-center gap-x-5 gap-y-3 pb-2 text-sm font-medium sm:w-auto sm:gap-x-6 sm:pb-0"}>
-                    <Link href="/examples" aria-current={pathname === "/examples" ? "page" : undefined} className="py-2 text-stone-600 underline-offset-4 hover:underline">무료 예시</Link>
+                    <Link href="/examples" aria-current={pathname === "/examples" ? "page" : undefined} className="py-2 text-stone-600 underline-offset-4 hover:underline">추천 예시</Link>
                     <Link href="/" aria-current={catalogActive ? "page" : undefined}
                           className={`flex h-full items-center border-b-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-700 ${catalogActive ? "border-stone-800 text-stone-900" : "border-transparent text-stone-500 hover:text-stone-900"}`}>
                         사케 목록
@@ -41,7 +41,7 @@ export default function Header (){
                         페어링
                     </Link>
                     {status === "loading" ? <span className="text-xs text-stone-500" role="status">확인 중…</span> : member ? <>
-                        <Link href="/account" className="text-stone-600 hover:text-stone-900">{member.roles.includes("ROLE_ADMIN") ? "관리자 계정" : "내 계정"}</Link>
+                        <Link href="/account" className="text-stone-600 hover:text-stone-900">{member.roles.includes("ROLE_ADMIN") ? "관리자 계정" : "마이페이지"}</Link>
                         {member.roles.includes("ROLE_ADMIN") && <Link href="/admin" className="text-stone-600 hover:text-stone-900">관리자 검수</Link>}
                         <button type="button" className="cursor-pointer text-stone-500 disabled:opacity-50" onClick={signOut} disabled={busy}>{busy ? "로그아웃 중…" : "로그아웃"}</button>
                     </> : <Link href={`/login?returnTo=${encodeURIComponent(pathname)}`} className="text-stone-600 hover:text-stone-900">로그인</Link>}

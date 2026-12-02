@@ -65,7 +65,7 @@ test("member reads a revision request, resubmits and confirms cancellation", asy
     await page.getByRole("button", { name: "보완 제출", exact: true }).click();
     await expect(page.getByRole("heading",{ name: "보완한 사케" })).toBeVisible();
     await expect(page.getByText("검토 대기 · 리비전 2")).toBeVisible();
-    await expect(page.getByRole("heading",{ name: "이전 리비전" })).toBeVisible();
+    await expect(page.getByRole("heading",{ name: "제보 수정 내역" })).toBeVisible();
     await page.getByRole("button",{ name: "제보 취소", exact: true }).click();
     await page.getByLabel("취소 사유 (선택)").fill("브라우저 확인 완료");
     await page.getByRole("button",{ name: "제보 취소 확인" }).click();
@@ -133,7 +133,7 @@ test("delayed backend denials never carry protected writes across browser sessio
     await reviseTab.getByLabel("사케 한국어 이름 (필수)").fill("이전 세션 보완");
     await cancelTab.getByRole("button",{ name: "제보 취소",exact: true }).click();
     await paidTab.getByRole("textbox",{ name: "음식",exact: true }).fill(process.env.AUTH_TEST_FOOD!);
-    const paidRetry = paidTab.getByRole("button",{ name: "새롭게 추천받기 - 1크레딧",exact: true });
+    const paidRetry = paidTab.getByRole("button",{ name: "새로 추천받기 (1크레딧)",exact: true });
     const cached = paidTab.getByText("E2E 당시 추천 이유").first();
     const recommend = paidTab.getByRole("button",{ name: "추천받기",exact: true });
     await recommend.click();
@@ -167,7 +167,7 @@ test("delayed backend denials never carry protected writes across browser sessio
         return { responseReady };
     }));
     try {
-        for (const [index,button] of ["제보 제출","이미지 업로드","보완 제출","제보 취소 확인","새롭게 추천받기 - 1크레딧"].entries())
+        for (const [index,button] of ["제보 제출","이미지 업로드","보완 제출","제보 취소 확인","새로 추천받기 (1크레딧)"].entries())
             await tabs[index].getByRole("button",{ name: button,exact: true }).click();
         await Promise.all(denials.map(denial => denial.responseReady));
         const logout = page.waitForResponse(response => response.url().endsWith("/api/auth/logout") && response.request().method()==="POST");
@@ -183,7 +183,7 @@ test("delayed backend denials never carry protected writes across browser sessio
         await expect(paidTab.getByRole("link",{ name: "로그인",exact: true })).toBeVisible();
         await expect(page.getByLabel("사케 한국어 이름 (필수)")).toHaveValue("");
         await page.getByRole("link",{ name: "내 제보 목록" }).click();
-        await expect(page.getByText("이 페이지에 제보가 없습니다.")).toBeVisible();
+        await expect(page.getByText("표시할 제보가 없습니다.")).toBeVisible();
         expect(counts).toEqual([1,1,1,1,1]);
     } finally {
         release();

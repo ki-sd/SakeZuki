@@ -289,8 +289,8 @@ test("email login, reload restoration, rotation, 403 and logout in Chromium", as
     await expect(page.getByRole("heading", { name: "사케 목록", exact: true })).toBeVisible();
     await expect.poll(() => refreshes).toBe(1);
     await expect(page.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
-    await page.getByRole("link", { name: "내 계정", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "내 계정", exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "마이페이지", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "마이페이지", exact: true })).toBeVisible();
     const serverLogout = page.waitForResponse(response => response.url().endsWith("/api/auth/logout") && response.request().method()==="POST");
     await page.getByRole("button", { name: "로그아웃", exact: true }).click();
     expect((await serverLogout).ok()).toBe(true);

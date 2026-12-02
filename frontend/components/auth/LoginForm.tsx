@@ -63,10 +63,8 @@ export default function LoginForm({ returnTo, oauthError }: { returnTo: string |
     }
     return <><Header /><main id="main-content" className="page-shell py-12 sm:py-20">
         <section className="ui-panel mx-auto max-w-md p-6 sm:p-9" aria-labelledby="login-title">
-            <p className="text-xs font-medium tracking-widest text-stone-500">SAKEZUKI</p>
-            <h1 id="login-title" className="mt-3 text-3xl font-semibold">로그인</h1>
-            <p className="mt-3 text-sm text-stone-500">다시 만나 반갑습니다.</p>
-            <form method="post" onSubmit={submit} className="mt-8">
+            <h1 id="login-title" className="text-3xl font-semibold">로그인</h1>
+            <form method="post" onSubmit={submit} className="mt-6">
                 {/* Mount fresh controls when ready so password managers detect the enabled form. */}
                 <fieldset key={ready ? "ready" : "waiting"} disabled={!ready || busy} className="flex flex-col gap-5">
                     {/* The login API reads the refs, so native form submission has no credential fields. */}
@@ -79,10 +77,10 @@ export default function LoginForm({ returnTo, oauthError }: { returnTo: string |
             <div className="my-6 border-t border-stone-200" />
             <button type="button" onClick={google} disabled={busy} className="ui-button-secondary w-full">Google로 계속하기</button>
             <Link href="/signup" className="ui-button-secondary mt-3 w-full justify-center">일반 회원가입</Link>
-            <p className="mt-4 text-xs leading-6 text-stone-500">처음 이용하신다면 Google 인증 후 이름을 입력하고 약관에 동의해 가입할 수 있습니다. 기존 이메일 계정은 자동으로 연결되지 않습니다.</p>
+            <p className="mt-4 text-xs leading-6 text-stone-500">처음이라면 Google로 가입할 수 있습니다. 기존 이메일 계정은 따로 로그인해 주세요.</p>
             {policy.data?.demoEnabled && <section className="mt-6 space-y-3 border-t border-stone-200 pt-5" aria-labelledby="demo-title">
                 <h2 id="demo-title" className="text-lg font-semibold">서비스 체험하기</h2>
-                <p className="text-sm text-stone-600">회원가입 없이 AI 사케 추천 기능을 체험해 보세요.</p>
+                <p className="text-sm text-stone-600">가입 없이 24시간 동안 추천을 받아볼 수 있습니다.</p>
                 <button type="button" className="ui-button-secondary" disabled={!ready || busy} onClick={startDemo}>체험용 계정으로 시작하기</button>
             </section>}
             <nav aria-label="서비스 안내" className="mt-6 flex flex-wrap gap-4 text-sm underline underline-offset-4">

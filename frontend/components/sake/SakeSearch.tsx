@@ -65,14 +65,10 @@ export default function SakeSearch(){
                         사케 찾기
                     </h1>
 
-                    <p className={"mt-1.5 text-sm text-stone-500"}>
-                        이름을 검색하거나 종류로 살펴보세요.
-                    </p>
-
-                    <form onSubmit={handleSearch} className={"mt-6 flex max-w-2xl gap-2"}>
+                    <form onSubmit={handleSearch} className={"mt-4 flex max-w-2xl gap-2"}>
                         <input type="text" value={draft.value} aria-label={"사케 이름 검색"}
                                onChange={(event)=>setDraft({submitted: searchKeyword, value: event.target.value})}
-                               placeholder="사케 이름을 입력하세요"
+                               placeholder="예: 닷사이"
                                className={"ui-input flex-1"}/>
 
                         <button type="submit"
@@ -125,13 +121,13 @@ export default function SakeSearch(){
 
                 {isError && (
                     <div className={"ui-state"}>
-                        목록을 불러오지 못했습니다.
+                        사케 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.
                     </div>
                 )}
 
                 {data && data.list.length===0 && (
                     <div className={"ui-state"}>
-                        검색 결과가 없습니다.
+                        검색 결과가 없습니다. 이름이나 종류를 바꿔 보세요.
                     </div>
                 )}
 

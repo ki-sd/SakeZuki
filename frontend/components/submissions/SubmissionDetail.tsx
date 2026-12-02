@@ -39,7 +39,7 @@ function RevisionContent({ revision, id, historical = false }: { revision: Revis
         {revision.attachmentId && revision.previewUrl ? (showPreview ?
             <PrivatePreview key={revision.attachmentId} attachment={revision.attachmentId} submission={id} /> :
             <button className="ui-button-secondary" onClick={() => setShowPreview(true)}>이전 첨부 미리보기</button>) :
-            revision.attachmentId && <p className="text-sm text-stone-600">이 리비전에는 이미지가 첨부되었습니다.</p>}
+            revision.attachmentId && <p className="text-sm text-stone-600">이전 제보에 첨부한 이미지가 있습니다.</p>}
     </div>;
 }
 const revisionLabels: Record<string,string> = { INITIAL: "최초 제보", MEMBER_REVISION: "사용자 보완", ADMIN_REVISION: "관리자 검토 수정" };
@@ -115,7 +115,7 @@ export default function SubmissionDetail({ id }: { id: string }) {
 
     return <div className="space-y-5">
         <section className="ui-panel space-y-4 p-5 sm:p-7" aria-labelledby="submission-current">
-            <p className="text-sm font-medium text-stone-600">{statusLabels[submission.status]} · 리비전 {submission.currentRevision}</p>
+            <p className="text-sm font-medium text-stone-600">{statusLabels[submission.status]} · 수정본 {submission.currentRevision}</p>
             <h2 id="submission-current" className="break-words text-xl font-semibold">{submission.nameKo || submission.nameJa || "현재 제보"}</h2>
             {submission.approvalInProgress && <p role="status" className="rounded bg-amber-50 p-3 text-sm text-stone-800">이미지 승인 작업이 진행 중입니다. 작업 중에는 보완하거나 취소할 수 없습니다.</p>}
             {submission.status === "APPROVED" && submission.sakeNo &&
@@ -128,20 +128,20 @@ export default function SubmissionDetail({ id }: { id: string }) {
             </div>
             {notice && <p role="status" className="rounded bg-stone-100 p-3 text-sm">{notice}</p>}
             {confirm && cancellable && <form onSubmit={cancel} className="space-y-3 rounded border border-stone-200 p-4">
-                <p className="text-sm">제보를 취소한 뒤에는 다시 열 수 없습니다.</p>
+                <p className="text-sm">취소한 제보는 되돌릴 수 없습니다.</p>
                 <label className="grid gap-2 text-sm">취소 사유 (선택)<input className="ui-input" name="reason" maxLength={500} disabled={busy} /></label>
                 <div className="flex flex-wrap gap-2">
                     <button className="ui-button" disabled={busy} type="submit">제보 취소 확인</button>
-                    <button className="ui-button-secondary" disabled={busy} type="button" onClick={() => setConfirm(false)}>계속 보관</button>
+                    <button className="ui-button-secondary" disabled={busy} type="button" onClick={() => setConfirm(false)}>제보 유지</button>
                 </div>
             </form>}
         </section>
         {editing && revisable && current && <SubmissionForm key={current.number} initial={current} submissionId={id} onSave={resubmit} />}
         {revisions.some(revision => revision.number !== current?.number) && <section className="ui-panel space-y-3 p-5 sm:p-7">
-            <h2 className="text-xl font-semibold">이전 리비전</h2>
+            <h2 className="text-xl font-semibold">제보 수정 내역</h2>
             {revisions.filter(revision => revision.number !== current?.number).map(revision =>
                 <details className="border-t border-stone-200 pt-3" key={revision.number}>
-                    <summary className="cursor-pointer text-sm">리비전 {revision.number} · {revisionLabels[revision.kind] ?? "제보"} · {submissionDate(revision.createdAt)}</summary>
+                    <summary className="cursor-pointer text-sm">수정본 {revision.number} · {revisionLabels[revision.kind] ?? "제보"} · {submissionDate(revision.createdAt)}</summary>
                     <RevisionContent revision={revision} id={id} historical />
                 </details>)}
         </section>}

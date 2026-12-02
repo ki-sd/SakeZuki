@@ -46,7 +46,7 @@ export default function ReviewList() {
         {result.isError && <div className="ui-state" role="alert">{reviewError(result.error)}{" "}
             <button type="button" className="underline" onClick={() => void result.refetch()}>다시 불러오기</button>
         </div>}
-        {result.data?.items.length === 0 && <p className="ui-state">이 조건의 제보가 없습니다.</p>}
+        {result.data?.items.length === 0 && <p className="ui-state">조건에 맞는 제보가 없습니다.</p>}
         {!!result.data?.items.length && <div className="ui-panel min-w-0 p-3 sm:p-4">
             <ul className="divide-y divide-stone-200" aria-label="검수 제보 목록">
                 {result.data.items.map(item => <li key={item.id} className="grid min-w-0 gap-2 py-3 text-sm first:pt-0 last:pb-0 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.1fr)_minmax(0,1fr)]">

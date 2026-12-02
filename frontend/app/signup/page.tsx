@@ -59,7 +59,7 @@ export default function SignupPage() {
                         <label className="flex flex-col gap-2 text-sm">비밀번호<input className="ui-input" type="password" autoComplete="new-password" required minLength={8} maxLength={72} value={password} onChange={e => setPassword(e.target.value)} /></label>
                         <label className="flex flex-col gap-2 text-sm">비밀번호 확인<input className="ui-input" type="password" autoComplete="new-password" required minLength={8} maxLength={72} value={passwordConfirmation} onChange={e => setPasswordConfirmation(e.target.value)} /></label>
                         <label className="flex flex-col gap-2 text-sm">전화번호 (선택)<input className="ui-input" type="tel" autoComplete="tel" maxLength={20} value={phone} onChange={e => setPhone(e.target.value)} aria-describedby="phone-help" /></label>
-                        <p id="phone-help" className="text-sm text-stone-600">입력해도 전화번호 인증은 진행되지 않습니다.</p>
+                        <p id="phone-help" className="text-sm text-stone-600">입력한 전화번호는 인증하지 않습니다.</p>
                         <label className="flex items-start gap-2 text-sm"><input type="checkbox" required checked={termsAccepted} onChange={e => setTerms(e.target.checked)} /><span><a href={policy.data.termsUrl} target="_blank" rel="noopener noreferrer" className="underline">이용약관</a>에 동의합니다.</span></label>
                         <label className="flex items-start gap-2 text-sm"><input type="checkbox" required checked={privacyAccepted} onChange={e => setPrivacy(e.target.checked)} /><span><a href={policy.data.privacyUrl} target="_blank" rel="noopener noreferrer" className="underline">개인정보 처리방침</a>에 동의합니다.</span></label>
                         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}

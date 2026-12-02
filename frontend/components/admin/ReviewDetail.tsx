@@ -23,7 +23,7 @@ function DuplicatePanel({ result }: { result: Duplicates }) {
         <p>제보의 용량 {displayValue(result.submittedCapacityMl)} · 상품 변형 {displayValue(result.submittedVariant)}.
             {result.unavailableCatalogFields.length > 0 && " 기존 카탈로그에는 이 비교 항목이 없습니다."}</p>
         {result.sourcesTruncated && <p>후보의 출처 식별자 일부만 표시합니다.</p>}
-        {!result.candidates.length && <p>이름 검색으로 찾은 후보가 없습니다. 상품 동일성을 직접 검토해 주세요.</p>}
+        {!result.candidates.length && <p>이름으로 찾은 후보가 없습니다. 같은 상품이 이미 등록되어 있는지 확인해 주세요.</p>}
         {!!result.candidates.length && <ul className="divide-y divide-stone-200" aria-label="중복 후보">
             {result.candidates.map(({ catalog, matchReasons, reviewDifferences, sourceIdentifiers }) => <li key={catalog.no} className="min-w-0 space-y-1 py-3 break-words [overflow-wrap:anywhere]">
                 <Link className="font-semibold underline" href={`/sake/${catalog.no}`} target="_blank" rel="noopener noreferrer">
@@ -46,7 +46,7 @@ function JobPanel({ job, status, blocked, open }: { job: ApprovalJob; status: De
         {!!job.failureCode && <p>{failureLabels[job.failureCode] ?? "작업 정보를 확인하고 재검수해 주세요."} <code className="break-all">{job.failureCode}</code></p>}
         {job.lastAttemptAt && <p>마지막 시도 {submissionDate(job.lastAttemptAt)}</p>}
         {job.nextAttemptAt && <p>다음 처리 예정 {submissionDate(job.nextAttemptAt)}</p>}
-        {job.leaseUntil && <p>처리 임대 종료 {submissionDate(job.leaseUntil)}</p>}
+        {job.leaseUntil && <p>작업 잠금 만료 {submissionDate(job.leaseUntil)}</p>}
         <p>현재 권리 유효 {job.currentGrant ? "예" : "아니요"} · 공개 이미지 참조 {job.activePublicReference ? "있음" : "없음"}</p>
         {job.state === "RETRYABLE_FAILURE" && !job.requestedByCurrentAdmin && <p>원래 승인 요청 관리자만 즉시 재시도할 수 있습니다.</p>}
         <div className="flex flex-wrap gap-2">
@@ -73,7 +73,7 @@ function ActionForm({ mode, detail, reviewed, open }: { mode: Exclude<Mode, "edi
         const base = { expectedVersion: submission.version, revisionNo: current.number, reason };
         const identityConfirmed = values.get("identity") === "on";
         if (approval && (!reviewed || !identityConfirmed)) {
-            setError("현재 리비전의 중복 후보와 상품 동일성을 확인해 주세요.");
+            setError("현재 수정본을 기준으로 중복 후보와 같은 상품인지 확인해 주세요.");
             return;
         }
         let rights: Confirmation["rights"];

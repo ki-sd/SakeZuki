@@ -61,7 +61,7 @@ export default function SubmissionForm({ initial, submissionId, admin, onSave }:
         setError("");
         if (!next) return;
         if (!allowedTypes.includes(next.type) || !next.size || next.size > 10 * 1024 * 1024) {
-            setError("10 MiB 이하의 비어 있지 않은 JPEG 또는 PNG 이미지를 선택해 주세요.");
+            setError("JPEG 또는 PNG 파일을 선택해 주세요. 빈 파일은 올릴 수 없으며 최대 크기는 10 MiB입니다.");
             if (fileInput.current) fileInput.current.value = "";
             setFile(null);
             return;
@@ -100,7 +100,7 @@ export default function SubmissionForm({ initial, submissionId, admin, onSave }:
         const values = new FormData(event.currentTarget);
         if (!brewery) return setError("양조장을 선택하거나 새 양조장을 제안해 주세요.");
         if (file) return setError("선택한 파일을 먼저 업로드하거나 파일 선택을 취소해 주세요.");
-        if (attachment && (!imageConsent || !imageRights.trim())) return setError("이미지 이용 동의와 권리 근거를 입력해 주세요.");
+        if (attachment && (!imageConsent || !imageRights.trim())) return setError("이미지를 사용할 수 있는 근거를 적고 공개 동의에 체크해 주세요.");
         if (upload) {
             const expiresAt = parseSubmissionDate(upload.expiresAt);
             if (expiresAt === null || expiresAt <= Date.now())
@@ -200,7 +200,7 @@ export default function SubmissionForm({ initial, submissionId, admin, onSave }:
                 </label>
             </section> : <section className="ui-panel space-y-4 p-5 sm:p-7" aria-labelledby="image-form-title">
                 <h2 id="image-form-title" className="text-xl font-semibold">상품 이미지 (선택)</h2>
-                <p className="text-sm text-stone-600">JPEG 또는 PNG, 최대 10 MiB. 첨부는 검토 중 비공개입니다.</p>
+                <p className="text-sm text-stone-600">JPEG 또는 PNG만 첨부할 수 있습니다(최대 10 MiB). 검토 중에는 공개되지 않습니다.</p>
                 <label className="grid min-w-0 grid-cols-1 gap-2 text-sm">이미지 파일
                     <input ref={fileInput} className="w-full min-w-0 max-w-full text-sm file:mr-3 file:rounded file:border file:border-stone-300 file:bg-white file:px-3 file:py-2"
                         type="file" accept="image/jpeg,image/png" onChange={e => replaceFile(e.target.files?.[0] ?? null)} /></label>
