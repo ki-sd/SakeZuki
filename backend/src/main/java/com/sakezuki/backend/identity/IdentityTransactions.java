@@ -1,7 +1,7 @@
 package com.sakezuki.backend.identity;
 
 import com.sakezuki.backend.credit.CreditMapper;
-import com.sakezuki.backend.credit.CreditProperties;
+import com.sakezuki.backend.credit.CreditTransactions;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -18,7 +18,7 @@ import java.util.HexFormat;
 public class IdentityTransactions {
     private final IdentityMapper identities;
     private final CreditMapper credits;
-    private final CreditProperties policy;
+    private final CreditTransactions creditTransactions;
     private final IdentityProperties properties;
 
     @Transactional
@@ -46,13 +46,11 @@ public class IdentityTransactions {
                 || !properties.getPrivacyVersion().equals(profile.privacyVersion()))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "현재 약관에 다시 동의해 주세요.");
         if (profile.verifiedAtEpoch() != null) { identities.consume(id); return; }
-        // 유일 제약으로 동일인이 여러 소셜 계정에서 동시에 가입해도 최초 지급은 한 회원만 성공한다.
+        // 같은 본인확인 식별값을 여러 회원에게 연결하지 않는다. 가입 크레딧은 별도로 회원당 한 번 지급한다.
         // HMAC도 개인정보에 해당하므로 보유 근거·기간과 키 교체 정책은 계약 전에 확정해야 한다.
         identities.claim(fingerprint(verified.scope(), verified.subject()), member, now);
         identities.verified(member, now);
-        if (policy.getInitialGrant() < 0 || policy.getInitialGrant() > 10000) throw new IllegalStateException("최초 지급 정책을 확인해 주세요.");
-        credits.createAccount(member, policy.getInitialGrant());
-        credits.ledger(member, "INITIAL", "GRANT", policy.getInitialGrant(), policy.getInitialGrant(), now);
+        creditTransactions.grantInitial(member);
         identities.consume(id);
     }
 

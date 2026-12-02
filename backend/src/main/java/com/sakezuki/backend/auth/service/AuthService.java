@@ -9,6 +9,8 @@ public interface AuthService {
     public LoginResponseDTO login(LoginRequestDTO dto);
     public LoginResponseDTO socialSignup(SocialSignupDTO signupInfo, SocialSignupRequestDTO dto);
     public LoginResponseDTO socialLogin(Long memberNo);
+    LoginResponseDTO emailSignup(com.sakezuki.backend.auth.dto.EmailSignupRequestDTO dto);
+    LoginResponseDTO demoLogin();
     LoginResponseDTO refresh(String refreshToken);
     void logout(String refreshToken);
 }

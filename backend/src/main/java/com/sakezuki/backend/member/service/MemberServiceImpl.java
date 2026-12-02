@@ -44,15 +44,20 @@ public class MemberServiceImpl implements MemberService{
     @Override
     @Transactional
     public Long createSocialMember(MemberVO member, SocialAccountVO socialAccount) {
-        mMapper.insertMember(member);
-
-        Long memberNo=member.getNo();
-
+        Long memberNo = createMember(member);
         socialAccount.setMemberNo(memberNo);
         mMapper.insertSocialAccount(socialAccount);
-        mMapper.insertAuthority(memberNo,"ROLE_USER");
-        mMapper.insertGrade(memberNo,"일반회원");
         return memberNo;
+    }
+
+    @Override
+    @Transactional
+    public Long createMember(MemberVO member) {
+        mMapper.insertMember(member);
+        Long no = member.getNo();
+        mMapper.insertAuthority(no, "ROLE_USER");
+        mMapper.insertGrade(no, "일반회원");
+        return no;
     }
 
 }

@@ -9,6 +9,11 @@ import java.time.Duration;
 public class AuthProperties implements org.springframework.beans.factory.InitializingBean {
     private String frontendUrl = "http://localhost:3000";
     private boolean secureCookies = false;
+    private boolean demoLoginEnabled;
+
+    public boolean allowsDemo(Long expires) {
+        return demoLoginEnabled && expires != null && expires > java.time.Instant.now().getEpochSecond();
+    }
     private Duration refreshExpiration = Duration.ofDays(30);
     private Duration socialExpiration = Duration.ofMinutes(10);
     @Override public void afterPropertiesSet() {

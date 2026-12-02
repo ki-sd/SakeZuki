@@ -51,12 +51,19 @@ public class AuthE2eServer {
                 Map.entry("spring.security.oauth2.client.registration.google.client-secret", "e2e-test"),
                 Map.entry("spring.security.oauth2.client.registration.google.redirect-uri", "http://localhost:3001/login/oauth2/code/google"),
                 Map.entry("spring.ai.google.genai.api-key", "e2e-test"),
+                Map.entry("auth.demo-login-enabled", Boolean.toString(!ops)),
                 Map.entry("auth.frontend-url", "http://localhost:3001"),
                 Map.entry("jwt.secret", Base64.getEncoder().encodeToString(key)),
                 Map.entry("jwt.access-token-expiration", ops ? "30m" : "2s"),
                 Map.entry("ugc.image-approval.enabled", ops ? System.getenv("OPS_WORKER") : "true"), Map.entry("ugc.image-approval.poll-ms", "250"),
                 Map.entry("logging.level.com.zaxxer.hikari", "INFO"),
                 Map.entry("IMG03C_PRIVATE_IMAGES_ENABLED", Boolean.toString(!ops))
+        ).forEach(System::setProperty);
+        if (!ops) Map.of(
+                "identity.terms-version", "browser-terms",
+                "identity.privacy-version", "browser-privacy",
+                "identity.terms-url", "/terms",
+                "identity.privacy-url", "/privacy"
         ).forEach(System::setProperty);
         var application = ops
                 ? new SpringApplication(BackendApplication.class, StagingFixture.class, UgcOperationalProbe.Fixtures.class)

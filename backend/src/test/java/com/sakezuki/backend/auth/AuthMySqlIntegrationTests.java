@@ -58,6 +58,7 @@ class AuthMySqlIntegrationTests {
     @Autowired JwtTokenProvider jwt;
     @Autowired JwtProperties jwtProperties;
     @Autowired com.sakezuki.backend.identity.IdentityProperties identityPolicy;
+    @Autowired AuthProperties authPolicy;
     private final ObjectMapper json = new ObjectMapper();
     private Long memberNo;
     private String email;
@@ -141,8 +142,58 @@ class AuthMySqlIntegrationTests {
         String refreshCookie() { return cookies.getCookieStore().getCookies().stream().filter(c -> c.getName().equals("sakezuki_refresh")).findFirst().orElseThrow().getValue(); }
     }
 
+    @Test void emailSignupUsesCsrfCreatesOnlyOneGrantAndDoesNotLinkGoogle() throws Exception {
+        String address = UUID.randomUUID() + "@example.invalid";
+        String password = "Signup-password-47!";
+        var body = json.writeValueAsString(Map.of("email", address, "name", "이메일 가입", "password", password,
+                "passwordConfirmation", password, "termsVersion", "test-v1", "privacyVersion", "test-v1",
+                "termsAccepted", true, "privacyAccepted", true));
+        var browser = new Browser();
+        assertEquals(403, browser.post("/api/auth/signup", body, false).statusCode());
+        var signed = browser.post("/api/auth/signup", body, true);
+        assertEquals(200, signed.statusCode());
+        String bearer = json.readTree(signed.body()).path("accessToken").asString();
+        long no = members.getLoginData(address).getNo();
+        assertTrue(passwords.matches(password, members.getLoginData(no).getPassword()));
+        assertEquals(10, json.readTree(browser.get("/api/user/account", bearer).body()).path("balance").asInt());
+        assertEquals(409, browser.post("/api/auth/signup", body, true).statusCode());
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM CREDIT_LEDGER WHERE member_no=?", Integer.class, no));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE member_no=?", Integer.class, no));
+        assertEquals(409, assertThrows(ResponseStatusException.class, () ->
+                auth.socialSignup(new SocialSignupDTO("GOOGLE", UUID.randomUUID().toString(), address, "Google"), signup()))
+                .getStatusCode().value());
+        assertEquals(200, new Browser().post("/api/auth/login",
+                json.writeValueAsString(Map.of("email", address, "password", password)), true).statusCode());
+    }
+
+    @Test void demoLoginIsIndependentPerBrowserAndDisablesExistingSessions() throws Exception {
+        var first = new Browser();
+        var second = new Browser();
+        assertEquals(404, first.post("/api/auth/demo", "{}", true).statusCode());
+        authPolicy.setDemoLoginEnabled(true);
+        try {
+            assertEquals(403, first.post("/api/auth/demo", "{}", false).statusCode());
+            var firstLogin = first.post("/api/auth/demo", "{}", true);
+            var secondLogin = second.post("/api/auth/demo", "{}", true);
+            assertEquals(200, firstLogin.statusCode());
+            assertEquals(200, secondLogin.statusCode());
+            assertNotEquals(first.refreshCookie(), second.refreshCookie());
+            var a = json.readTree(firstLogin.body()).path("accessToken").asString();
+            var b = json.readTree(secondLogin.body()).path("accessToken").asString();
+            assertNotEquals(json.readTree(first.get("/api/user/me", a).body()).path("memberNo").asLong(),
+                    json.readTree(second.get("/api/user/me", b).body()).path("memberNo").asLong());
+            assertTrue(json.readTree(first.get("/api/user/account", a).body()).path("demo").asBoolean());
+            assertEquals(403, first.get("/api/admin/integration-probe", a).statusCode());
+            authPolicy.setDemoLoginEnabled(false);
+            assertEquals(401, first.get("/api/user/account", a).statusCode());
+            assertEquals(401, first.post("/api/auth/refresh", "{}", true).statusCode());
+        } finally {
+            authPolicy.setDemoLoginEnabled(false);
+        }
+    }
+
     @Test void flywayV4AndActualTablesAreValid() {
-        assertEquals(17, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1", Integer.class));
+        assertEquals(18, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='4' AND success=1", Integer.class));
         assertNotNull(db.queryForList("SELECT token_hash,family_id,used FROM AUTH_REFRESH_TOKEN LIMIT 1"));
     }
@@ -219,7 +270,9 @@ class AuthMySqlIntegrationTests {
                 AND terms_version='test-v1' AND privacy_version='test-v1' AND consented_at_epoch>0
                 AND verified_at_epoch IS NULL AND adult=FALSE
                 """, Integer.class, no));
-        for (String table : List.of("IDENTITY_CLAIM", "IDENTITY_CHALLENGE", "CREDIT_ACCOUNT", "CREDIT_LEDGER"))
+        assertEquals(10L, db.queryForObject("SELECT balance FROM CREDIT_ACCOUNT WHERE member_no=?", Long.class, no));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM CREDIT_LEDGER WHERE member_no=? AND reference_id='INITIAL' AND kind='GRANT'", Integer.class, no));
+        for (String table : List.of("IDENTITY_CLAIM", "IDENTITY_CHALLENGE"))
             assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE member_no=?", Integer.class, no));
         assertNotNull(auth.socialLogin(social.getMemberNo()).getAccessToken());
         assertThrows(ResponseStatusException.class, () -> auth.socialSignup(identity, dto));

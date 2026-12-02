@@ -6,6 +6,7 @@ import com.sakezuki.backend.member.vo.SocialAccountVO;
 public interface MemberService {
     public MemberVO getLoginData(String email);
     public SocialAccountVO findSocialAccount(String provider,String providerUserId);
+    Long createMember(MemberVO member);
     public Long createSocialMember(MemberVO member,SocialAccountVO socialAccount);
     public MemberVO getLoginData(Long memberNo);
 }

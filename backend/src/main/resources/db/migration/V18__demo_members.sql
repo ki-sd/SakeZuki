@@ -1,0 +1,1 @@
+ALTER TABLE MEMBER ADD COLUMN demo_expires_at_epoch BIGINT NULL;

@@ -11,6 +11,7 @@
                address2,
                phone,
                status,
+               demo_expires_at_epoch AS demoExpiresAtEpoch,
                created_at AS createdAt,
                updated_at AS updatedAt
         FROM MEMBER
@@ -40,12 +41,16 @@
         INSERT INTO MEMBER(
             email,
             name,
-            phone
+            phone,
+            password,
+            demo_expires_at_epoch
         )
         VALUES (
             #{email},
             #{name},
-            #{phone}
+            #{phone},
+            #{password,jdbcType=VARCHAR},
+            #{demoExpiresAtEpoch,jdbcType=BIGINT}
         )
     </insert>
 
@@ -93,6 +98,7 @@
                address2,
                phone,
                status,
+               demo_expires_at_epoch AS demoExpiresAtEpoch,
                created_at AS createdAt,
                updated_at AS updatedAt
         FROM MEMBER

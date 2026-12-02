@@ -31,7 +31,8 @@ class AuthServiceTests {
         var policy=new com.sakezuki.backend.identity.IdentityProperties();
         policy.setTermsVersion("test-v1");policy.setPrivacyVersion("test-v1");policy.setTermsUrl("/terms");policy.setPrivacyUrl("/privacy");
         return new AuthServiceImpl(new ProviderManager(provider), jwt, properties, members, users, refresh,policy,
-                mock(com.sakezuki.backend.identity.IdentityTransactions.class));
+                mock(com.sakezuki.backend.identity.IdentityTransactions.class),
+                mock(com.sakezuki.backend.credit.CreditTransactions.class), passwords, new com.sakezuki.backend.auth.AuthProperties());
     }
     private MemberVO member(String password) {
         MemberVO member = new MemberVO();

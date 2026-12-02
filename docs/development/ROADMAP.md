@@ -15,7 +15,7 @@
 | IMG-03C / P1 | 1 계획 · DONE (#25) / 2A WebP 입력 · DONE (#27) / 2B 실행·재개 · IN_REVIEW / IT 실제 이관·API · PASS / 브라우저 추가 확인 · IN_REVIEW / 3 운영 이관 · PLANNED | V10 WebP 원본 MIME 및 신뢰 승인 원장 선행 | [IMG-03C-2B 개인 실행기](IMG-03C-2B_CATALOG_IMAGE_EXECUTION.md) |
 | AUTH-01 / P0 | Google 가입 최소화 · IN_REVIEW | V17, 가입 약관 검증 및 운영자의 문서 승인 | [가입·배포 안내](AUTH-01_SIGNUP_POLICY.md) |
 | AUTH-01B / P0 | 첫 운영자 일반 계정 · IN_REVIEW | V17과 운영자 실행 승인, IMG-03D 소유자 확인 | [운영 절차](AUTH-01B_INITIAL_OWNER.md) |
-| AUTH-02 / P1 | 이메일 가입과 계정 연동 · PLANNED | 이메일 소유 확인·재설정·발송 비용·중복 및 크레딧 남용 대책 검토 | [후속 범위](AUTH-01_SIGNUP_POLICY.md#auth-02-후속-범위) |
+| AUTH-02 / P1 | 이메일 가입과 방문자별 체험 · IN_REVIEW | 운영 약관 확정, V18 배포, 필요 시 체험 활성화 | [가입·배포 런북](AUTH-02_SIGNUP_AND_DEMO.md) |
 | IMG-03D / P1 | 운영 카탈로그 개인 이미지 병렬 이관 · IN_REVIEW | PR #32 병합, 운영 CA·권한 및 복구 검증, 별도 실행 승인 | [운영 런북](IMG-03D_OPERATING_IMAGE_MIGRATION.md) |
 | IMG-04 / P0 | 기존 검증 이미지 공개 제공 · IN_REVIEW | 공개 승인 증빙, 기존 PRIVATE_DELIVERY 읽기 연결, 운영 승인 | [공개 전환 런북](IMG-04_PUBLIC_CATALOG_IMAGES.md) |
 | UGC-01 / P1 | 사용자 제보 스키마 및 Backend API · DONE | IMG-03B-3. 제출, 리비전, 첨부, 소유자 API 및 제한 | [제보 API](UGC-01_SUBMISSIONS.md) · 미적용 |

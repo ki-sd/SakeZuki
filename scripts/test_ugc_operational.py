@@ -33,6 +33,7 @@ VIEWS = ("IMAGE_CURRENT_PUBLIC_GRANT", "IMAGE_DELIVERY_CANDIDATE", "PUBLIC_SAKE_
 USER = "/api/user/sake-submissions"
 ADMIN = "/api/admin/sake-submissions"
 BASE = "http://127.0.0.1:8314"
+RUNTIME_SCHEMA_VERSION = 18
 
 
 def report(label, **fields):
@@ -314,9 +315,9 @@ def transition(f):
     f.stop(sentinel)
     f.stop(old)
 
-    f.probe("migrate","16",role="migrator")
-    f.probe("validate","16",role="migrator")
-    expect(f.sql("SELECT COUNT(*) FROM flyway_schema_history WHERE success","live"),"16","history")
+    f.probe("migrate",str(RUNTIME_SCHEMA_VERSION),role="migrator")
+    f.probe("validate",str(RUNTIME_SCHEMA_VERSION),role="migrator")
+    expect(f.sql("SELECT COUNT(*) FROM flyway_schema_history WHERE success","live"),str(RUNTIME_SCHEMA_VERSION),"history")
     expect(f.sql("SELECT COUNT(*) FROM SAKE","live"),"10337","seed preservation")
     for table in ("MEMBER","CREDIT_LEDGER","CREDIT_ACCOUNT","RECOMMEND_SAKE"):
         expect(snapshot_table(f,"live",table),snapshot_table(f,"v5",table),"upgrade "+table)
@@ -330,12 +331,14 @@ def transition(f):
     rejected = f.java("tools","com.sakezuki.tools.repository.UgcGuideOperationalProbe",pipe=True,password=stale)
     expect(rejected.wait(timeout=15)!=0,True,"rotated old credential")
     f.set_guide()
-    report("transition",v5_backup_verified=True,migrated=16,old_login_code=3118,
+    report("transition",v5_backup_verified=True,migrated=RUNTIME_SCHEMA_VERSION,old_login_code=3118,
            old_connection_survived_lock=True,owned_session_disconnected=True,sentinel_alive=True,guide_rotated=True)
 
 
 def snapshot_table(f,schema,table):
-    return hashlib.sha256(f.sql(f"SELECT * FROM `{table}` ORDER BY 1,2",schema).encode()).hexdigest()
+    # Compare the same V5 fields after upgrade. Recovery snapshots still include all runtime columns.
+    columns = "no,email,password,name,address1,address2,phone,status,created_at,updated_at" if table == "MEMBER" else "*"
+    return hashlib.sha256(f.sql(f"SELECT {columns} FROM `{table}` ORDER BY 1,2",schema).encode()).hexdigest()
 
 
 def actors(f):
@@ -677,9 +680,9 @@ def recover(f,facts):
     if not all(kind in states for kind in ("PENDING","NEEDS_REVISION","APPROVED")) or not all(
             kind in present for kind in ("RETRYABLE_FAILURE","PROCESSING","COMPLETED")):
         raise RuntimeError("Backup lacks required submission or worker states")
-    before=snapshot(f,"live",16)
+    before=snapshot(f,"live",RUNTIME_SCHEMA_VERSION)
     f.restore("live","restored")
-    expect(snapshot(f,"restored",16),before,"V16 restored data")
+    expect(snapshot(f,"restored",RUNTIME_SCHEMA_VERSION),before,"runtime schema restored data")
     expect(f.sql("SELECT COUNT(*) FROM INFORMATION_SCHEMA.VIEW_TABLE_USAGE "
                  "WHERE VIEW_SCHEMA=DATABASE() AND TABLE_SCHEMA<>DATABASE()","restored"),
            "0","restored views have no source-schema dependency")
@@ -688,7 +691,7 @@ def recover(f,facts):
     f.env["OPS_FIXTURE_DIR"]=str(clone)
     f.sql("ALTER USER 'catalog_it_migrator'@'%' ACCOUNT UNLOCK;")
     try:
-        f.probe("validate","16",schema="restored",role="migrator")
+        f.probe("validate",str(RUNTIME_SCHEMA_VERSION),schema="restored",role="migrator")
     finally:
         f.sql("ALTER USER 'catalog_it_migrator'@'%' ACCOUNT LOCK;")
     f.start_backend(schema="restored",worker=False)

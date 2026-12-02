@@ -166,6 +166,17 @@ export function completeOAuth() {
     return promise;
 }
 
+export function emailSignup(data: {
+    email: string; name: string; password: string; passwordConfirmation: string; phone?: string;
+    termsVersion: string; privacyVersion: string; termsAccepted: boolean; privacyAccepted: boolean;
+}) {
+    return authenticate("/signup", data);
+}
+
+export function demoLogin() {
+    return authenticate("/demo");
+}
+
 export function socialSignup(data: { name: string; phone?: string; termsVersion: string; privacyVersion: string; termsAccepted: boolean; privacyAccepted: boolean }) {
     return authenticate("/social/signup", data);
 }
@@ -183,7 +194,7 @@ export async function signupInfo() {
     return data;
 }
 export async function signupPolicy() {
-    return (await transport.get<{ termsVersion: string; privacyVersion: string; termsUrl: string; privacyUrl: string; enabled: boolean }>("/signup-policy")).data;
+    return (await transport.get<{ termsVersion: string; privacyVersion: string; termsUrl: string; privacyUrl: string; enabled: boolean; demoEnabled: boolean }>("/signup-policy")).data;
 }
 
 export function errorMessage(error: unknown) {

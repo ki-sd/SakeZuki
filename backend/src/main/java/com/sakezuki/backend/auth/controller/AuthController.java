@@ -28,8 +28,7 @@ public class AuthController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of(
                 "termsVersion", identityPolicy.getTermsVersion(), "privacyVersion", identityPolicy.getPrivacyVersion(),
                 "termsUrl", identityPolicy.getTermsUrl(), "privacyUrl", identityPolicy.getPrivacyUrl(),
-                "enabled", !identityPolicy.getTermsVersion().isBlank() && !identityPolicy.getPrivacyVersion().isBlank()
-                        && !identityPolicy.getTermsUrl().isBlank() && !identityPolicy.getPrivacyUrl().isBlank()));
+                "enabled", identityPolicy.signupEnabled(), "demoEnabled", properties.isDemoLoginEnabled()));
     }
 
     @GetMapping("/csrf")
@@ -41,6 +40,30 @@ public class AuthController {
     @PostMapping("/login")
     public ResponseEntity<LoginResponseDTO> login(@RequestBody LoginRequestDTO dto, HttpServletRequest request) {
         var result = aService.login(dto);
+        revokePrevious(request);
+        return complete(result, request);
+    }
+
+    @PostMapping("/signup")
+    public ResponseEntity<LoginResponseDTO> emailSignup(@RequestBody EmailSignupRequestDTO dto, HttpServletRequest request) {
+        return completeSignup(() -> aService.emailSignup(dto), request);
+    }
+
+    @PostMapping("/demo")
+    public ResponseEntity<LoginResponseDTO> demo(HttpServletRequest request) {
+        var result = aService.demoLogin();
+        revokePrevious(request);
+        return complete(result, request, Duration.ofHours(24));
+    }
+
+    private ResponseEntity<LoginResponseDTO> completeSignup(java.util.function.Supplier<LoginResponseDTO> operation,
+                                                            HttpServletRequest request) {
+        LoginResponseDTO result;
+        try {
+            result = operation.get();
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 등록된 가입 정보입니다.");
+        }
         revokePrevious(request);
         return complete(result, request);
     }
@@ -57,9 +80,7 @@ public class AuthController {
     public ResponseEntity<LoginResponseDTO> signup(@RequestBody SocialSignupRequestDTO dto, HttpServletRequest request) {
         var info = SocialLoginState.read(request, true).signup();
         if (info == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "가입 정보가 없습니다.");
-        var result = aService.socialSignup(info, dto);
-        revokePrevious(request);
-        return complete(result, request);
+        return completeSignup(() -> aService.socialSignup(info, dto), request);
     }
 
     @PostMapping("/social/token")
@@ -101,9 +122,13 @@ public class AuthController {
     }
 
     private ResponseEntity<LoginResponseDTO> complete(LoginResponseDTO result, HttpServletRequest request) {
+        return complete(result, request, properties.getRefreshExpiration());
+    }
+
+    private ResponseEntity<LoginResponseDTO> complete(LoginResponseDTO result, HttpServletRequest request, Duration lifetime) {
         invalidate(request);
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .header(HttpHeaders.SET_COOKIE, cookie(result.getRefreshToken(), properties.getRefreshExpiration()).toString())
+                .header(HttpHeaders.SET_COOKIE, cookie(result.getRefreshToken(), lifetime).toString())
                 .body(result);
     }
 

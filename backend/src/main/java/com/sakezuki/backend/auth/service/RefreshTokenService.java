@@ -25,8 +25,13 @@ public class RefreshTokenService {
 
     @Transactional
     public Issued issue(Long memberNo) {
+        return issue(memberNo, Instant.now().plus(properties.getRefreshExpiration()).getEpochSecond());
+    }
+
+    @Transactional
+    public Issued issue(Long memberNo, long expiresAt) {
         String family = UUID.randomUUID().toString();
-        mapper.insertFamily(family, memberNo, Instant.now().plus(properties.getRefreshExpiration()).getEpochSecond());
+        mapper.insertFamily(family, memberNo, expiresAt);
         return insert(memberNo, family);
     }
 

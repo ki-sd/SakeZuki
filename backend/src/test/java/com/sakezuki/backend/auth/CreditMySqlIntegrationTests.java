@@ -34,6 +34,8 @@ class CreditMySqlIntegrationTests {
     @Autowired IdentityTransactions verification;
     @Autowired IdentityService provider;
     @Autowired CreditTransactions transactions;
+    @Autowired AuthProperties authPolicy;
+    @Autowired CreditProperties creditPolicy;
     @Autowired CreditMapper mapper;
     @Autowired PaidRecommendationService paid;
     @Autowired CreditMaintenance maintenance;
@@ -62,6 +64,52 @@ class CreditMySqlIntegrationTests {
         assertEquals(503,assertThrows(ResponseStatusException.class,()->provider.start(member,"test-v1","test-v1")).getStatusCode().value());
         assertNull(mapper.balance(member));
     }
+    @Test void signupGrantIsNotDuplicatedByLaterIdentityVerification() {
+        transactions.grantInitial(member);
+        transactions.grantInitial(member);
+        verify(member, UUID.randomUUID().toString());
+        assertTrue(mapper.verified(member));
+        assertEquals(10, mapper.balance(member));
+        assertEquals(1, mapper.entries(member, 0).size());
+    }
+
+    @Test void demoRecommendationReplaysWithoutCreditsAndCannotBeReadByAnotherDemo() throws Exception {
+        long other = member();
+        db.update("UPDATE MEMBER SET demo_expires_at_epoch=? WHERE no IN (?,?)",
+                Instant.now().plusSeconds(3600).getEpochSecond(), member, other);
+        String food = "demo-" + UUID.randomUUID();
+        for (Long sake : db.queryForList("SELECT no FROM SAKE ORDER BY no LIMIT 3", Long.class))
+            db.update("INSERT INTO RECOMMEND_SAKE(food,sake_no,reason) VALUES(?,?,?)", food, sake, "fixture");
+        String key = UUID.randomUUID().toString();
+        String body = "{\"food\":\"" + food + "\"}";
+        authPolicy.setDemoLoginEnabled(true);
+        try {
+            var result = http("/api/recommend/sake", member, key, body);
+            assertEquals(200, result.statusCode());
+            assertEquals(result.body(), http("/api/recommend/sake", member, key, body).body());
+            String id = mapper.byKey(member, key).id();
+            assertEquals(200, http("/api/user/recommendations/" + id, member, null, null).statusCode());
+            assertEquals(404, http("/api/user/recommendations/" + id, other, null, null).statusCode());
+            assertNull(mapper.balance(member));
+            assertTrue(mapper.entries(member, 0).isEmpty());
+            assertEquals(403, http("/api/user/verification/start", member, null, "{}").statusCode());
+            int limit = creditPolicy.getDailyGenerationLimit();
+            try {
+                creditPolicy.setDailyGenerationLimit(0);
+                String uncached = "{\"food\":\"uncached-demo-" + UUID.randomUUID() + "\"}";
+                for (Long demo : List.of(member, other)) {
+                    assertEquals(429, http("/api/recommend/sake", demo, UUID.randomUUID().toString(), uncached).statusCode());
+                    assertTrue(mapper.entries(demo, 0).isEmpty());
+                }
+                verifyNoInteractions(gemini);
+            } finally {
+                creditPolicy.setDailyGenerationLimit(limit);
+            }
+        } finally {
+            authPolicy.setDemoLoginEnabled(false);
+        }
+    }
+
     @Test void samePersonCannotGrantAcrossAccountsAndConflictRollsBack() {
         String subject=UUID.randomUUID().toString(); verify(member,subject);
         Long other=member();
