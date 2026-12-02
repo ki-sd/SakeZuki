@@ -99,14 +99,22 @@ public final class ImagePipeline {
                                                 java.util.function.BooleanSupplier admitted) {
         try {
             var source = download.download(url, Set.of(url), true, admitted);
-            return new PersonalPreparation(new Prepared(url, source.finalUrl(),
-                    ImageTransform.convertExternal(source.contentType(), source.bytes(), Set.of())),
-                    null, null, null);
+            return new PersonalPreparation(convertPersonal(url, source, admitted), null, null, null);
         } catch (Failure ex) {
             return new PersonalPreparation(null, ex.status, ex.getMessage(), ex.retryAfter);
         } catch (ImageFailure ex) {
             return new PersonalPreparation(null, Status.valueOf(ex.category().name()), ex.getMessage(), null);
         }
+    }
+
+    // Keep image decoding and its peak memory serial while I/O remains concurrent.
+    private static synchronized Prepared convertPersonal(URI url, SecureImageDownload.Download source,
+                                                          java.util.function.BooleanSupplier admitted)
+            throws Failure, ImageFailure {
+        if (!admitted.getAsBoolean())
+            throw new Failure(Status.APPROVAL_PENDING, "lease_no_longer_active");
+        return new Prepared(url, source.finalUrl(),
+                ImageTransform.convertExternal(source.contentType(), source.bytes(), Set.of()));
     }
 
     private Result process(ImageApproval.Request request, URI otherWidth) {

@@ -19,7 +19,7 @@ from urllib.request import (
 )
 
 from catalog_image_pilot_run import (
-    BUCKETS, RUN, PLAN_SHA, SCOPE, SCOPE_SHA, production_health, secret_input, service,
+    BUCKETS, RUN, PLAN_SHA, SCOPE, SCOPE_SHA, assert_no_operating_worker, production_health, secret_input, service,
     verify_isolation, verify_plan, verify_success,
 )
 from prepare_catalog_image_pilot import ROOT, SCHEMA
@@ -211,6 +211,7 @@ def backend_settings(pilot):
 
 
 def start(pilot):
+    assert_no_operating_worker(pilot.docker_run)
     if not production_health(pilot):
         raise RuntimeError("Production readiness must be UP before pilot build/start")
     assert_ui_ports()

@@ -17,6 +17,30 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag("mysql-integration")
 class CatalogImageInventoryMySqlTest {
     @Test
+    void operatingPlannerReadsOnlyTheApprovedInventoryAndChecksOwner() throws Exception {
+        long owner;
+        try (var db = open(); var query = db.createStatement();
+             var rows = query.executeQuery("SELECT no FROM MEMBER WHERE status='ACTIVE' ORDER BY no LIMIT 1")) {
+            assertTrue(rows.next());
+            owner = rows.getLong(1);
+        }
+        try (var planner = DriverManager.getConnection(System.getenv("AUTH_TEST_JDBC_URL"),
+                "catalog_it_image_planner", System.getenv("AUTH_TEST_IMAGE_PLANNER_PASSWORD"))) {
+            planner.setReadOnly(true);
+            var status = CatalogImageDryRun.operatingPreflight(planner, owner);
+            assertTrue(((Integer) status.get("items")) >= 10337);
+            assertTrue(((Integer) status.get("legacy")) >= 4037);
+            assertTrue(((Integer) status.get("flyway")) >= 16);
+            assertFalse(CatalogImageInventory.read(planner).isEmpty());
+            assertThrows(IllegalArgumentException.class,
+                    () -> CatalogImageDryRun.operatingPreflight(planner, Long.MAX_VALUE));
+            try (var forbidden = planner.createStatement()) {
+                assertThrows(SQLException.class, () -> forbidden.executeQuery("SELECT password FROM MEMBER"));
+            }
+        }
+    }
+
+    @Test
     void readOnlyInventoryMatchesMigratedCatalogAndLeavesTablesUnchanged() throws Exception {
         try (var observer = open()) {
             assertThrows(IllegalArgumentException.class, () -> CatalogImageInventory.read(observer));

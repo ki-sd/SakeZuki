@@ -14,7 +14,7 @@
 
 - [IMG-03C-IT 역할별 R2 사전점검](IMG-03C_IT_R2_ROLE_PREFLIGHT.md)의 사용자 Windows 실행이 통과했다. GET 28회·PUT 17회·DELETE 6회, 8,139바이트 저장 및 이번 실행의 객체 6개 정리를 확인했다. [PR #31](https://github.com/ki-sd/SakeZuki/pull/31)에 깨끗한 체크아웃의 클래스패스 준비 수정과 검증 근거를 기록한다. 직접 공개 설정, 격리 DB 및 파일럿 실행 승인은 확인 대기다.
 
-[IMG-03C-IT 파일럿](IMG-03C_IT_REAL_CATALOG_PILOT.md)의 실제 OCI 이관과 API는 사용자 실측 각 20/20 PASS다. 소유자 이미지 표시·비소유자 미표시를 브라우저에서 확인했다. [최종 QA와 OCI 추가 확인](IMG-03C_IT_OCI_PREFLIGHT.md#oci-api-실측과-pr-32-최종-qa)을 보고 병합 여부를 판단한다. `ui stop`은 격리 앱만 종료하며 원장과 객체는 보존한다.
+[IMG-03C-IT 파일럿](IMG-03C_IT_REAL_CATALOG_PILOT.md)의 실제 OCI 이관과 API는 사용자 실측 각 20/20 PASS다. 소유자 이미지 표시·비소유자 미표시를 브라우저에서 확인했다. [최종 QA와 OCI 추가 확인](IMG-03C_IT_OCI_PREFLIGHT.md#oci-api-실측과-pr-32-최종-qa) 이후 PR #32는 `d82a678`로 병합됐다. `ui stop`은 격리 앱만 종료하며 원장과 객체는 보존한다.
 
 ## 중단 시 체크포인트
 
@@ -39,3 +39,9 @@ V15 원본 WebP MIME 확장 및 V16 개인 이용 실행·작업 모델을 적�
 PR #28의 R14 공개·개인 목록 503 및 지속 대체 이미지 문제에 공용 큐와 제한된 재시도를 적용했다. [재현·복구 검증](IMG-03C-2B_CATALOG_IMAGE_EXECUTION.md#r14-관리-이미지-목록-전달-회귀)을 확인한다. PR 전체 독립 QA와 IMG-03C-IT는 별도 검증이다.
 
 PR #28 독립 QA의 R14 조건부 판정과 대량 CLI·R16·혼합 로그아웃 후속 결과는 [독립 QA 후속](IMG-03C-2B_CATALOG_IMAGE_EXECUTION.md#pr-28-독립-qa-후속)에 기록했다.
+
+## IMG-03D 운영 이미지 이관
+
+PR #32 병합 이후 [IMG-03D 운영 런북](IMG-03D_OPERATING_IMAGE_MIGRATION.md)에 2스레드 처리, 원본 제한, 사전점검·백업·승인과 같은 Run의 재개를 기록한다. 운영 인증서·계정과 백업 복구를 확인하고 최종 PR 검증 후 운영자가 명시적으로 실행한다. 실제 운영 실행은 미실행이다.
+
+PR #33의 `1856088841a76f98b805ae6828436e6533389d4f`에서 Antigravity Hydrogen 독립 QA는 PASS였다. P0/P1은 0건이고, P2 1건은 STAGING 이벤트가 매니페스트에서 `UNKNOWN`으로 기록되는 문제였다. 로그 필터 수정 및 회귀 검증은 [운영 런북의 독립 QA 후속](IMG-03D_OPERATING_IMAGE_MIGRATION.md#pr-33-독립-qa-후속)에 기록했다.

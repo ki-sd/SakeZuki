@@ -184,6 +184,9 @@ class CatalogImageWorkerMySqlTest {
         approve.control(id, "resume");
         verifyProcessRecovery(fixture, admin, work, stage, delivery, id);
 
+        verifyParallel(approve, work, id, opaque);
+        approve.control(id, "resume");
+
         var paused = work.claim(id, DEVELOPMENT, UUID.randomUUID());
         approve.control(id, "pause");
         assertFalse(work.isLive(paused));
@@ -208,9 +211,56 @@ class CatalogImageWorkerMySqlTest {
         assertTrue(renewed.generation() > paused.generation());
         approve.control(id, "cancel");
         assertFalse(work.isLive(renewed));
-        assertEquals(3508L, work.status(id).get("CANCELLED:"));
+        assertEquals(3506L, work.status(id).get("CANCELLED:"));
         approve.control(id, "revoke");
         assertThrows(IllegalStateException.class, () -> approve.control(id, "resume"));
+    }
+
+    private static void verifyParallel(CatalogImageJobs approve, CatalogImageJobs work, UUID id, byte[] opaque) throws Exception {
+        var stage = new MemoryStorage();
+        var delivery = new MemoryStorage();
+        var started = new java.util.concurrent.CountDownLatch(2);
+        var unique = ConcurrentHashMap.<Long>newKeySet();
+        var stop = new CatalogImageWorker.Stop(null);
+        var output = ImageTransform.convertExternal("image/webp", opaque, Set.of());
+        stage.afterWrite = () -> {
+            started.countDown();
+            try {
+                assertTrue(started.await(10, TimeUnit.SECONDS), "R2 writes must overlap");
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(interrupted);
+            }
+            throw new AbruptStop();
+        };
+        var worker = new CatalogImageWorker(work, stage, delivery, (job, admitted) -> {
+            assertTrue(unique.add(job.target().no()), "same job was claimed twice");
+            assertNull(assertDoesNotThrow(() -> work.claim(id, DEVELOPMENT, UUID.randomUUID(), true, 2)),
+                    "other process cannot claim on this run");
+            var url = job.target().urls().preferred();
+            return new ImagePipeline.PersonalPreparation(new ImagePipeline.Prepared(url, url, output), null, null, null);
+        }, new CatalogImagePilotMetrics());
+        var stopped = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> worker.executeFull(id, DEVELOPMENT, 2, stop));
+        if (!(stopped.getCause() instanceof AbruptStop)) throw stopped;
+        assertEquals(2, unique.size());
+        assertEquals(2, stage.content.size());
+        assertEquals(0, delivery.content.size());
+        assertTrue(stop.reasons().contains("WORKER_AbruptStop"));
+
+        long completed = work.status(id).get("SUCCEEDED:");
+        approve.control(id, "resume", true);
+        stage.afterWrite = () -> fail("already verified bytes must not be uploaded again");
+        var resumeStop = new CatalogImageWorker.Stop(null);
+        var recovery = new CatalogImageWorker(work, stage, delivery, (job, admitted) -> {
+            assertFalse(unique.contains(job.target().no()), "staged bytes should be recovered without a new download");
+            resumeStop.signal("STOP_REQUESTED");
+            return new ImagePipeline.PersonalPreparation(null, ImagePipeline.Status.APPROVAL_PENDING, "stopped", null);
+        });
+        assertEquals(3, recovery.executeFull(id, DEVELOPMENT, 1, resumeStop));
+        assertEquals(completed + 2, work.status(id).get("SUCCEEDED:"));
+        assertEquals(2, stage.content.size());
+        assertEquals(2, delivery.content.size());
     }
 
     private static void verifyAndEnqueueWithCli(Path root, CatalogExecutionPlan plan, long owner, UUID id) throws Exception {

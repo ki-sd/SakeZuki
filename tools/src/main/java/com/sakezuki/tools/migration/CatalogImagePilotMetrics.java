@@ -6,28 +6,33 @@ import software.amazon.awssdk.core.interceptor.ExecutionAttributes;
 import software.amazon.awssdk.core.interceptor.ExecutionInterceptor;
 
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 final class CatalogImagePilotMetrics implements ExecutionInterceptor {
-    private final AtomicInteger reads = new AtomicInteger();
-    private final AtomicInteger writes = new AtomicInteger();
-    private int origin;
-    private long started;
-
-    void begin() {
-        origin = 0;
-        reads.set(0);
-        writes.set(0);
-        started = System.nanoTime();
+    private static final class Attempt {
+        int reads;
+        int writes;
+        int origin;
+        final long started = System.nanoTime();
     }
 
-    void originAttempt() { origin++; }
+    private final ThreadLocal<Attempt> attempts = new ThreadLocal<>();
+
+    void begin() { attempts.set(new Attempt()); }
+
+    void originAttempt() { attempts.get().origin++; }
+
+    void operatingOriginAttempt() {
+        originAttempt();
+        System.out.println("origin-start " + System.nanoTime());
+    }
 
     @Override
     public void beforeTransmission(Context.BeforeTransmission context, ExecutionAttributes attributes) {
+        Attempt attempt = attempts.get();
+        if (attempt == null) return;
         switch (context.httpRequest().method()) {
-            case GET -> reads.incrementAndGet();
-            case PUT -> writes.incrementAndGet();
+            case GET -> attempt.reads++;
+            case PUT -> attempt.writes++;
             default -> { }
         }
     }
@@ -38,7 +43,9 @@ final class CatalogImagePilotMetrics implements ExecutionInterceptor {
     }
 
     void finish(CatalogImageJobs.Job job) {
+        Attempt attempt = attempts.get();
+        attempts.remove();
         System.out.printf("pilot-attempt %s %d %d %d %d %d %d%n", job.run().id(), job.target().no(), job.generation(),
-                origin, reads.get(), writes.get(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+                attempt.origin, attempt.reads, attempt.writes, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - attempt.started));
     }
 }

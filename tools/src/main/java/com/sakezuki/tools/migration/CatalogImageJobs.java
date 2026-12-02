@@ -79,13 +79,19 @@ final class CatalogImageJobs {
     }
 
     Job claim(UUID id, Mode mode, UUID worker, boolean prioritizeRetry) throws Exception {
+        return claim(id, mode, worker, prioritizeRetry, 1);
+    }
+
+    Job claim(UUID id, Mode mode, UUID worker, boolean prioritizeRetry, int slots) throws Exception {
+        if (slots < 1 || slots > 2) throw new IllegalArgumentException("invalid_worker_slots");
         return write(db -> {
             var run = run(db, id, "FOR UPDATE");
             if (run == null || run.mode() != mode || !run.state().equals("ACTIVE") || run.blocked() >= 3 || run.delayed()) return null;
             if (one(db, """
-                    SELECT EXISTS (SELECT 1 FROM CATALOG_IMAGE_JOB WHERE run_id=? AND state='RUNNING'
-                       AND run_generation=? AND lease_until>UTC_TIMESTAMP(6))
-                    """, r -> r.getBoolean(1), id, run.generation())) return null;
+                    SELECT COUNT(*)>=? OR COALESCE(SUM(lease_owner<>?),0)>0
+                    FROM CATALOG_IMAGE_JOB WHERE run_id=? AND state='RUNNING'
+                       AND run_generation=? AND lease_until>UTC_TIMESTAMP(6)
+                    """, r -> r.getBoolean(1), slots, worker, id, run.generation())) return null;
             update(db, """
                     UPDATE CATALOG_IMAGE_JOB SET state='FAILED',failure_code='ATTEMPT_LIMIT',
                       lease_owner=NULL,lease_until=NULL,completed_at=UTC_TIMESTAMP(6)
@@ -128,6 +134,17 @@ final class CatalogImageJobs {
             fence(db, job);
             requireCurrent(db, job.target());
             if (withdrawn(db, job.asset())) throw new Changed("RIGHTS_WITHDRAWN");
+            return null;
+        });
+    }
+
+    void renew(Job job) throws Exception {
+        write(db -> {
+            fence(db, job);
+            update(db, """
+                    UPDATE CATALOG_IMAGE_JOB SET lease_until=TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP(6))
+                    WHERE run_id=? AND sake_no=?
+                    """, LEASE_SECONDS, job.run().id(), job.target().no());
             return null;
         });
     }
@@ -189,6 +206,10 @@ final class CatalogImageJobs {
     }
 
     void complete(Job job, Stored stored) throws Exception {
+        complete(job, stored, false);
+    }
+
+    void complete(Job job, Stored stored, boolean parallel) throws Exception {
         write(db -> {
             lockCatalog(db);
             fence(db, job);
@@ -206,12 +227,18 @@ final class CatalogImageJobs {
                     UPDATE CATALOG_IMAGE_JOB SET state='SUCCEEDED',delivery_id=?,completed_at=UTC_TIMESTAMP(6),
                       failure_code=NULL,lease_owner=NULL,lease_until=NULL WHERE run_id=? AND sake_no=?
                     """, stored.deliveryId(), job.run().id(), job.target().no());
-            update(db, "UPDATE CATALOG_IMAGE_RUN SET blocked_count=0 WHERE id=?", job.run().id());
+            if (!parallel) update(db, "UPDATE CATALOG_IMAGE_RUN SET blocked_count=0 WHERE id=?", job.run().id());
             return null;
         });
     }
 
-    void failure(Job job, String reason, boolean retry, boolean excluded, boolean blocked, Duration delay, Duration retryAfter) throws Exception {
+    void failure(Job job, String reason, boolean retry, boolean excluded, boolean blocked, Duration delay,
+                 Duration retryAfter) throws Exception {
+        failure(job, reason, retry, excluded, blocked, delay, retryAfter, false);
+    }
+
+    void failure(Job job, String reason, boolean retry, boolean excluded, boolean blocked, Duration delay,
+                 Duration retryAfter, boolean parallel) throws Exception {
         write(db -> {
             fence(db, job);
             String state = excluded ? "EXCLUDED" : retry && job.attempts() < MAX_ATTEMPTS ? "RETRY" : "FAILED";
@@ -224,15 +251,21 @@ final class CatalogImageJobs {
             long cooldown = retryAfter == null ? 0 : Math.max(1, retryAfter.toSeconds());
             update(db, """
                     UPDATE CATALOG_IMAGE_RUN
-                      SET blocked_count=IF(?,3,IF(?,blocked_count+1,0)),
-                          not_before=TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP(6))
+                      SET blocked_count=IF(?,3,IF(?,blocked_count+1,IF(?,blocked_count,0))),
+                          not_before=IF(?,GREATEST(not_before,TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP(6))),
+                                            TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP(6)))
                     WHERE id=?
-                    """, cooldown > 86400, blocked, Math.min(cooldown, 86400), job.run().id());
+                    """, cooldown > 86400, blocked, parallel, parallel, Math.min(cooldown, 86400),
+                    Math.min(cooldown, 86400), job.run().id());
             return null;
         });
     }
 
     void control(UUID id, String action) throws Exception {
+        control(id, action, false);
+    }
+
+    void control(UUID id, String action, boolean preserveCooldown) throws Exception {
         String next = switch (action) {
             case "pause" -> "PAUSED";
             case "resume" -> "ACTIVE";
@@ -242,12 +275,36 @@ final class CatalogImageJobs {
         };
         write(db -> {
             int count = update(db, """
-                    UPDATE CATALOG_IMAGE_RUN SET state=?,generation=generation+1,blocked_count=0,not_before=UTC_TIMESTAMP(6)
+                    UPDATE CATALOG_IMAGE_RUN SET state=?,generation=generation+1,blocked_count=0,not_before=IF(?,not_before,UTC_TIMESTAMP(6))
                     WHERE id=? AND (state IN ('ACTIVE','PAUSED') OR (?='REVOKED' AND state='CANCELLED'))
-                    """, next, id, next);
+                    """, next, preserveCooldown, id, next);
             if (count != 1) throw new IllegalStateException("invalid_run_transition");
             return null;
         });
+    }
+
+    void requireFullScope(CatalogExecutionPlan plan, long owner) throws Exception {
+        var targets = plan.verify();
+        var id = plan.envelope().plan().runId();
+        try (var db = source.getConnection()) {
+            var run = run(db, id, "");
+            if (run == null || run.owner() != owner || run.mode() != Mode.PRODUCTION
+                    || run.maxJobs() != targets.size() || !run.planSha().equals(plan.envelope().sha256())
+                    || !run.scopeSha().equals(plan.scopeSha()) || !run.state().equals("ACTIVE")
+                    || !run.fallback() || run.delayed() || run.blocked() >= 3)
+                throw new IllegalStateException("operating_scope_not_ready");
+            try (var query = statement(db, """
+                    SELECT sake_no,source_id,catalog_sha FROM CATALOG_IMAGE_JOB
+                    WHERE run_id=? ORDER BY sake_no
+                    """, id); var rows = query.executeQuery()) {
+                for (var target : targets) {
+                    if (!rows.next() || rows.getLong(1) != target.no() || rows.getLong(2) != target.sourceId()
+                            || !rows.getString(3).equals(target.catalogSha()))
+                        throw new IllegalStateException("operating_jobs_mismatch");
+                }
+                if (rows.next()) throw new IllegalStateException("operating_jobs_mismatch");
+            }
+        }
     }
 
     Map<String, Long> status(UUID id) throws SQLException {

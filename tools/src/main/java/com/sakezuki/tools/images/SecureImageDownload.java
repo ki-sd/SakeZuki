@@ -51,9 +51,17 @@ public final class SecureImageDownload {
     record Download(String contentType, byte[] bytes, URI finalUrl) {}
     private record Step(URI location, Download download, Duration retryDelay) {}
 
+    @FunctionalInterface
+    interface Start {
+        Response get(URI uri, InetAddress address, java.util.function.BooleanSupplier admitted)
+                throws IOException, ImagePipeline.Failure;
+    }
+
     private final Set<String> allowedHosts;
     private final Resolver resolver;
-    private final Transport transport;
+    private final Start transport;
+    private final boolean haltOnThrottle;
+    private final Runnable stop;
     private final Clock clock;
     private final Sleeper sleeper;
 
@@ -62,27 +70,63 @@ public final class SecureImageDownload {
     }
 
     public static SecureImageDownload direct(Set<String> allowedHosts, Clock clock, Duration interval, Runnable requestAttempt) {
+        return direct(allowedHosts, clock, interval, requestAttempt, () -> {}, false);
+    }
+
+    public static SecureImageDownload direct(Set<String> allowedHosts, Clock clock, Duration interval,
+                                             Runnable requestAttempt, Runnable stop, boolean haltOnThrottle) {
+        return new SecureImageDownload(allowedHosts, host -> List.of(InetAddress.getAllByName(host)),
+                paced(interval, (uri, address, admitted) -> {
+                    try {
+                        if (!haltOnThrottle) requestAttempt.run();
+                        Response response = haltOnThrottle
+                                ? pinnedGet(uri, address, admitted, requestAttempt)
+                                : pinnedGet(uri, address);
+                        if (haltOnThrottle && blockingResponse(response)) stop.run();
+                        return response;
+                    } catch (IOException failure) {
+                        if (haltOnThrottle) stop.run();
+                        throw failure;
+                    }
+                }), clock, Thread::sleep,
+                haltOnThrottle, stop);
+    }
+
+    static Start paced(Duration interval, Transport transport, Runnable requestAttempt) {
+        return paced(interval, (uri, address, admitted) -> {
+            requestAttempt.run();
+            return transport.get(uri, address);
+        });
+    }
+
+    private static Start paced(Duration interval, Start transport) {
         if (interval.isNegative() || interval.compareTo(Duration.ofSeconds(30)) > 0)
             throw new IllegalArgumentException("invalid_download_interval");
-        return new SecureImageDownload(allowedHosts, host -> List.of(InetAddress.getAllByName(host)),
-                new Transport() {
-                    private long last;
-                    private boolean started;
+        return new Start() {
+            private long last;
+            private boolean started;
 
-                    public synchronized Response get(URI uri, InetAddress address) throws IOException {
-                        try {
-                            long wait = interval.toNanos() - (System.nanoTime() - last);
-                            if (started && wait > 0) Thread.sleep(Duration.ofNanos(wait));
-                        } catch (InterruptedException ex) {
-                            Thread.currentThread().interrupt();
-                            throw new IOException("download interrupted");
-                        }
-                        last = System.nanoTime();
-                        started = true;
-                        requestAttempt.run();
-                        return pinnedGet(uri, address);
-                    }
-                }, clock, Thread::sleep);
+            public synchronized Response get(URI uri, InetAddress address, java.util.function.BooleanSupplier admitted)
+                    throws IOException, ImagePipeline.Failure {
+                try {
+                    long wait = interval.toNanos() - (System.nanoTime() - last);
+                    if (started && wait > 0) Thread.sleep(Duration.ofNanos(wait));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("download interrupted");
+                }
+                if (!admitted.getAsBoolean())
+                    throw new ImagePipeline.Failure(APPROVAL_PENDING, "execution_fence_lost");
+                try {
+                    return transport.get(uri, address, admitted);
+                } finally {
+                    // Response headers (or failure) follow the actual request start. Measuring here
+                    // also covers a delayed TLS handshake and thread descheduling before transmission.
+                    last = System.nanoTime();
+                    started = true;
+                }
+            }
+        };
     }
 
     public static SecureImageDownload direct(Set<String> allowedHosts, Clock clock) {
@@ -91,6 +135,14 @@ public final class SecureImageDownload {
     }
 
     SecureImageDownload(Set<String> allowedHosts, Resolver resolver, Transport transport, Clock clock, Sleeper sleeper) {
+        this(allowedHosts, resolver, (uri, address, admitted) -> transport.get(uri, address),
+                clock, sleeper, false, () -> {});
+    }
+
+    SecureImageDownload(Set<String> allowedHosts, Resolver resolver, Start transport, Clock clock, Sleeper sleeper,
+                        boolean haltOnThrottle, Runnable stop) {
+        this.haltOnThrottle = haltOnThrottle;
+        this.stop = stop;
         this.allowedHosts = allowedHosts.stream().map(host -> host.toLowerCase(Locale.ROOT)).collect(Collectors.toUnmodifiableSet());
         this.resolver = resolver;
         this.transport = transport;
@@ -127,7 +179,8 @@ public final class SecureImageDownload {
                     throw new ImagePipeline.Failure(DOWNLOAD_FAILED, "retryable_http_status", delay);
                 }
             } catch (IOException ex) {
-                if (attempt == MAX_ATTEMPTS || Thread.currentThread().isInterrupted()) {
+                if (haltOnThrottle) stop.run();
+                if (haltOnThrottle || attempt == MAX_ATTEMPTS || Thread.currentThread().isInterrupted()) {
                     throw new ImagePipeline.Failure(DOWNLOAD_FAILED, "network_or_read_failure");
                 }
                 delay = Duration.ofMillis(200L * attempt);
@@ -150,9 +203,19 @@ public final class SecureImageDownload {
                 throw new UnknownHostException(host);
             }
             if (addresses.stream().anyMatch(address -> !publicAddress(address))) {
+                if (haltOnThrottle) stop.run();
                 throw new ImagePipeline.Failure(INVALID_SOURCE, "non_public_dns_address");
             }
-            try (Response response = transport.get(current, addresses.getFirst())) {
+            try (Response response = transport.get(current, addresses.getFirst(), admitted)) {
+                if (haltOnThrottle && blockingResponse(response)) {
+                    stop.run();
+                    int status = response.status();
+                    String reason = status != 200 ? "source_http_" + status
+                            : response.header("Retry-After") != null ? "source_retry_after" : "source_html";
+                    throw new ImagePipeline.Failure(ACCESS_RESTRICTED, reason,
+                            status == 429 || response.header("Retry-After") != null
+                                    ? retryAfter(response.header("Retry-After")) : null);
+                }
                 Step result = inspect(current, response, guideInput);
                 if (result.location() == null) {
                     return result;
@@ -161,6 +224,15 @@ public final class SecureImageDownload {
             }
         }
         throw new ImagePipeline.Failure(INVALID_SOURCE, "redirect_limit");
+    }
+
+    private static boolean blockingResponse(Response response) {
+        int code = response.status();
+        String mime = response.header("Content-Type");
+        return code == 429 || code == 410 || code == 401 || code == 403 || response.header("Retry-After") != null
+                || (code == 200 && mime != null
+                    && (mime.split(";", 2)[0].strip().equalsIgnoreCase("text/html")
+                        || mime.split(";", 2)[0].strip().equalsIgnoreCase("application/xhtml+xml")));
     }
 
     private Step inspect(URI current, Response response, boolean guideInput) throws ImagePipeline.Failure, ImageFailure, IOException {
@@ -306,6 +378,11 @@ public final class SecureImageDownload {
     }
 
     private static Response pinnedGet(URI uri, InetAddress address) throws IOException {
+        return pinnedGet(uri, address, () -> true, () -> {});
+    }
+
+    private static Response pinnedGet(URI uri, InetAddress address, java.util.function.BooleanSupplier admitted,
+                                      Runnable requestAttempt) throws IOException {
         var pool = new ConnectionPool(0, 1, TimeUnit.SECONDS);
         var exchanged = new AtomicBoolean();
         var retryAfter = new AtomicReference<String>();
@@ -324,6 +401,8 @@ public final class SecureImageDownload {
                     if (!exchanged.compareAndSet(false, true)) {
                         throw new IOException("automatic follow-up disabled");
                     }
+                    if (!admitted.getAsBoolean()) throw new IOException("request no longer admitted");
+                    requestAttempt.run();
                     var response = chain.proceed(chain.request());
                     if (response.code() == 503 && response.header("Retry-After") != null) {
                         retryAfter.set(response.header("Retry-After"));

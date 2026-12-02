@@ -42,4 +42,6 @@ PR #28의 R14 공개·개인 목록 503 및 지속 대체 이미지 문제에 �
 
 PR #28 독립 QA의 R14 조건부 판정과 대량 CLI·R16·혼합 로그아웃 후속 결과는 [독립 QA 후속](IMG-03C-2B_CATALOG_IMAGE_EXECUTION.md#pr-28-독립-qa-후속)에 기록했다.
 
-IMG-03C-IT는 사용자 OCI 실측에서 실제 이관과 소유자 API가 각각 20/20 PASS다. 실제 브라우저의 소유자 표시·비소유자 미표시까지 확인했다. 브라우저 추가 확인과 [Draft PR #32](https://github.com/ki-sd/SakeZuki/pull/32) 병합 검토가 남아 있다. [실측 및 최종 QA](IMG-03C_IT_OCI_PREFLIGHT.md#oci-api-실측과-pr-32-최종-qa)
+IMG-03C-IT는 사용자 OCI 실측에서 실제 이관과 소유자 API가 각각 20/20 PASS다. 실제 브라우저의 소유자 표시·비소유자 미표시까지 확인했다. [PR #32](https://github.com/ki-sd/SakeZuki/pull/32)는 main 커밋 `d82a678225e4b01aa2a0103289dad39932d6f227`에 병합됐다. [실측 및 최종 QA](IMG-03C_IT_OCI_PREFLIGHT.md#oci-api-실측과-pr-32-최종-qa)
+
+IMG-03D는 실제 운영 카탈로그를 1개 Run과 기본 2스레드로 처리하는 [운영 이관 도구와 런북](IMG-03D_OPERATING_IMAGE_MIGRATION.md)을 추가한다. 운영 데이터의 범위와 계정·TLS·백업 복구 및 실행 승인 확인이 남아 있다.

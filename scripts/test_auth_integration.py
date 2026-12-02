@@ -136,7 +136,9 @@ def catalog_role_sql(compose, env, phase):
         statements = [table_grants.replace("__CATALOG_SCHEMA__", "sakezuki_auth_it"),
                       private_image_grants.replace("__CATALOG_SCHEMA__", "sakezuki_auth_it"),
                       "ALTER USER 'catalog_it_migrator'@'%' ACCOUNT LOCK;"]
-        for role in ("approver", "migrator"):
+        planner_grants = (ROOT / "scripts/catalog-image-operating-planner.sql").read_text(encoding="utf-8")
+        statements.append(planner_grants.replace("__CATALOG_SCHEMA__", "sakezuki_auth_it"))
+        for role in ("approver", "migrator", "planner"):
             password = secrets.token_urlsafe(32)
             env[f"AUTH_TEST_IMAGE_{role.upper()}_PASSWORD"] = password
             account = f"'catalog_it_image_{role}'@'%'"
