@@ -446,6 +446,87 @@ class ImagePipelineTest {
         return output.toByteArray();
     }
 
+    @Test
+    void operatingThreadsShareActualStartSpacingAcrossAllTransportCalls() throws Exception {
+        var starts = new java.util.concurrent.CopyOnWriteArrayList<Long>();
+        var transport = SecureImageDownload.paced(Duration.ofMillis(1500), (uri, address) -> {
+            starts.add(System.nanoTime());
+            return response(404, Map.of(), new byte[0]);
+        }, () -> {});
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(() -> transport.get(SOURCE, publicIp(), () -> true));
+            var second = pool.submit(() -> transport.get(REDIRECT, publicIp(), () -> true));
+            first.get(10, java.util.concurrent.TimeUnit.SECONDS).close();
+            second.get(10, java.util.concurrent.TimeUnit.SECONDS).close();
+        }
+        assertEquals(2, starts.size());
+        assertTrue(starts.get(1) - starts.get(0) >= Duration.ofMillis(1500).toNanos());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1000, 2200})
+    void reportsSyntheticOverlapWithTheSameOriginLimiter(int storageMillis) throws Exception {
+        long serial = syntheticBatch(1, storageMillis);
+        long parallel = syntheticBatch(2, storageMillis);
+        // Timings are diagnostic: the MySQL test separately proves R2 write overlap with a latch.
+        System.out.printf("IMG03D synthetic 6 jobs, 1500ms origin interval, %dms R2 latency: one=%dms two=%dms%n",
+                storageMillis, serial, parallel);
+    }
+
+    private static long syntheticBatch(int slots, int storageMillis) throws Exception {
+        var origin = SecureImageDownload.paced(Duration.ofMillis(1500), (uri, address) ->
+                response(404, Map.of(), new byte[0]), () -> {});
+        long time = System.nanoTime();
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(slots)) {
+            var tasks = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for (int i = 0; i < 6; i++) tasks.add(pool.submit(() -> {
+                origin.get(SOURCE, publicIp(), () -> true).close();
+                Thread.sleep(storageMillis);
+                return null;
+            }));
+            for (var task : tasks) task.get(20, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - time);
+    }
+
+    @Test
+    void simultaneousPersonalWebpResponsesBothConvert() throws Exception {
+        byte[] webp = java.nio.file.Files.readAllBytes(java.nio.file.Path.of(
+                "../backend/image-core/src/test/resources/webp/label-vp8.webp"));
+        var downloads = new java.util.concurrent.CyclicBarrier(2);
+        var source = URI.create("https://sake-guide.com/images/sake/main/big_123.webp");
+        var download = new SecureImageDownload(Set.of(source.getHost()), host -> List.of(publicIp()),
+                (uri, ip) -> {
+                    assertDoesNotThrow(() -> downloads.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                    return success("image/webp", webp);
+                }, CLOCK, delay -> {});
+        var candidates = GuideImageUrls.candidates(source, 123);
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var a = executor.submit(() -> ImagePipeline.preparePersonal(download, candidates, true, () -> true));
+            var b = executor.submit(() -> ImagePipeline.preparePersonal(download, candidates, true, () -> true));
+            assertNotNull(a.get(10, java.util.concurrent.TimeUnit.SECONDS).media());
+            assertNotNull(b.get(10, java.util.concurrent.TimeUnit.SECONDS).media());
+        }
+    }
+
+    @Test
+    void operatingRateQueueRechecksAdmissionAndThrottleDoesNotRetry() throws Exception {
+        var stopped = new java.util.concurrent.atomic.AtomicBoolean();
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var transport = SecureImageDownload.paced(Duration.ZERO, (uri, address) -> {
+            calls.incrementAndGet();
+            return response(429, Map.of("Retry-After", "42"), new byte[0]);
+        }, () -> {});
+        var origin = new SecureImageDownload(Set.of(SOURCE.getHost()), host -> List.of(publicIp()), transport, CLOCK,
+                delay -> fail("host cooldown must stop the current invocation"), true, () -> stopped.set(true));
+        var seen = assertThrows(ImagePipeline.Failure.class,
+                () -> origin.download(SOURCE, Set.of(SOURCE), true, () -> !stopped.get()));
+        assertEquals("source_http_429", seen.getMessage());
+        assertTrue(stopped.get());
+        assertThrows(ImagePipeline.Failure.class, () -> transport.get(SOURCE, publicIp(), () -> !stopped.get()));
+        assertEquals(1, calls.get());
+    }
+
     private static SecureImageDownload.Response success(String mime, byte[] bytes) {
         return response(200, Map.of("Content-Type", mime), bytes);
     }

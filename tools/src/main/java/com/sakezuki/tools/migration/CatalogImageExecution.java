@@ -39,7 +39,7 @@ public final class CatalogImageExecution {
                     + " approved_candidates=" + plan.verify().size() + " run=" + plan.envelope().plan().runId());
             return;
         }
-        boolean approval = Set.of("approve", "pause", "resume", "cancel", "revoke", "pilot-approver-check").contains(action);
+        boolean approval = Set.of("approve", "pause", "resume", "cancel", "revoke", "pilot-approver-check", "full-pause", "full-resume").contains(action);
         String requiredRole = approval ? "catalog_image_approver" : "catalog_image_migrator";
         var mode = CatalogImageJobs.Mode.valueOf(setting("IMG03C_EXECUTION_MODE"));
         var source = makeSource(approval ? "IMG03C_APPROVER_" : "IMG03C_WORKER_", mode);
@@ -65,6 +65,14 @@ public final class CatalogImageExecution {
                 requireLength(args, 2);
                 jobs.control(UUID.fromString(args[1]), action);
             }
+            case "full-pause", "full-resume" -> {
+                requireLength(args, 2);
+                if (mode != CatalogImageJobs.Mode.PRODUCTION) throw new IllegalArgumentException("operating_mode_required");
+                try (var lock = source.getConnection()) {
+                    requireOperatingLock(lock);
+                    jobs.control(UUID.fromString(args[1]), action.substring(5), true);
+                }
+            }
             case "status" -> {
                 requireLength(args, 2);
                 System.out.println(CatalogImagePlan.JSON.writeValueAsString(jobs.status(UUID.fromString(args[1]))));
@@ -86,13 +94,38 @@ public final class CatalogImageExecution {
             }
             case "--execute" -> {
                 requireLength(args, 3);
-                execute(jobs, UUID.fromString(args[1]), mode, Integer.parseInt(args[2]));
+                execute(jobs, UUID.fromString(args[1]), mode, Integer.parseInt(args[2]), 0, null);
+            }
+            case "--execute-full" -> {
+                requireLength(args, 5);
+                if (mode != CatalogImageJobs.Mode.PRODUCTION
+                        || !setting("IMG03C_EXECUTION_JDBC_URL").matches("jdbc:mysql://(?:localhost|127\\.0\\.0\\.1):[0-9]{1,5}/(?!sakezuki_(?:auth|catalog|img03c)_it$)[a-zA-Z0-9_]+"))
+                    throw new IllegalArgumentException("operating_database_required");
+                int slots = Integer.parseInt(args[4]);
+                if (slots < 1 || slots > 2) throw new IllegalArgumentException("invalid_worker_slots");
+                var plan = plan(args[1], args[2]);
+                // Keep the advisory lock on a dedicated connection for the lifetime of this JVM execution.
+                try (var lock = source.getConnection()) {
+                    requireOperatingLock(lock);
+                    jobs.requireFullScope(plan, Long.parseLong(args[3]));
+                    execute(jobs, plan.envelope().plan().runId(), mode, 0, slots,
+                            new CatalogImageWorker.Stop(java.nio.file.Path.of(setting("IMG03D_STOP_FILE"))));
+                }
             }
             default -> throw new IllegalArgumentException("unknown_command");
         }
     }
 
-    private static void execute(CatalogImageJobs jobs, UUID id, CatalogImageJobs.Mode mode, int limit) throws Exception {
+    private static void requireOperatingLock(java.sql.Connection lock) throws java.sql.SQLException {
+        try (var statement = lock.prepareStatement(
+                "SELECT GET_LOCK(CONCAT('sakezuki-img03d:',LEFT(SHA2(DATABASE(),256),40)),0)");
+             var rows = statement.executeQuery()) {
+            if (!rows.next() || rows.getInt(1) != 1) throw new IllegalStateException("operating_worker_active");
+        }
+    }
+
+    private static void execute(CatalogImageJobs jobs, UUID id, CatalogImageJobs.Mode mode, int limit, int slots,
+                                CatalogImageWorker.Stop stop) throws Exception {
         String confirmation = mode == CatalogImageJobs.Mode.PRODUCTION ? "production-private" : "development-private";
         if (!confirmation.equals(setting("IMG03C_EXECUTE_CONFIRM"))) throw new IllegalStateException("execute_not_enabled");
         String stage = "IMAGE_STAGING_R2_", privateDelivery = "IMAGE_PRIVATE_DELIVERY_R2_";
@@ -105,14 +138,16 @@ public final class CatalogImageExecution {
             throw new IllegalArgumentException("isolated_storage_areas_required");
         var clock = Clock.systemUTC();
         long minGap = Long.parseLong(System.getenv().getOrDefault("IMG03C_MIN_INTERVAL_MS", "1500"));
-        if (minGap < 500 || minGap > 30_000) throw new IllegalArgumentException("invalid_request_interval");
-        var metrics = "true".equals(System.getenv("IMG03C_PILOT_REPORT")) ? new CatalogImagePilotMetrics() : null;
+        if (minGap < (slots == 0 ? 500 : 1500) || minGap > 30_000) throw new IllegalArgumentException("invalid_request_interval");
+        var metrics = slots != 0 || "true".equals(System.getenv("IMG03C_PILOT_REPORT")) ? new CatalogImagePilotMetrics() : null;
         var download = SecureImageDownload.direct(Set.of("sake-guide.com"), clock, Duration.ofMillis(minGap),
-                metrics == null ? () -> {} : metrics::originAttempt);
+                metrics == null ? () -> {} : stop == null ? metrics::originAttempt : metrics::operatingOriginAttempt,
+                stop == null ? () -> {} : () -> stop.signal("SOURCE_STOP"), stop != null);
         try (var staging = storage(stage, metrics); var delivery = storage(privateDelivery, metrics)) {
             var worker = new CatalogImageWorker(jobs, staging, delivery, (job, allowed) ->
                     ImagePipeline.preparePersonal(download, job.target().urls(), job.run().fallback(), allowed), metrics);
-            System.out.println("processed=" + worker.execute(id, mode, limit));
+            System.out.println("processed=" + (stop == null ? worker.execute(id, mode, limit)
+                    : worker.executeFull(id, mode, slots, stop)));
             System.out.println(CatalogImagePlan.JSON.writeValueAsString(jobs.status(id)));
         }
     }

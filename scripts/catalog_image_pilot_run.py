@@ -23,6 +23,7 @@ OWNER = 1
 BUCKETS = {"STAGING": "sakezuki-images-staging", "PRIVATE_DELIVERY": "sakezuki-images-private-delivery",
            "DELIVERY": "sakezuki-images-delivery"}
 MAIN = "com.sakezuki.tools.migration.CatalogImageExecution"
+OPERATING_WORKER = "sakezuki-img03d-worker"
 TOOLS = Path("/workspace/repo/tools")
 OBJECT_KEY = r"asset/[a-f0-9-]{36}/image-v[0-9]+/[a-f0-9]{64}\.(?:jpg|png)"
 
@@ -152,8 +153,12 @@ def report(pilot, cp):
 
 def verify_success(data, jobs):
     successful = {n for n, row in jobs.items() if row["state"] == "SUCCEEDED"}
+    objects = {}
+    for row in data["objects"]:
+        if row["sake_no"] in successful:
+            objects.setdefault(row["sake_no"], []).append(row)
     for no in successful:
-        rows = [row for row in data["objects"] if row["sake_no"] == no]
+        rows = objects.get(no, [])
         if {row["storage_area"] for row in rows} != {"STAGING", "DELIVERY"} or len(rows) != 2:
             raise RuntimeError("Successful job is missing its object pair")
         for row in rows:
@@ -294,7 +299,22 @@ def batch_limit(operation, count, reviewed):
     return 20 - count
 
 
+def assert_no_pilot_ui(docker):
+    for service in ("pilot-edge", "pilot-frontend", "pilot-backend"):
+        if docker(["ps", "-q", "--filter", "label=com.docker.compose.project=sakezuki-img03c-it",
+                   "--filter", f"label=com.docker.compose.service={service}"]):
+            raise RuntimeError("Stop the isolated pilot UI before running image migration")
+
+
+def assert_no_operating_worker(docker):
+    if docker(["ps", "-q", "--filter", f"name=^/{OPERATING_WORKER}$"]):
+        raise RuntimeError("An operating catalog migration is still running")
+
+
 def execute(pilot, operation):
+    if operation in ("first", "remaining"):
+        assert_no_operating_worker(pilot.docker_run)
+        assert_no_pilot_ui(pilot.docker_run)
     verify_plan(pilot)
     verify_isolation(pilot)
     cp = build_current(pilot)
