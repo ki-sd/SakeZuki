@@ -19,6 +19,7 @@ public class AccountController {
     private final IdentityProperties policy;
     private final CreditProperties creditPolicy;
     private final PaidRecommendationService recommendations;
+    private final com.sakezuki.backend.member.service.MemberService members;
     public record Consent(String termsVersion, String privacyVersion) {}
     public record Proof(String requestId, String proof) {}
     public record Condition(String kind, String food, Long sakeNo) {}
@@ -36,19 +37,28 @@ public class AccountController {
         Long member = Long.valueOf(jwt.getSubject());
         var profile = identities.profile(member);
         Long balance = credits.balance(member);
-        return privateResult(Map.of("verified", profile != null && profile.verifiedAtEpoch() != null && profile.adult(),
-                "balance", balance == null ? 0 : balance, "verificationAvailable", verification.available(),
-                "termsVersion", policy.getTermsVersion(), "privacyVersion", policy.getPrivacyVersion(),
-                "termsUrl", policy.getTermsUrl(), "privacyUrl", policy.getPrivacyUrl(),
-                "historyDays", creditPolicy.getHistoryRetention().toDays(), "initialGrant", creditPolicy.getInitialGrant()));
+        var details = members.getLoginData(member);
+        boolean demo = details.getDemoExpiresAtEpoch() != null;
+        return privateResult(Map.ofEntries(
+                Map.entry("name", details.getName()),
+                Map.entry("demo", demo),
+                Map.entry("recommendationEnabled", demo || balance != null),
+                Map.entry("verified", profile != null && profile.verifiedAtEpoch() != null && profile.adult()),
+                Map.entry("balance", balance == null ? 0 : balance),
+                Map.entry("verificationAvailable", !demo && verification.available()),
+                Map.entry("termsVersion", policy.getTermsVersion()), Map.entry("privacyVersion", policy.getPrivacyVersion()),
+                Map.entry("termsUrl", policy.getTermsUrl()), Map.entry("privacyUrl", policy.getPrivacyUrl()),
+                Map.entry("historyDays", creditPolicy.getHistoryRetention().toDays()),
+                Map.entry("initialGrant", creditPolicy.getInitialGrant())));
     }
+
     @PostMapping("/verification/start")
     public ResponseEntity<?> start(@AuthenticationPrincipal Jwt jwt, @RequestBody Consent consent) {
-        return privateResult(verification.start(Long.valueOf(jwt.getSubject()), consent.termsVersion(), consent.privacyVersion()));
+        return privateResult(verification.start(nonDemo(jwt), consent.termsVersion(), consent.privacyVersion()));
     }
     @PostMapping("/verification/complete")
     public ResponseEntity<?> complete(@AuthenticationPrincipal Jwt jwt, @RequestBody Proof proof) {
-        verification.complete(Long.valueOf(jwt.getSubject()), proof.requestId(), proof.proof());
+        verification.complete(nonDemo(jwt), proof.requestId(), proof.proof());
         return account(jwt);
     }
     @GetMapping("/recommendations")
@@ -70,6 +80,12 @@ public class AccountController {
     public ResponseEntity<?> ledger(@AuthenticationPrincipal Jwt jwt, @RequestParam(defaultValue = "0") int page) {
         return privateResult(credits.entries(Long.valueOf(jwt.getSubject()), offset(page, 50)));
     }
+    private Long nonDemo(Jwt jwt) {
+        Long member = Long.valueOf(jwt.getSubject());
+        if (credits.demoExpiry(member) != null) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        return member;
+    }
+
     private int offset(int page, int size) {
         if (page < 0 || page > 10000) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "페이지를 확인해 주세요.");
         return page * size;

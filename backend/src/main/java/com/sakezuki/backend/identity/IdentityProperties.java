@@ -14,4 +14,8 @@ public class IdentityProperties {
     private String termsUrl = "";
     private String privacyUrl = "";
     private String providerOrigin = "";
+
+    public boolean signupEnabled() {
+        return !termsVersion.isBlank() && !privacyVersion.isBlank() && !termsUrl.isBlank() && !privacyUrl.isBlank();
+    }
 }

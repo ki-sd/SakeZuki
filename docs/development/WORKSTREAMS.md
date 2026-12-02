@@ -15,6 +15,7 @@
 | IMG-03B-3 / 이미지 자산·Backend 이미지 제공 | DONE | main / [PR #15](https://github.com/ki-sd/SakeZuki/pull/15) | Backend·Flyway / [V10 자산과 공개 제공](IMG-03B-3_IMAGE_ASSETS.md) |
 | IMG-03C / 카탈로그 이미지 복구 | 1 DONE (#25) / 2A DONE (#27) / 2B IN_REVIEW / IT 이관·API PASS · 추가 UI 확인 / 3 PLANNED | main / feat/img-03c-2b-catalog-image-execution · [Draft PR #32](https://github.com/ki-sd/SakeZuki/pull/32) | [IMG-03C-2B 개인 실행기](IMG-03C-2B_CATALOG_IMAGE_EXECUTION.md) · [IT 검증](IMG-03C_IT_OCI_PREFLIGHT.md#oci-api-실측과-pr-32-최종-qa) |
 | AUTH-01B / 초기 운영 소유자 | IN_REVIEW · 운영 미실행 | `feat/auth-01b-owner-bootstrap` | [콘솔 발급 및 이관 절차](AUTH-01B_INITIAL_OWNER.md) |
+| AUTH-02 / 일반 가입·체험 | IN_REVIEW · 운영 미실행 | `feat/auth-02-signup-demo` | [가입·배포 런북](AUTH-02_SIGNUP_AND_DEMO.md) |
 | IMG-03D / 운영 병렬 이관 | IN_REVIEW · 운영 미실행 | `feat/img-03d-parallel-migration` | [운영 예산·중단·복구](IMG-03D_OPERATING_IMAGE_MIGRATION.md) |
 | UGC-01 / 제보 스키마·Backend API | DONE | main / [PR #16](https://github.com/ki-sd/SakeZuki/pull/16) | Backend·Flyway / [제보·첨부 API](UGC-01_SUBMISSIONS.md) |
 | UGC-02A / 관리자 검수 | DONE | main · PR #17 | Backend·권한·감사 / [검수 API](UGC-02A_ADMIN_REVIEW.md) |

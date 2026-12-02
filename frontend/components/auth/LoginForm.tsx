@@ -1,11 +1,12 @@
 "use client";
 
 import { useRef, useState, useSyncExternalStore } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useSessionGuard } from "./AuthProvider";
 import Header from "@/components/layout/Header";
-import { errorMessage, login, safeReturnTo } from "@/app/api/auth";
+import { demoLogin, errorMessage, login, safeReturnTo, signupPolicy } from "@/app/api/auth";
 
 // The server and the first hydration render both leave the credential controls disabled.
 const subscribeHydration = () => () => {};
@@ -19,6 +20,7 @@ export default function LoginForm({ returnTo, oauthError }: { returnTo: string |
     const password = useRef<HTMLInputElement>(null);
     const pending = useRef(false);
     const ready = useSyncExternalStore(subscribeHydration, clientReady, serverReady);
+    const policy = useQuery({ queryKey: ["signup-policy"], queryFn: signupPolicy, retry: false });
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(oauthError ? "Google 로그인이 취소되었거나 실패했습니다. 다시 시도해 주세요." : "");
     async function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -31,6 +33,22 @@ export default function LoginForm({ returnTo, oauthError }: { returnTo: string |
         try {
             await operation;
             if (valid()) router.replace(safeReturnTo(returnTo));
+        } catch (error) {
+            if (valid()) setError(errorMessage(error));
+        } finally {
+            pending.current = false;
+            setBusy(false);
+        }
+    }
+    async function startDemo() {
+        if (!ready || pending.current || !policy.data?.demoEnabled) return;
+        pending.current = true;
+        setBusy(true); setError("");
+        const operation = demoLogin();
+        const valid = guard();
+        try {
+            await operation;
+            if (valid()) router.replace("/recommend");
         } catch (error) {
             if (valid()) setError(errorMessage(error));
         } finally {
@@ -60,11 +78,17 @@ export default function LoginForm({ returnTo, oauthError }: { returnTo: string |
             </form>
             <div className="my-6 border-t border-stone-200" />
             <button type="button" onClick={google} disabled={busy} className="ui-button-secondary w-full">Google로 계속하기</button>
+            <Link href="/signup" className="ui-button-secondary mt-3 w-full justify-center">일반 회원가입</Link>
             <p className="mt-4 text-xs leading-6 text-stone-500">처음 이용하신다면 Google 인증 후 이름을 입력하고 약관에 동의해 가입할 수 있습니다. 기존 이메일 계정은 자동으로 연결되지 않습니다.</p>
+            {policy.data?.demoEnabled && <section className="mt-6 space-y-3 border-t border-stone-200 pt-5" aria-labelledby="demo-title">
+                <h2 id="demo-title" className="text-lg font-semibold">서비스 체험하기</h2>
+                <p className="text-sm text-stone-600">회원가입 없이 AI 사케 추천 기능을 체험해 보세요.</p>
+                <button type="button" className="ui-button-secondary" disabled={!ready || busy} onClick={startDemo}>체험용 계정으로 시작하기</button>
+            </section>}
             <nav aria-label="서비스 안내" className="mt-6 flex flex-wrap gap-4 text-sm underline underline-offset-4">
                 <Link href="/sake">사케 둘러보기</Link>
-                <Link href="/terms">이용약관 초안</Link>
-                <Link href="/privacy">개인정보 처리방침 초안</Link>
+                <Link href="/terms">이용약관</Link>
+                <Link href="/privacy">개인정보 처리방침</Link>
             </nav>
         </section>
     </main></>;

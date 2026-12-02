@@ -105,13 +105,48 @@ test("public legal drafts are available while signup policy is disabled", async 
     await expect(page.getByRole("button", { name: "가입 완료" })).toHaveCount(0);
 
     await page.goto("/login");
-    await page.getByRole("link", { name: "이용약관 초안" }).click();
+    await page.getByRole("link", { name: "이용약관" }).click();
     await expect(page.getByRole("heading", { name: "이용약관", exact: true })).toBeVisible();
-    await expect(page.getByText(/검토용 초안/)).toBeVisible();
+    await expect(page.getByText(/포트폴리오 및 테스트 서비스|포트폴리오 및 소규모 테스트 서비스/)).toBeVisible();
     await page.getByRole("link", { name: "개인정보 처리방침", exact: true }).click();
     await expect(page.getByRole("heading", { name: "개인정보 처리방침", exact: true })).toBeVisible();
-    await expect(page.getByText(/검토용 초안/)).toBeVisible();
+    await expect(page.getByText(/포트폴리오 및 테스트 서비스|포트폴리오 및 소규모 테스트 서비스/)).toBeVisible();
     expect(await page.locator("body").evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test("email signup automatically signs in with ten credits", async ({ page }) => {
+    await page.goto("/login");
+    await page.getByRole("link", { name: "일반 회원가입" }).click();
+    await page.getByRole("textbox", { name: "이메일", exact: true })
+        .fill(`e2e-signup-${crypto.randomUUID()}@example.invalid`);
+    await page.getByRole("textbox", { name: "이름", exact: true }).fill("브라우저 가입");
+    await page.getByLabel("비밀번호", { exact: true }).fill("browser-signup-password");
+    await page.getByLabel("비밀번호 확인", { exact: true }).fill("browser-signup-password");
+    await expect(page.getByRole("button", { name: "가입 완료" })).toBeDisabled();
+    for (const box of await page.getByRole("checkbox").all()) await box.check();
+    await page.getByRole("button", { name: "가입 완료" }).click();
+
+    await expect(page).toHaveURL(/\/account$/);
+    await expect(page.getByText("브라우저 가입", { exact: true })).toBeVisible();
+    await expect(page.getByText("잔여 크레딧 10개", { exact: true })).toBeVisible();
+});
+
+test("one-click demo login reaches recommendations without showing paid balance", async ({ page }) => {
+    await page.goto("/login");
+    await expect(page.getByRole("heading", { name: "서비스 체험하기" })).toBeVisible();
+    await page.getByRole("button", { name: "체험용 계정으로 시작하기" }).click();
+    await expect(page).toHaveURL(/\/recommend$/);
+    await expect(page.getByText("무료 체험 계정", { exact: true })).toBeVisible();
+    await expect(page.getByText(/잔여 크레딧/)).toHaveCount(0);
+});
+
+test("disabled demo policy hides the login control", async ({ page }) => {
+    await page.route("**/api/auth/signup-policy", route => route.fulfill({
+        json: { enabled: false, demoEnabled: false, termsVersion: "", privacyVersion: "", termsUrl: "", privacyUrl: "" },
+    }));
+    await page.goto("/login");
+    await expect(page.getByRole("button", { name: "이메일로 로그인" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "체험용 계정으로 시작하기" })).toHaveCount(0);
 });
 
 function loginControls(page: Page) {

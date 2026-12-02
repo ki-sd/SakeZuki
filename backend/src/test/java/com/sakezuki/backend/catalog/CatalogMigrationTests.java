@@ -254,6 +254,21 @@ class CatalogMigrationTests {
         assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM MEMBER WHERE phone_verified_at IS NOT NULL", Integer.class));
     }
 
+    @Test
+    void v18PreservesExistingMembersAndCatalog() {
+        flyway("17").migrate();
+        db.update("INSERT INTO MEMBER(email,name) VALUES('legacy@example.invalid','기존 회원')");
+        var members = db.queryForList("SELECT no,email,name,status FROM MEMBER ORDER BY no");
+        var counts = CATALOG.stream().collect(Collectors.toMap(table -> table, this::count));
+
+        assertEquals(1, flyway("18").migrate().migrationsExecuted);
+        flyway("18").validate();
+        assertEquals(members, db.queryForList("SELECT no,email,name,status FROM MEMBER ORDER BY no"));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM MEMBER WHERE demo_expires_at_epoch IS NOT NULL", Integer.class));
+        assertEquals(10_337L, counts.get("SAKE"));
+        assertEquals(counts, CATALOG.stream().collect(Collectors.toMap(table -> table, this::count)));
+    }
+
     private Flyway flyway(String target) {
         return Flyway.configure().dataSource(ds).cleanDisabled(false).target(target).load();
     }

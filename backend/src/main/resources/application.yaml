@@ -70,6 +70,7 @@ jwt:
   access-token-expiration: 15m
 
 auth:
+  demo-login-enabled: ${DEMO_LOGIN_ENABLED:false}
   frontend-url: ${AUTH_FRONTEND_URL:http://localhost:3000}
   secure-cookies: ${AUTH_SECURE_COOKIES:false}
   refresh-expiration: 30d

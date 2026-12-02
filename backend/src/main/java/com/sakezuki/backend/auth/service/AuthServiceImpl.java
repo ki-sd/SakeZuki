@@ -31,6 +31,10 @@ public class AuthServiceImpl implements AuthService {
     private final RefreshTokenService refreshTokens;
     private final com.sakezuki.backend.identity.IdentityProperties identityPolicy;
     private final com.sakezuki.backend.identity.IdentityTransactions verification;
+    private final com.sakezuki.backend.credit.CreditTransactions credits;
+    private final org.springframework.security.crypto.password.PasswordEncoder passwords;
+    private final com.sakezuki.backend.auth.AuthProperties auth;
+    private static final String DEMO_DOMAIN = "@demo.sakezuki.invalid";
 
     @Override
     public LoginResponseDTO login(LoginRequestDTO dto) {
@@ -53,6 +57,50 @@ public class AuthServiceImpl implements AuthService {
         if (!"GOOGLE".equals(signupInfo.getProvider()) || signupInfo.getProviderUserId() == null
                 || signupInfo.getEmail() == null || signupInfo.getEmail().isBlank() || signupInfo.getEmail().length() > 255)
             throw new IllegalArgumentException("Google 회원 정보를 확인할 수 없습니다.");
+        MemberVO member = registration(signupInfo.getEmail(), dto);
+        if (mService.findSocialAccount(signupInfo.getProvider(), signupInfo.getProviderUserId()) != null)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 가입된 소셜 계정입니다. 다시 로그인해 주세요.");
+        SocialAccountVO newSocialAccount=new SocialAccountVO();
+        newSocialAccount.setProvider(signupInfo.getProvider());
+        newSocialAccount.setProviderUserId(signupInfo.getProviderUserId());
+
+        mService.createSocialMember(member,newSocialAccount);
+        return finishSignup(member, dto);
+    }
+
+    @Override
+    @Transactional
+    public LoginResponseDTO emailSignup(com.sakezuki.backend.auth.dto.EmailSignupRequestDTO dto) {
+        String email = dto.getEmail() == null ? "" : dto.getEmail().strip().toLowerCase(java.util.Locale.ROOT);
+        if (email.length() > 255 || !email.matches("[^@\\s\\p{Cc}]+@[^@\\s\\p{Cc}]+\\.[^@\\s\\p{Cc}]+")
+                || email.endsWith(DEMO_DOMAIN))
+            throw new IllegalArgumentException("이메일 형식을 확인해 주세요.");
+        var member = registration(email, dto);
+        String password = dto.getPassword();
+        if (password == null || password.isBlank() || password.codePointCount(0, password.length()) < 8
+                || password.length() > 72 || password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72
+                || password.indexOf(0) >= 0 || !password.equals(dto.getPasswordConfirmation()))
+            throw new IllegalArgumentException("비밀번호는 8자 이상, UTF-8 72바이트 이하로 입력하고 확인해 주세요.");
+        member.setPassword(passwords.encode(password));
+        mService.createMember(member);
+        return finishSignup(member, dto);
+    }
+
+    @Override
+    @Transactional
+    public LoginResponseDTO demoLogin() {
+        if (!auth.isDemoLoginEnabled()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        long expires = java.time.Instant.now().plus(java.time.Duration.ofHours(24)).getEpochSecond();
+        var member = new MemberVO();
+        member.setEmail(java.util.UUID.randomUUID() + DEMO_DOMAIN);
+        member.setName("체험 회원");
+        member.setDemoExpiresAtEpoch(expires);
+        mService.createMember(member);
+        var details = userDetailsService.loadUserByMemberNo(member.getNo());
+        return response(details, refreshTokens.issue(member.getNo(), expires).rawToken());
+    }
+
+    private MemberVO registration(String email, SocialSignupRequestDTO dto) {
         String name = dto.getName() == null ? "" : dto.getName().strip();
         if (name.isBlank() || name.length() > 50 || name.codePoints().anyMatch(Character::isISOControl))
             throw new IllegalArgumentException("이름을 확인해 주세요.");
@@ -66,33 +114,25 @@ public class AuthServiceImpl implements AuthService {
             phone = null;
         }
         // 개인정보를 추가 저장하기 전에 현재 승인된 약관 동의를 확인한다. 빈 설정은 가입을 허용하지 않는다.
-        if (identityPolicy.getTermsVersion().isBlank() || identityPolicy.getPrivacyVersion().isBlank()
-                || identityPolicy.getTermsUrl().isBlank() || identityPolicy.getPrivacyUrl().isBlank())
+        if (!identityPolicy.signupEnabled())
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "회원가입 약관을 준비 중입니다.");
         if (!dto.isTermsAccepted() || !dto.isPrivacyAccepted()
                 || !identityPolicy.getTermsVersion().equals(dto.getTermsVersion())
                 || !identityPolicy.getPrivacyVersion().equals(dto.getPrivacyVersion()))
             throw new IllegalArgumentException("현재 이용약관과 개인정보 처리방침에 동의해 주세요.");
-        if (mService.findSocialAccount(signupInfo.getProvider(), signupInfo.getProviderUserId()) != null)
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 가입된 소셜 계정입니다. 다시 로그인해 주세요.");
-        MemberVO existingMember=mService.getLoginData(signupInfo.getEmail());
-        if(existingMember!=null){
+        if (email.toLowerCase(java.util.Locale.ROOT).endsWith(DEMO_DOMAIN) || mService.getLoginData(email) != null)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다. 기존 계정으로 로그인해 주세요.");
-        }
-        MemberVO member=new MemberVO();
-        member.setEmail(signupInfo.getEmail());
+        var member = new MemberVO();
+        member.setEmail(email);
         member.setName(name);
         member.setPhone(phone);
+        return member;
+    }
 
-        SocialAccountVO newSocialAccount=new SocialAccountVO();
-        newSocialAccount.setProvider(signupInfo.getProvider());
-        newSocialAccount.setProviderUserId(signupInfo.getProviderUserId());
-
-        mService.createSocialMember(member,newSocialAccount);
+    private LoginResponseDTO finishSignup(MemberVO member, SocialSignupRequestDTO dto) {
         verification.consent(member.getNo(), dto.getTermsVersion(), dto.getPrivacyVersion());
-
-        CustomUserDetails userDetails=(CustomUserDetails) userDetailsService.loadUserByUsername(member.getEmail());
-        return issue(userDetails);
+        credits.grantInitial(member.getNo());
+        return issue((CustomUserDetails) userDetailsService.loadUserByUsername(member.getEmail()));
     }
 
     @Override
@@ -116,6 +156,9 @@ public class AuthServiceImpl implements AuthService {
     @Override
     public LoginResponseDTO refresh(String raw) {
         var issued = refreshTokens.rotate(raw);
+        var member = mService.getLoginData(issued.memberNo());
+        if (member != null && member.getDemoExpiresAtEpoch() != null && !auth.allowsDemo(member.getDemoExpiresAtEpoch()))
+            throw new InvalidRefreshTokenException();
         return response(userDetailsService.loadUserByMemberNo(issued.memberNo()), issued.rawToken());
     }
 

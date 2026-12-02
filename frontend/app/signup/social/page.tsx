@@ -42,7 +42,7 @@ export default function SocialSignup() {
     return <><Header /><main id="main-content" className="page-shell py-12">
         <section className="ui-panel mx-auto max-w-lg p-6 sm:p-9">
             <h1 className="text-3xl font-semibold">가입을 마무리해 주세요</h1>
-            <p className="mt-3 text-sm text-stone-500">Google 이메일과 사용할 이름으로 가입합니다. 가입 후 사케 정보를 바로 이용할 수 있습니다. 무료 크레딧은 가입만으로 지급되지 않습니다.</p>
+            <p className="mt-3 text-sm text-stone-500">Google 이메일과 사용할 이름으로 가입합니다. 가입 후 사케 정보를 바로 이용할 수 있습니다. 가입 시 최초 무료 크레딧을 받을 수 있습니다.</p>
             {info.isPending ? <p className="mt-8" role="status">가입 정보를 확인하고 있습니다…</p> : info.isError ?
                 <div className="mt-8"><p role="alert">{errorMessage(info.error)}</p><Link href="/login" className="mt-5 inline-block underline">Google 로그인 다시 시작</Link></div> :
                 policy.isPending ? <p className="mt-8" role="status">가입 정책을 확인하고 있습니다.</p> : policy.isError || !policy.data?.enabled ?
