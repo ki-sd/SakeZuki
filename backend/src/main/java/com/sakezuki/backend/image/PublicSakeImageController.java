@@ -75,13 +75,13 @@ public class PublicSakeImageController {
                 response.setStatus(HttpStatus.NOT_FOUND.value());
                 return;
             }
-            var storage = stores.storage(owner == null ? ImageStores.Area.DELIVERY : ImageStores.Area.PRIVATE_DELIVERY);
+            var image = candidate.get();
+            var storage = stores.storage(image.area());
             if (storage.isEmpty()) {
                 response.setHeader("X-Image-Retry", "no");
                 response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
                 return;
             }
-            var image = candidate.get();
             byte[] bytes;
             try {
                 bytes = VerifiedImageStorage.readVerified(storage.get(), new ImageStorage.ObjectKey(image.objectKey()), image.media());
@@ -96,7 +96,8 @@ public class PublicSakeImageController {
             var current = lookup(sakeNo, asset, owner);
             if (current.isEmpty() || current.get().linkId() != image.linkId()
                     || current.get().objectId() != image.objectId()
-                    || (owner != null && current.get().generation() != image.generation())) {
+                    || current.get().area() != image.area()
+                    || current.get().generation() != image.generation()) {
                 response.setStatus(HttpStatus.NOT_FOUND.value());
                 return;
             }

@@ -66,6 +66,7 @@ class UgcMySqlTests {
     @Autowired com.sakezuki.backend.auth.service.AuthService auth;
     @Autowired @org.springframework.beans.factory.annotation.Qualifier("uploadFixtureStore") FakeStore staging;
     @Autowired @org.springframework.beans.factory.annotation.Qualifier("deliveryFixtureStore") FakeStore delivery;
+    @Autowired @org.springframework.beans.factory.annotation.Qualifier("privateFixtureStore") FakeStore privateDelivery;
     @Autowired ImageApprovalJobs imageJobs;
     @Autowired ImageApprovalWorker imageWorker;
     @Autowired com.sakezuki.backend.image.ImagePublicationService publication;
@@ -103,15 +104,21 @@ class UgcMySqlTests {
     static class StorageFixture {
         @Bean FakeStore uploadFixtureStore() { return new FakeStore(); }
         @Bean FakeStore deliveryFixtureStore() { return new FakeStore(); }
+        @Bean FakeStore privateFixtureStore() { return new FakeStore(); }
         @Bean @Primary ImageStores uploadFixtureAreas(
                 @org.springframework.beans.factory.annotation.Qualifier("uploadFixtureStore") FakeStore storage,
-                @org.springframework.beans.factory.annotation.Qualifier("deliveryFixtureStore") FakeStore delivery) {
-            return area -> Optional.of(area == ImageStores.Area.STAGING ? storage : delivery);
+                @org.springframework.beans.factory.annotation.Qualifier("deliveryFixtureStore") FakeStore delivery,
+                @org.springframework.beans.factory.annotation.Qualifier("privateFixtureStore") FakeStore privateDelivery) {
+            return area -> Optional.of(switch (area) {
+                case STAGING -> storage;
+                case DELIVERY -> delivery;
+                case PRIVATE_DELIVERY -> privateDelivery;
+            });
         }
     }
 
     @Test
-    void privateGuideImageUsesOwnerOnlyVerifiedDeliveryAndNeverFallsBackAfterRevocation() throws Exception {
+    void privateGuideImageIsOwnerOnlyUntilTheApprovedBatchPublishesTheSameObject() throws Exception {
         String subject = UUID.randomUUID().toString();
         String email = subject + "@example.invalid";
         var signup = new com.sakezuki.backend.auth.dto.SocialSignupRequestDTO();
@@ -133,12 +140,14 @@ class UgcMySqlTests {
                 SELECT ?, no, 'https://legacy.example.invalid/private-fixture.png' FROM BREWERY ORDER BY no LIMIT 1
                 """, name);
         long sakeNo = db.queryForObject("SELECT no FROM SAKE WHERE name_ja=?", Long.class, name);
+        long sourceId = 9_999_990_001L;
+        db.update("UPDATE SAKE SET source_id=? WHERE no=?", sourceId, sakeNo);
         byte[] png = image("png");
         var converted = com.sakezuki.imagecore.ImageTransform.convert("image/png", png, Set.of());
         images.stage(asset, com.sakezuki.backend.image.ImageAssetService.Source.SAKE_GUIDE, "personal-run:"+run, "image/png", png);
         var media = converted.transformed();
         var key = ImageStorage.ObjectKey.forAsset(asset, converted.version(), media);
-        com.sakezuki.imagecore.VerifiedImageStorage.store(delivery, key, converted);
+        com.sakezuki.imagecore.VerifiedImageStorage.store(privateDelivery, key, converted);
         db.update("""
                 INSERT INTO IMAGE_OBJECT(asset_id,storage_area,object_key,object_version,stored_bytes,stored_sha256,
                   storage_state,verified_at)
@@ -152,8 +161,8 @@ class UgcMySqlTests {
         db.update("""
                 INSERT INTO CATALOG_IMAGE_JOB(run_id,sake_no,source_id,catalog_sha,legacy_url,preferred_url,fallback_url,
                   asset_id,delivery_id,state,completed_at)
-                VALUES(?,?,1,?,'fixture','fixture','fixture',?,?,'SUCCEEDED',UTC_TIMESTAMP(6))
-                """,run.toString(),sakeNo,"c".repeat(64),asset.toString(),object);
+                VALUES(?,?,?,?,'fixture','fixture','fixture',?,?,'SUCCEEDED',UTC_TIMESTAMP(6))
+                """,run.toString(),sakeNo,sourceId,"c".repeat(64),asset.toString(),object);
 
         String path = "/api/user/catalog-images/"+sakeNo+"/"+asset;
         assertEquals(path, node(get(null,"/api/sake/"+sakeNo)).path("imageUrl").asString());
@@ -167,6 +176,60 @@ class UgcMySqlTests {
         db.update("UPDATE CATALOG_IMAGE_RUN SET state='REVOKED',generation=generation+1 WHERE id=?",run.toString());
         assertEquals(404,get(owner,path).statusCode());
         assertEquals(path,node(get(null,"/api/sake/"+sakeNo)).path("imageUrl").asString());
+
+        String missingName = "공개 전환에 없는 이미지 " + asset;
+        db.update("INSERT INTO SAKE (source_id,name_ja,brewery_no) SELECT ?,?,MIN(no) FROM BREWERY",
+                sourceId + 1, missingName);
+        long missingNo = db.queryForObject("SELECT no FROM SAKE WHERE name_ja=?", Long.class, missingName);
+        db.update("UPDATE CATALOG_IMAGE_RUN SET state='ACTIVE',execution_mode='PRODUCTION',max_jobs=2 WHERE id=?", run.toString());
+        db.update("""
+                INSERT INTO CATALOG_IMAGE_JOB(run_id,sake_no,source_id,catalog_sha,legacy_url,preferred_url,fallback_url,
+                  asset_id,state,failure_code)
+                VALUES(?,?,?,?,'fixture','fixture','fixture',?,'FAILED','SOURCE_HTTP_404')
+                """, run.toString(), missingNo, sourceId + 1, "d".repeat(64), UUID.randomUUID().toString());
+
+        var script = java.nio.file.Files.readString(java.nio.file.Path.of("../scripts/publish_catalog_images.sql"));
+        String publicPath = "/api/images/sakes/"+sakeNo+"/"+asset;
+        publishCatalogFixture(run, owner.no(), script, false);
+        assertEquals(404, get(null,publicPath).statusCode());
+        publishCatalogFixture(run, owner.no(), script.replace("COMMIT;", "ROLLBACK;"), true);
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM IMAGE_RIGHTS_EVENT WHERE asset_id=?", Integer.class, asset.toString()));
+        assertEquals(404, get(null,publicPath).statusCode());
+
+        publishCatalogFixture(run, owner.no(), script, true);
+        publishCatalogFixture(run, owner.no(), script, true);
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM IMAGE_RIGHTS_EVENT WHERE asset_id=?", Integer.class, asset.toString()));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM SAKE_IMAGE WHERE asset_id=?", Integer.class, asset.toString()));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM SAKE_IMAGE WHERE sake_no=?", Integer.class, missingNo));
+        assertTrue(node(get(null,"/api/sake/"+missingNo)).path("imageUrl").asString("").isEmpty());
+        assertEquals(publicPath, node(get(null,"/api/sake/"+sakeNo)).path("imageUrl").asString());
+        var list = node(get(null,"/api/sake/list?fd="+java.net.URLEncoder.encode(name,StandardCharsets.UTF_8)));
+        assertEquals(publicPath, list.path("list").get(0).path("imageUrl").asString());
+        for (Member requester : Arrays.asList(null, other)) {
+            var publicImage = get(requester, publicPath);
+            assertEquals(200, publicImage.statusCode());
+            assertArrayEquals(converted.bytes(), publicImage.body());
+        }
+        assertEquals(404, get(owner,path).statusCode());
+        publication.recordRights(asset, com.sakezuki.backend.image.ImagePublicationService.Decision.REVOKED,
+                "fixture-revocation", "test", null, null);
+        assertEquals(404, get(null,publicPath).statusCode());
+        assertThrows(org.springframework.jdbc.datasource.init.ScriptException.class,
+                () -> publishCatalogFixture(run, owner.no(), script, true));
+        assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM IMAGE_RIGHTS_EVENT WHERE asset_id=?", Integer.class, asset.toString()));
+    }
+
+    private static void publishCatalogFixture(UUID run, long owner, String script, boolean apply) throws Exception {
+        try (var conn = java.sql.DriverManager.getConnection(System.getenv("AUTH_TEST_JDBC_URL"),
+                System.getenv("AUTH_TEST_DB_USER"), System.getenv("AUTH_TEST_DB_PASSWORD"))) {
+            try (var statement = conn.createStatement()) {
+                statement.execute("SET @schema=DATABASE(), @run='"+run+"', @owner="+owner
+                        +", @expected_success=1, @expected_404=1, @apply="+(apply ? 1 : 0)
+                        +", @evidence='fixture-approval', @valid_until=NULL");
+            }
+            var sql = new org.springframework.core.io.ByteArrayResource(script.getBytes(StandardCharsets.UTF_8));
+            org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(conn, sql);
+        }
     }
 
     @Test
