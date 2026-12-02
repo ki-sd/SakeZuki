@@ -64,12 +64,12 @@ test("member reads a revision request, resubmits and confirms cancellation", asy
     await title.fill("보완한 사케");
     await page.getByRole("button", { name: "보완 제출", exact: true }).click();
     await expect(page.getByRole("heading",{ name: "보완한 사케" })).toBeVisible();
-    await expect(page.getByText("검토 대기 · 리비전 2")).toBeVisible();
+    await expect(page.getByText("검토 대기 · 수정본 2")).toBeVisible();
     await expect(page.getByRole("heading",{ name: "제보 수정 내역" })).toBeVisible();
     await page.getByRole("button",{ name: "제보 취소", exact: true }).click();
     await page.getByLabel("취소 사유 (선택)").fill("브라우저 확인 완료");
     await page.getByRole("button",{ name: "제보 취소 확인" }).click();
-    await expect(page.getByText("취소 · 리비전 2")).toBeVisible();
+    await expect(page.getByText("취소 · 수정본 2")).toBeVisible();
     await expect(page.getByText("브라우저 확인 완료",{ exact: true })).toBeVisible();
     await expect(page.getByRole("button",{ name: "제보 취소", exact: true })).toHaveCount(0);
 });
@@ -81,7 +81,7 @@ test("approval progress keeps the member status separate and hides edit actions"
         approvalInProgress: true, sakeNo: null, createdAt: "2026-01-01T00:00:00", updatedAt: "2026-01-01T00:00:00" };
     await page.route(`**/api/user/sake-submissions/${id}`, route => route.fulfill({ json: { submission, revisions: [], events: [] } }));
     await loginFor(page,`/account/submissions/${id}`);
-    await expect(page.getByText("검토 대기 · 리비전 1")).toBeVisible();
+    await expect(page.getByText("검토 대기 · 수정본 1")).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: "이미지 승인 작업이 진행 중입니다." })).toBeVisible();
     await expect(page.getByRole("button",{ name: "제보 취소", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button",{ name: "보완하기", exact: true })).toHaveCount(0);
