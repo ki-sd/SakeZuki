@@ -96,7 +96,7 @@ def failure_category(output, code, public_build=False):
     checks = (
         ("sudo-policy", r"(?im)^sudo: .*?(password is required|not allowed|not in the sudoers)"),
         ("dns-resolution", r"UnknownHostException|Temporary failure in name resolution|Could not resolve host"),
-        ("tls-trust", r"SSLHandshakeException|PKIX path building failed"),
+        ("tls-trust", r"SSLHandshakeException|PKIX path building failed|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE"),
         ("permission-denied", r"Permission denied|AccessDeniedException|Read-only file system"),
         ("storage-exhausted", r"No space left on device"),
         ("java-out-of-memory", r"OutOfMemoryError"),

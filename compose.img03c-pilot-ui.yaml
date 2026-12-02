@@ -1,0 +1,79 @@
+# Overlay for the existing sakezuki-img03c-it project. Use the pilot manager.
+x-ui-labels: &ui-labels
+  com.sakezuki.pilot.state: ${PILOT_OWNER:?}
+
+services:
+  pilot-backend:
+    image: eclipse-temurin:21-jdk
+    user: "${PILOT_UID:?}:${PILOT_GID:?}"
+    init: true
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpu_shares: 128
+    labels: *ui-labels
+    working_dir: /tmp
+    ports:
+      - "127.0.0.1:8387:8080"
+    environment:
+      SPRING_FLYWAY_ENABLED: "false"
+      IMG03C_PRIVATE_IMAGES_ENABLED: "true"
+      AUTH_FRONTEND_URL: http://localhost:3087
+      AUTH_SECURE_COOKIES: "false"
+      GOOGLE_CLIENT_ID: isolated-pilot
+      GOOGLE_CLIENT_SECRET: isolated-pilot
+      GEMINI_API_KEY: isolated-pilot
+      JAVA_TOOL_OPTIONS: "-Xmx288m -XX:MaxDirectMemorySize=48m -XX:ActiveProcessorCount=1"
+    entrypoint:
+      - bash
+      - -ec
+      - |
+        umask 077
+        rm -f /tmp/pilot-env
+        mkfifo /tmp/pilot-env
+        source /tmp/pilot-env
+        rm /tmp/pilot-env
+        exec java -jar /workspace/ui/app.jar >/dev/null 2>&1
+    volumes:
+      - type: bind
+        source: ${PILOT_STATE:?}/ui-backend.jar
+        target: /workspace/ui/app.jar
+        read_only: true
+        bind:
+          create_host_path: false
+
+      - type: bind
+        source: ${PILOT_STATE:?}/java-bootstrap/pilot-truststore
+        target: /workspace/ui/truststore
+        read_only: true
+        bind:
+          create_host_path: false
+
+  pilot-frontend:
+    build:
+      context: ${PILOT_REPO:?}/frontend
+    image: sakezuki-img03c-it-frontend:local
+    init: true
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpu_shares: 128
+    labels: *ui-labels
+    environment:
+      NODE_OPTIONS: --max-old-space-size=160
+
+  pilot-edge:
+    image: nginx:alpine
+    user: "${PILOT_UID:?}:${PILOT_GID:?}"
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpu_shares: 128
+    labels: *ui-labels
+    entrypoint: ["nginx", "-c", "/workspace/pilot-nginx.conf", "-g", "daemon off;"]
+    ports:
+      - "127.0.0.1:3087:3087"
+    volumes:
+      - type: bind
+        source: ${PILOT_REPO:?}/scripts/catalog_image_pilot_nginx.conf
+        target: /workspace/pilot-nginx.conf
+        read_only: true
+        bind:
+          create_host_path: false

@@ -14,7 +14,7 @@
 
 - [IMG-03C-IT 역할별 R2 사전점검](IMG-03C_IT_R2_ROLE_PREFLIGHT.md)의 사용자 Windows 실행이 통과했다. GET 28회·PUT 17회·DELETE 6회, 8,139바이트 저장 및 이번 실행의 객체 6개 정리를 확인했다. [PR #31](https://github.com/ki-sd/SakeZuki/pull/31)에 깨끗한 체크아웃의 클래스패스 준비 수정과 검증 근거를 기록한다. 직접 공개 설정, 격리 DB 및 파일럿 실행 승인은 확인 대기다.
 
-[IMG-03C-IT 파일럿](IMG-03C_IT_REAL_CATALOG_PILOT.md)의 OCI ARM64 SETUP 및 독립 VERIFY는 사용자 실측 PASS다. 기존 DB·계획·UUID를 보존한다. [20건 실행 런북](IMG-03C_IT_OCI_PREFLIGHT.md#검증된-oci-20건-실행)은 preflight, 승인·enqueue, 5건·15건 배치를 구분한다. 실제 이관은 사용자가 OCI에서 명시적으로 실행한다.
+[IMG-03C-IT 파일럿](IMG-03C_IT_REAL_CATALOG_PILOT.md)의 실제 OCI 이관은 사용자 실측 20/20 PASS다. 기존 파일럿 DB·PRIVATE_DELIVERY 객체를 재사용하는 [격리 UI 런북](IMG-03C_IT_OCI_PREFLIGHT.md#실제-oci-이관-결과-및-격리-ui)에 도구와 체크리스트를 기록했다. 실제 객체 조회·브라우저 검증 결과가 남아 있다.
 
 ## 중단 시 체크포인트
 

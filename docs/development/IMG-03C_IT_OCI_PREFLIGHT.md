@@ -203,3 +203,51 @@ Worker는 R2 HTTPS 계정 엔드포인트와 STAGING RW, PRIVATE_DELIVERY RW의 
 Worker를 정지하고 동일한 파일럿 DB·TLS CA를 사용한다. OCI의 별도 파일럿 Backend에 기존 파일럿 Backend DB 역할, `SPRING_FLYWAY_ENABLED=false`, 별도 JWT 키와 `IMG03C_PRIVATE_IMAGES_ENABLED=true`를 적용한다. `IMAGE_PRIVATE_DELIVERY_R2_*`에는 Backend 전용 PRIVATE_DELIVERY RO 자격증명을 전달한다. 운영 환경 파일은 읽지 않는다. Backend 8387/약 512 MiB, Frontend 3087/약 256 MiB를 loopback에만 두고 필요 시 기존 SSH 포워딩을 사용한다. 실제 조회 전에 테스트 소유자 번호 1 및 비교 회원의 로그인 수단을 격리 환경에서 준비한다. 목록·상세·이미지 실패 fallback, 소유자만 성공, 비회원·타 회원 거부, private/no-store, 로그아웃 Blob 제거, 직접 R2 URL·공개 링크 미생성을 확인한다. 기존 [Chromium 및 검증 계약](IMG-03C_IT_REAL_CATALOG_PILOT.md#실제-실행-후-기록)을 재사용한다. 이 PR에서 해당 앱을 실제 OCI에 기동하지 않았다.
 
 사용자 확인 원본 이미지 이용 허가와 PRIVATE_DELIVERY 범위를 기록했다. 실제 Java 원본 DNS/IP 고정, ARM64 이미지 변환, SigV4와 PUT/GET, 요청량·자원 최댓값 및 격리 UI 실물 검증은 사용자 실행 이후 확인한다. 20건의 포맷·fallback·시간·저장량을 측정한 뒤 표본 한계를 적어 4,037건을 추정한다.
+
+## 실제 OCI 이관 결과 및 격리 UI
+
+**REAL CATALOG PILOT MIGRATION PASS - 20/20.** 실행 기준 `f8243bcfc26431f6f87936249a0ceceb1eb2d1bd`의 [CI](https://github.com/ki-sd/SakeZuki/actions/runs/46687770090)는 성공했다. 아래 수치는 사용자가 제공한 OCI 터미널과 매니페스트 분석이다. Codex가 OCI에 접속하거나 실제 매니페스트 파일을 읽은 기록은 없다.
+
+- UUID `c22aa0c3-615b-4623-a3e6-740b9c7b4944`, 소유자 1, PERSONAL. 상품 20건 SUCCEEDED, STAGING 20과 PRIVATE_DELIVERY 20 모두 VERIFIED·CREATED. 각 1회 시도, 실패 및 live lease 0, 공개 링크 0. generation 2, block/cooldown 0.
+- 원본 WebP 20건을 image-v2 JPEG 400×600으로 변환했다. w800 20건, w400 fallback 0건. SDK 및 원본 전송 시도는 원본 20·R2 GET 100·PUT 40이다. 청구 집계는 확인하지 않았다.
+- 5건 19.40초, 15건 43.40초로 배치 합계 62.80초였다. 이미지 작업 합계 55.746초, 평균 2.7873초, 최솟값 1.999초, 최댓값 5.961초. 원본 합계 188,794B, 변환본 합계 499,483B(평균 24,974.15B), 두 버킷 합계 998,966B.
+- 1 OCPU에서 Worker 최대 관측 170.6 MiB/768 MiB 및 CPU 102.35%, MySQL 480.1 MiB/1 GiB였다. 최저 MemAvailable 3,665,080 KiB, swap 사용 72 KiB, pswpin 0·pswpout 21 누적값 변화 없음. 메모리는 컨테이너 표본이며 peak RSS 실측과 구분한다. 운영 readiness는 배치 전후 및 최종 UP이었다.
+- 완료 후 Run이 ACTIVE인 것은 정상이다. 작업 완료는 `CATALOG_IMAGE_JOB`의 SUCCEEDED 및 검증된 delivery ID로 기록한다. Run은 관리 수명주기의 ACTIVE 상태를 유지한다. 개인 조회는 REVOKED 여부와 소유권 및 객체 검증 상태를 확인하므로 강제 상태 변경이나 revoke로 이관 완료를 표시하지 않는다. [실행기](../../tools/src/main/java/com/sakezuki/tools/migration/CatalogImageJobs.java) · [개인 제공 조회](../../backend/src/main/java/com/sakezuki/backend/image/ImageAssetRepository.java)
+
+### 운영자 명령
+
+기존 파일럿 checkout을 검토한 최신 커밋으로 갱신한 다음, OCI의 대화형 SSH에서 실행한다. 기존 파일럿 MySQL은 기동 상태로 유지한다. `preflight`는 완료 계획, 영속 볼륨, 전용 네트워크 및 매니페스트와 현재 DB의 20건 키·해시를 대조한다. 기존 Worker·준비 컨테이너는 정지 상태여야 한다. setup/recover/register/first/remaining을 다시 실행할 필요가 없다.
+
+```bash
+cd /home/ubuntu/SakeZuki-pilot
+ui() { python3 scripts/manage_catalog_image_pilot.py --sudo ui /home/ubuntu/img03c-pilot-state "$@"; }
+ui preflight
+ui start
+ui api
+ui status
+# 브라우저 확인 후
+ui stop
+```
+
+`start`는 Java 21 컨테이너에서 Backend jar를 빌드하고 기존 Dockerfile로 standalone Frontend를 빌드한다. 호스트 Java 및 Windows Docker/MySQL은 필요 없다. 파이프라인과 앱을 동시에 구동하지 않는다. Backend 512 MiB(힙 288 MiB, JVM 1 CPU)·Frontend 256 MiB·Nginx 64 MiB를 사용한다. Backend 8387과 UI edge 3087은 loopback에만 바인딩한다. Next.js의 production 서버는 edge를 통해 같은 출처의 API를 호출한다. 격리 edge는 이미지·API 외부 연결을 막고 기존 레거시 URL과 직접 R2 주소에서 브라우저가 이미지를 다운로드하지 않게 한다. 앱 시작에 실패하면 이 세 서비스만 정지한다. `status`는 운영 및 격리 컨테이너, readiness, 메모리·CPU·swap 표본을 확인한다. `stop`은 파일럿 MySQL과 볼륨을 유지한다.
+
+`start`에 서로 다른 16–72자 테스트 비밀번호를 비에코 입력한다. 기존 두 파일럿 fixture의 권한과 소유자 1을 확인한 뒤 Spring BCrypt로 생성한 해시만 격리 DB에 저장한다. 일반 이메일 로그인·CSRF·JWT를 사용한다. 역할 파일의 기존 Backend DB 계정·VERIFY_IDENTITY와 전용 truststore, Flyway 비활성 상태를 적용한다. PRIVATE_DELIVERY RO 키만 비에코 입력하고, Docker exec 표준입력과 컨테이너 내 FIFO를 거쳐 JVM 환경에 전달한다. 키와 JWT 서명 키를 영속화하지 않는다. `ui api`에는 두 테스트 비밀번호를 다시 입력한다. 20건을 순차로 확인하며 소유자 응답의 MIME·바이트 수·SHA 및 private/no-store, 타 회원 404, 비회원 401, 공개 경로 404를 검사한다. 첫 후보의 목록과 전체 상세에서 개인 경로와 직접 R2 URL 비노출을 대조한다. 목록 JSON에 상대 개인 경로가 있어도 이미지 자체는 정상 인증 및 소유권 검사가 필요하다.
+
+사용자 PC에서는 아래 터널을 열고 `http://localhost:3087`에 접속한다. 8387은 직접 Backend 진단 전용이므로 브라우저 검증에 포워딩할 필요가 없다.
+
+```powershell
+ssh -N -L 3087:127.0.0.1:3087 sakezuki
+```
+
+1. 별도 브라우저 프로필에서 `pilot-owner@example.invalid`로 로그인한다. 홈 목록과 `/sake/1`의 이미지가 로딩을 마치고 개발자 도구에서 400×600, 같은 출처의 200·image/jpeg·private/no-store를 확인한다. 검색어를 바꿨다가 복귀해 카드와 상세를 다시 확인한다.
+2. 로그아웃·계정 전환 후 개인 이미지가 기존 대체 이미지로 돌아가고 이전 Blob이 남지 않는지 확인한다. `pilot-other@example.invalid`와 비로그인 상태에서 반복한다. Network에서 직접 R2 주소와 불필요한 동시 재요청을 확인하되 Authorization이나 쿠키를 내보내지 않는다.
+3. 리소스 오류 주입이 필요하면 브라우저에서 해당 이미지 GET만 일시 차단해 fallback을 확인한다. 객체와 DB를 변경하지 않는다. 스크린샷을 공유할 때 로그인 폼·토큰·시크릿을 포함하지 않는다.
+
+### 전체 4,037건 단순 환산
+
+20건 표본 기준 약 3시간 15분–3시간 31분, 원본 시도 4,037·GET 20,185·PUT 8,074, 두 버킷 약 192.3 MiB(각 96.15 MiB)와 객체 8,074개다. 실제 형식·크기 분포와 재시도·장시간 실행 영향을 확인하지 않았다. 전체 이관과 운영 DB 반영은 별도다.
+
+
+### Cloud 검증 범위
+
+Cloud amd64에서 기존 파일럿 복제 DB, 실제 Spring Boot 및 비root Nginx, Cloud에서 빌드한 standalone Next.js를 사용했다. 합성 회원 두 명의 일반 로그인·로그아웃, 비회원 개인 객체 조회 401, 앱만 종료 후 DB 보존을 확인했다. 같은 격리 스택의 Chromium 이미지 회귀 6건은 합성 페이로드로 통과했다. 오프라인 UI 설정·매니페스트·응답 검사 5건과 실행 도구 회귀 4건이 통과했다. JWT·DB 비밀번호·R2 값이 Docker 컨테이너의 Config.Env에 없음을 확인했다. 기존 Alpine Dockerfile의 직접 빌드는 Cloud의 npm 프록시 인증서 신뢰 제한으로 완료하지 못했고, 해당 스택에는 호스트에서 빌드한 동일 프로젝트의 standalone 산출물을 별도 Debian Node 이미지로 패키징했다. 실제 OCI 기동, 실제 20건 PRIVATE_DELIVERY GET과 해시 검증, 실제 이미지 육안 확인은 운영자 실행 범위다.

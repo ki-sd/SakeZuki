@@ -284,14 +284,18 @@ class Pilot:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "setup", "recover", "verify", "status", "stop", "pilot"))
+    parser.add_argument("action", choices=("check", "setup", "recover", "verify", "status", "stop", "pilot", "ui"))
     parser.add_argument("state", type=Path)
-    parser.add_argument("operation", nargs="?", choices=("preflight", "register", "first", "remaining", "pause", "resume", "report"))
+    parser.add_argument("operation", nargs="?", choices=("preflight", "register", "first", "remaining", "pause", "resume", "report", "start", "api", "status", "stop"))
     parser.add_argument("--port", type=int, default=3387)
     parser.add_argument("--sudo", action="store_true", help="Use sudo -n for the local Docker socket only")
     options = parser.parse_args()
-    if (options.action == "pilot") != (options.operation is not None):
-        parser.error("pilot requires an operation and other commands take none")
+    operations = {
+        "pilot": ("preflight", "register", "first", "remaining", "pause", "resume", "report"),
+        "ui": ("preflight", "start", "api", "status", "stop"),
+    }
+    if options.operation not in operations.get(options.action, (None,)):
+        parser.error("invalid operation for this command")
     os.umask(0o077)
     state = options.state.resolve()
     if not all(re.fullmatch(r"/[A-Za-z0-9_./-]+", str(path)) for path in (state, ROOT)):
@@ -321,6 +325,9 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 if options.action == "pilot":
                     from catalog_image_pilot_run import execute
+                    execute(pilot, options.operation)
+                elif options.action == "ui":
+                    from catalog_image_pilot_ui import execute
                     execute(pilot, options.operation)
                 else:
                     getattr(pilot, options.action)()
