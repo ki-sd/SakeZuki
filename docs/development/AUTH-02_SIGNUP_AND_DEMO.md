@@ -83,3 +83,5 @@ grant_owner_once
 ## 검증
 
 `python3 scripts/test_auth_integration.py --e2e`로 격리 MySQL의 이메일·Google 가입과 중복 거부, 기존 로그인, 동의, 최초 지급 및 차감, 두 브라우저 세션의 체험 격리, 체험 비활성화, 일일 한도 및 V17→V18 데이터 보존을 확인할 수 있다. Google 회원가입 검증은 테스트 서버의 검증된 OAuth 결과 fixture를 사용한다. Gemini와 실제 운영 서비스에 접속하지 않는다.
+
+UGC 운영 스모크는 V5 백업의 기존 회원 필드를 보존한 채 V18로 업그레이드한다. 현재 Backend 기동과 전체 V18 덤프의 복구 검증은 `python3 -B scripts/test_ugc_operational.py --seconds 2 3 2`를 사용한다.
