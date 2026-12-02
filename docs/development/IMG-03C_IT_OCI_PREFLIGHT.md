@@ -250,4 +250,48 @@ ssh -N -L 3087:127.0.0.1:3087 sakezuki
 
 ### Cloud 검증 범위
 
-Cloud amd64에서 기존 파일럿 복제 DB, 실제 Spring Boot 및 비root Nginx, Cloud에서 빌드한 standalone Next.js를 사용했다. 합성 회원 두 명의 일반 로그인·로그아웃, 비회원 개인 객체 조회 401, 앱만 종료 후 DB 보존을 확인했다. 같은 격리 스택의 Chromium 이미지 회귀 6건은 합성 페이로드로 통과했다. 오프라인 UI 설정·매니페스트·응답 검사 5건과 실행 도구 회귀 4건이 통과했다. JWT·DB 비밀번호·R2 값이 Docker 컨테이너의 Config.Env에 없음을 확인했다. 기존 Alpine Dockerfile의 직접 빌드는 Cloud의 npm 프록시 인증서 신뢰 제한으로 완료하지 못했고, 해당 스택에는 호스트에서 빌드한 동일 프로젝트의 standalone 산출물을 별도 Debian Node 이미지로 패키징했다. 실제 OCI 기동, 실제 20건 PRIVATE_DELIVERY GET과 해시 검증, 실제 이미지 육안 확인은 운영자 실행 범위다.
+Cloud amd64에서 기존 파일럿 복제 DB, 실제 Spring Boot 및 비root Nginx, Cloud에서 빌드한 standalone Next.js를 사용했다. 합성 회원 두 명의 일반 로그인·로그아웃, 비회원 개인 객체 조회 401, 앱만 종료 후 DB 보존을 확인했다. 같은 격리 스택의 Chromium 이미지 회귀 6건은 합성 페이로드로 통과했다. 오프라인 UI 설정·매니페스트·응답 검사 5건과 실행 도구 회귀 4건이 통과했다. JWT·DB 비밀번호·R2 값이 Docker 컨테이너의 Config.Env에 없음을 확인했다. 기존 Alpine Dockerfile의 직접 빌드는 Cloud의 npm 프록시 인증서 신뢰 제한으로 완료하지 못했고, 해당 스택에는 호스트에서 빌드한 동일 프로젝트의 standalone 산출물을 별도 Debian Node 이미지로 패키징했다. 후속 실제 OCI 기동과 GET·해시 결과 및 사용자 육안 확인 범위는 아래에 기록했다.
+
+## OCI API 실측과 PR 32 최종 QA
+
+2026-12-02 KST. OCI 실행 HEAD `83f12c9ce6162c9b7f7146e51801eda5fddaa64a`의 [GitHub Actions](https://github.com/ki-sd/SakeZuki/actions/runs/46811308758)가 성공했다. 이 절은 사용자 OCI 실측을 반영한 최신 상태다. 앞 절의 Cloud 인증서 및 ARM64 재실행 대기 기록은 당시 환경에 한정된다.
+
+**REAL CATALOG PILOT MIGRATION PASS - 20/20**
+
+**REAL CATALOG PILOT API PASS - 20/20**
+
+사용자가 기존 파일럿 DB 및 실제 PRIVATE_DELIVERY 객체로 OCI ARM64 Backend·Frontend·Nginx를 빌드·기동했다. RO 역할을 사용한 `ui api`는 소유자 JPEG 20건의 MIME·바이트 수·SHA-256·private/no-store와 타 회원 404, 비회원 401, 공개 경로 404를 각각 20건씩 확인했다. 목록·상세의 개인 이미지 제공 계약과 직접 R2 주소 비노출을 확인했다. 이 실행은 사용자 제공 결과이며 Codex는 OCI나 실제 매니페스트에 접속하지 않았다.
+
+실제 브라우저에서 사용자가 확인한 범위는 **소유자 로그인 시 실제 이미지 표시, 비교 회원 로그인 시 미표시**다. 목록·상세 각각의 육안 검수, 로그아웃 직후 Blob 회수, 재로그인, 검색 변경 및 fallback 실기는 추가 브라우저 확인으로 남긴다. 합성 이미지의 계정 전환·Blob 회수·retry·fallback은 Cloud Chromium 근거를 사용한다.
+
+| 서비스 또는 자원 | 최종 OCI API 이후 관측 |
+| --- | --- |
+| 파일럿 Backend | 266.3 MiB / 512 MiB, CPU 0.12%, loopback 8387 |
+| 파일럿 Frontend | 35.91 MiB / 256 MiB, CPU 0.00% |
+| 파일럿 MySQL | 484 MiB / 1 GiB, CPU 0.16%, loopback 3387 |
+| 파일럿 Nginx | 5.852 MiB / 64 MiB, CPU 0.00%, loopback 3087 |
+| 합계·호스트 | 격리 앱과 DB 약 792.1 MiB, MemAvailable 3,488,352 KiB |
+| swap | 총 2,097,148 KiB, 가용 2,097,072 KiB, 사용 76 KiB. pswpin 0·pswpout 22, API 직후부터 최종 표본까지 변화 0 |
+| 운영 | Nginx·Frontend·Backend·MySQL 모두 계속 Up, MySQL healthy |
+
+부하 한도나 peak RSS를 의미하지 않는 단일 운영자 검증 표본이다.
+
+### 코드 QA
+
+`main` `74a1b9cc1ed3fb793eabfa6646ab3729d1259d18` 대비 Draft PR #32의 런타임·테스트·문서 전체 diff를 검토했다. P0/P1 차단 결함을 발견하지 않았다. 코드 변경은 없다.
+
+| 경계 | 코드 및 검토 결과 |
+| --- | --- |
+| 개인 객체 | Spring 인증에 이어 현재 활성 소유자, 성공 작업, VERIFIED 객체, 정확한 키·해시와 철회 조건을 확인한다. 저장소 읽기 후 조회 조건을 다시 검증한다. 공개 조회는 별도 공개 권리·연결을 요구한다. 상대경로와 `private, no-store`를 쓰며 세션 generation 변경·해제 시 Blob을 회수한다. |
+| 역할과 시크릿 | 파일럿 계정 두 개만 BCrypt로 설정하고 기존 CSRF·JWT 경로를 사용한다. Worker는 두 쓰기 역할, UI Backend는 PRIVATE_DELIVERY RO 역할 입력만 제공한다. 비에코 입력, stdin, 앱 컨테이너 내부 FIFO를 사용한다. 운영 환경 파일·JWT 및 Docker Config.Env에 해당 자격증명을 보관하지 않는다. |
+| 이관 무결성 | 파일·계획·범위 해시, UUID와 후보를 고정한다. 같은 승인과 작업을 재사용하며 lease·generation fencing으로 오래된 실행을 차단한다. R2 조건부 PUT, 검증된 STAGING의 복사 재사용, 첫 실패 중단, retry 우선 및 첫 5건 이후 pause/resume 조건을 검토했다. 매니페스트에는 정확한 역할별 키와 CREATED·REUSED·UNKNOWN을 구분하며 자동 삭제가 없다. |
+| 외부 연결 | 원본 호스트·경로 허용 목록, DNS IP 검사 및 고정, 리다이렉트·TLS 검증, 입력 및 픽셀 한도, MIME·바이트 무결성이 유지된다. 새 코드는 전송 시도 집계와 파일럿 실행 제어를 추가한다. |
+| 운영 격리 | Compose는 별도 프로젝트·라벨·영속 볼륨을 검증한다. 컨테이너 UID/GID와 고정 마운트, loopback 포트 및 한도가 설정돼 있다. UI는 앞 단계 컨테이너가 정지했을 때만 시작되며 `ui stop`은 격리 앱만 종료한다. 일반 운영 Compose·Flyway·Backend/Frontend 제품 파일은 diff에 없다. |
+
+**P2 비차단 항목.** 순차 실행은 UI 시작 시 활성 Worker를 확인한다. 이관 명령 쪽에는 반대 방향의 활성 UI 확인이 없으므로 운영자가 런북 순서를 유지한다. 완료된 20건에는 추가 실행 대상이 없고 전체 이관의 동시 실행 차단은 별도 검토한다. 또한 갑작스러운 중단 사이의 전송 관측은 누락될 수 있고 RO 여부는 발급한 실제 키 정책으로 관리한다. UNKNOWN 객체를 자동 정리하지 않는다.
+
+**병합 조건.** 사용자 브라우저 확인 범위를 위와 같이 제한한다. 최신 문서 HEAD의 CI와 실제 브라우저 잔여 확인 이후에 병합 판정을 갱신한다. 독립 Codex Review 또는 Antigravity 검토는 수행하지 않았다.
+
+**선택 독립 검토 프롬프트.** “PR #32에서 현재 head의 전체 SHA와 base `74a1b9cc1ed3fb793eabfa6646ab3729d1259d18`를 확인하라. 기존 Backend 이미지 권한 및 Blob 수명, Compose/DB 격리, 자격증명 전달, 계획/lease/매니페스트와 실패·정리 경계를 검토하라. P0/P1/P2, 파일 근거, 실제 실행한 합성 검증, 미검증 범위를 반환하라. 실제 OCI·R2·원본·운영 DB에는 접근하지 말고 이미 확인된 OCI의 결과는 사용자 제공 증거로 분리하라.”
+
+**종료 및 보존.** OCI 파일럿 checkout에서 `python3 scripts/manage_catalog_image_pilot.py --sudo ui /home/ubuntu/img03c-pilot-state stop`을 실행한다. 이미 정의된 셸에서는 `ui stop`으로 동일하다. 파일럿 MySQL, 볼륨, 계획, 매니페스트, Run, R2 객체를 유지한다. 전체 4,037건에는 별도 권리·매핑 검토와 운영 범위 승인, 백업·복구, 격리 단계별 부하·retry·요청량과 장시간 계측, 전환 및 정리 검토가 필요하다.

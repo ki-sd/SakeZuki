@@ -14,7 +14,7 @@
 
 - [IMG-03C-IT 역할별 R2 사전점검](IMG-03C_IT_R2_ROLE_PREFLIGHT.md)의 사용자 Windows 실행이 통과했다. GET 28회·PUT 17회·DELETE 6회, 8,139바이트 저장 및 이번 실행의 객체 6개 정리를 확인했다. [PR #31](https://github.com/ki-sd/SakeZuki/pull/31)에 깨끗한 체크아웃의 클래스패스 준비 수정과 검증 근거를 기록한다. 직접 공개 설정, 격리 DB 및 파일럿 실행 승인은 확인 대기다.
 
-[IMG-03C-IT 파일럿](IMG-03C_IT_REAL_CATALOG_PILOT.md)의 실제 OCI 이관은 사용자 실측 20/20 PASS다. 기존 파일럿 DB·PRIVATE_DELIVERY 객체를 재사용하는 [격리 UI 런북](IMG-03C_IT_OCI_PREFLIGHT.md#실제-oci-이관-결과-및-격리-ui)에 도구와 체크리스트를 기록했다. 실제 객체 조회·브라우저 검증 결과가 남아 있다.
+[IMG-03C-IT 파일럿](IMG-03C_IT_REAL_CATALOG_PILOT.md)의 실제 OCI 이관과 API는 사용자 실측 각 20/20 PASS다. 소유자 이미지 표시·비소유자 미표시를 브라우저에서 확인했다. [최종 QA와 OCI 추가 확인](IMG-03C_IT_OCI_PREFLIGHT.md#oci-api-실측과-pr-32-최종-qa)을 보고 병합 여부를 판단한다. `ui stop`은 격리 앱만 종료하며 원장과 객체는 보존한다.
 
 ## 중단 시 체크포인트
 
