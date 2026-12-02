@@ -53,8 +53,12 @@ jobs:
           npm run lint
           npm audit --audit-level=low
           npm run build
-      - name: 격리 테스트 하네스 프로세스 정리 검증
-        run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_auth_harness_cleanup.py
+      - name: 격리 하네스와 카탈로그 파일럿 오프라인 검증
+        run: |
+          export PYTHONDONTWRITEBYTECODE=1
+          python3 scripts/test_auth_harness_cleanup.py
+          python3 scripts/test_catalog_image_pilot_run.py
+          python3 scripts/test_catalog_image_pilot_ui.py
       - name: 분리 MySQL·전체 백엔드·Chromium 검증
         run: python3 scripts/test_auth_integration.py --e2e
       - name: 격리 UGC 운영 전환과 복구 스모크
