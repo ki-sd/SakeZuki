@@ -166,7 +166,7 @@ export function completeOAuth() {
     return promise;
 }
 
-export function socialSignup(data: { address1: string; address2: string; phone: string; termsVersion: string; privacyVersion: string }) {
+export function socialSignup(data: { name: string; phone?: string; termsVersion: string; privacyVersion: string; termsAccepted: boolean; privacyAccepted: boolean }) {
     return authenticate("/social/signup", data);
 }
 

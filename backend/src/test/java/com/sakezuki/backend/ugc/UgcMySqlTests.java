@@ -51,6 +51,8 @@ import static org.junit.jupiter.api.Assertions.*;
         "spring.security.oauth2.client.registration.google.client-id=test",
         "spring.security.oauth2.client.registration.google.client-secret=test",
         "jwt.secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "identity.terms-version=test-v1", "identity.privacy-version=test-v1",
+        "identity.terms-url=/terms", "identity.privacy-url=/privacy",
         "IMG03C_PRIVATE_IMAGES_ENABLED=true", "ugc.open-submissions=2", "ugc.uploads-per-day=2",
         "ugc.image-approval.enabled=true", "ugc.image-approval.poll-ms=3600000",
         "spring.datasource.hikari.connection-init-sql=SET SESSION innodb_lock_wait_timeout = 4"})
@@ -61,6 +63,7 @@ class UgcMySqlTests {
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
     @Autowired JwtTokenProvider tokens;
+    @Autowired com.sakezuki.backend.auth.service.AuthService auth;
     @Autowired @org.springframework.beans.factory.annotation.Qualifier("uploadFixtureStore") FakeStore staging;
     @Autowired @org.springframework.beans.factory.annotation.Qualifier("deliveryFixtureStore") FakeStore delivery;
     @Autowired ImageApprovalJobs imageJobs;
@@ -109,7 +112,19 @@ class UgcMySqlTests {
 
     @Test
     void privateGuideImageUsesOwnerOnlyVerifiedDeliveryAndNeverFallsBackAfterRevocation() throws Exception {
-        var owner = member("ROLE_USER");
+        String subject = UUID.randomUUID().toString();
+        String email = subject + "@example.invalid";
+        var signup = new com.sakezuki.backend.auth.dto.SocialSignupRequestDTO();
+        signup.setName("개인 이미지 소유자");
+        signup.setTermsVersion("test-v1");
+        signup.setPrivacyVersion("test-v1");
+        signup.setTermsAccepted(true);
+        signup.setPrivacyAccepted(true);
+        var session = auth.socialSignup(new com.sakezuki.backend.security.oauth.SocialSignupDTO(
+                "GOOGLE", subject, email, "테스트"), signup);
+        var owner = new Member(db.queryForObject("""
+                SELECT no FROM MEMBER WHERE email=? AND status='ACTIVE' AND address1 IS NULL AND phone IS NULL
+                """, Long.class, email), session.getAccessToken());
         var other = member("ROLE_ADMIN");
         UUID asset = UUID.randomUUID(), run = UUID.randomUUID();
         String name = "개인 이미지 " + asset;

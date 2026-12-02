@@ -50,20 +50,28 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public LoginResponseDTO socialSignup(SocialSignupDTO signupInfo, SocialSignupRequestDTO dto) {
-        String phone = dto.getPhone() == null ? "" : dto.getPhone().replaceAll("[() -]", "");
         if (!"GOOGLE".equals(signupInfo.getProvider()) || signupInfo.getProviderUserId() == null
-                || signupInfo.getEmail() == null || signupInfo.getEmail().length() > 255
-                || signupInfo.getName() == null || signupInfo.getName().isBlank() || signupInfo.getName().length() > 50)
+                || signupInfo.getEmail() == null || signupInfo.getEmail().isBlank() || signupInfo.getEmail().length() > 255)
             throw new IllegalArgumentException("Google 회원 정보를 확인할 수 없습니다.");
-        if (dto.getAddress1() == null || dto.getAddress1().isBlank() || dto.getAddress1().length() > 1000
-                || (dto.getAddress2() != null && dto.getAddress2().length() > 1000)
-                || dto.getPhone() == null || dto.getPhone().length() > 20 || !phone.matches("\\+?[0-9]{7,15}"))
-            throw new IllegalArgumentException("주소와 전화번호를 확인해 주세요.");
+        String name = dto.getName() == null ? "" : dto.getName().strip();
+        if (name.isBlank() || name.length() > 50 || name.codePoints().anyMatch(Character::isISOControl))
+            throw new IllegalArgumentException("이름을 확인해 주세요.");
+        String phone = dto.getPhone();
+        if (phone != null && !phone.isBlank()) {
+            String normalizedPhone = phone.replaceAll("[() -]", "");
+            if (phone.length() > 20 || !normalizedPhone.matches("\\+?[0-9]{7,15}"))
+                throw new IllegalArgumentException("전화번호를 확인해 주세요.");
+            phone = normalizedPhone;
+        } else {
+            phone = null;
+        }
         // 개인정보를 추가 저장하기 전에 현재 승인된 약관 동의를 확인한다. 빈 설정은 가입을 허용하지 않는다.
         if (identityPolicy.getTermsVersion().isBlank() || identityPolicy.getPrivacyVersion().isBlank()
                 || identityPolicy.getTermsUrl().isBlank() || identityPolicy.getPrivacyUrl().isBlank())
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "회원가입 약관을 준비 중입니다.");
-        if (!identityPolicy.getTermsVersion().equals(dto.getTermsVersion()) || !identityPolicy.getPrivacyVersion().equals(dto.getPrivacyVersion()))
+        if (!dto.isTermsAccepted() || !dto.isPrivacyAccepted()
+                || !identityPolicy.getTermsVersion().equals(dto.getTermsVersion())
+                || !identityPolicy.getPrivacyVersion().equals(dto.getPrivacyVersion()))
             throw new IllegalArgumentException("현재 이용약관과 개인정보 처리방침에 동의해 주세요.");
         if (mService.findSocialAccount(signupInfo.getProvider(), signupInfo.getProviderUserId()) != null)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 가입된 소셜 계정입니다. 다시 로그인해 주세요.");
@@ -73,9 +81,7 @@ public class AuthServiceImpl implements AuthService {
         }
         MemberVO member=new MemberVO();
         member.setEmail(signupInfo.getEmail());
-        member.setName(signupInfo.getName());
-        member.setAddress1(dto.getAddress1().trim());
-        member.setAddress2(dto.getAddress2() == null ? null : dto.getAddress2().trim());
+        member.setName(name);
         member.setPhone(phone);
 
         SocialAccountVO newSocialAccount=new SocialAccountVO();

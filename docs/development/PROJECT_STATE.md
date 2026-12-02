@@ -45,3 +45,7 @@ PR #28 독립 QA의 R14 조건부 판정과 대량 CLI·R16·혼합 로그아웃
 IMG-03C-IT는 사용자 OCI 실측에서 실제 이관과 소유자 API가 각각 20/20 PASS다. 실제 브라우저의 소유자 표시·비소유자 미표시까지 확인했다. [PR #32](https://github.com/ki-sd/SakeZuki/pull/32)는 main 커밋 `d82a678225e4b01aa2a0103289dad39932d6f227`에 병합됐다. [실측 및 최종 QA](IMG-03C_IT_OCI_PREFLIGHT.md#oci-api-실측과-pr-32-최종-qa)
 
 IMG-03D는 실제 운영 카탈로그를 1개 Run과 기본 2스레드로 처리하는 [운영 이관 도구와 런북](IMG-03D_OPERATING_IMAGE_MIGRATION.md)을 추가한다. 운영 데이터의 범위와 계정·TLS·백업 복구 및 실행 승인 확인이 남아 있다.
+
+## AUTH-01 운영 가입
+
+사용자 제공 운영 기록 기준 PR #33 배포와 V16 적용이 완료됐다. 회원은 0명이며 Google 인증 이후 가입 약관 설정이 비어 가입 완료가 차단됐다. AUTH-01의 V17과 승인 약관 적용, 실제 운영자 가입 및 IMG-03D 소유자 확인은 [가입·배포 안내](AUTH-01_SIGNUP_POLICY.md)를 따른다.

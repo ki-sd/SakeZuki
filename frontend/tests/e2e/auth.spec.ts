@@ -52,6 +52,68 @@ test("phone input accepts only digits and inserts 3-4-4 hyphens", async ({ page 
     await expect(phone).toHaveAttribute("inputmode", "numeric");
 });
 
+test("mobile Google signup requires both consents and can omit phone and address", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 720 });
+    await page.route("**/api/auth/social/signup-info", route => route.fulfill({
+        json: { provider: "GOOGLE", email: "form@example.invalid", name: "Google 이름" },
+    }));
+    await page.route("**/api/auth/signup-policy", route => route.fulfill({
+        json: { enabled: true, termsVersion: "terms-test", privacyVersion: "privacy-test", termsUrl: "/terms", privacyUrl: "/privacy" },
+    }));
+    // Capture the browser contract without an actual Google session.
+    await page.route("**/api/auth/social/signup", route => route.fulfill({ status: 422 }));
+    await page.goto("/signup/social");
+
+    await expect(page.getByRole("textbox", { name: "이메일", exact: true })).toHaveValue("form@example.invalid");
+    const name = page.getByRole("textbox", { name: "이름", exact: true });
+    await expect(name).toHaveValue("Google 이름");
+    await name.fill("사용할 이름");
+    await expect(page.getByRole("textbox", { name: /주소/ })).toHaveCount(0);
+    const phone = page.getByRole("textbox", { name: "전화번호", exact: true });
+    await expect(phone).toHaveValue("");
+    await expect(phone).not.toHaveAttribute("required", "");
+    await expect(phone).toHaveAccessibleDescription(/인증되지 않/);
+    await expect(page.getByRole("link", { name: "이용약관", exact: true })).toHaveAttribute("href", "/terms");
+    await expect(page.getByRole("link", { name: "개인정보 처리방침", exact: true })).toHaveAttribute("href", "/privacy");
+    const finish = page.getByRole("button", { name: "가입 완료" });
+    await expect(finish).toBeDisabled();
+    await page.getByRole("checkbox", { name: /이용약관/ }).check();
+    await expect(finish).toBeDisabled();
+    await page.getByRole("checkbox", { name: /개인정보 처리방침/ }).check();
+    await expect(finish).toBeEnabled();
+    expect(await page.locator("body").evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(320);
+
+    const request = page.waitForRequest(request => new URL(request.url()).pathname === "/api/auth/social/signup"
+        && request.method() === "POST");
+    await finish.click();
+    expect((await request).postDataJSON()).toEqual({
+        name: "사용할 이름", termsVersion: "terms-test", privacyVersion: "privacy-test",
+        termsAccepted: true, privacyAccepted: true,
+    });
+});
+
+test("public legal drafts are available while signup policy is disabled", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 720 });
+    await page.route("**/api/auth/social/signup-info", route => route.fulfill({
+        json: { provider: "GOOGLE", email: "form@example.invalid", name: "Google 이름" },
+    }));
+    await page.route("**/api/auth/signup-policy", route => route.fulfill({
+        json: { enabled: false, termsVersion: "", privacyVersion: "", termsUrl: "", privacyUrl: "" },
+    }));
+    await page.goto("/signup/social");
+    await expect(page.getByRole("alert").filter({ hasText: "회원가입 약관을 준비 중입니다" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "가입 완료" })).toHaveCount(0);
+
+    await page.goto("/login");
+    await page.getByRole("link", { name: "이용약관 초안" }).click();
+    await expect(page.getByRole("heading", { name: "이용약관", exact: true })).toBeVisible();
+    await expect(page.getByText(/검토용 초안/)).toBeVisible();
+    await page.getByRole("link", { name: "개인정보 처리방침", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "개인정보 처리방침", exact: true })).toBeVisible();
+    await expect(page.getByText(/검토용 초안/)).toBeVisible();
+    expect(await page.locator("body").evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
 function loginControls(page: Page) {
     const email = page.getByRole("textbox", { name: "이메일", exact: true });
     const password = page.getByLabel("비밀번호", { exact: true });

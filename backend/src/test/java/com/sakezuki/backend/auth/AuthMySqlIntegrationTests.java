@@ -57,11 +57,18 @@ class AuthMySqlIntegrationTests {
     @Autowired MemberService members;
     @Autowired JwtTokenProvider jwt;
     @Autowired JwtProperties jwtProperties;
+    @Autowired com.sakezuki.backend.identity.IdentityProperties identityPolicy;
     private final ObjectMapper json = new ObjectMapper();
     private Long memberNo;
     private String email;
     private SocialSignupRequestDTO signup() {
-        var dto=new SocialSignupRequestDTO();dto.setTermsVersion("test-v1");dto.setPrivacyVersion("test-v1");return dto;
+        var dto = new SocialSignupRequestDTO();
+        dto.setName("가입 테스트");
+        dto.setTermsVersion("test-v1");
+        dto.setPrivacyVersion("test-v1");
+        dto.setTermsAccepted(true);
+        dto.setPrivacyAccepted(true);
+        return dto;
     }
 
     @BeforeEach void fixture() {
@@ -135,7 +142,7 @@ class AuthMySqlIntegrationTests {
     }
 
     @Test void flywayV4AndActualTablesAreValid() {
-        assertEquals(16, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1", Integer.class));
+        assertEquals(17, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='4' AND success=1", Integer.class));
         assertNotNull(db.queryForList("SELECT token_hash,family_id,used FROM AUTH_REFRESH_TOKEN LIMIT 1"));
     }
@@ -193,20 +200,77 @@ class AuthMySqlIntegrationTests {
     @Test void socialSignupAndExistingIdentityUseRealMapperAndRejectDuplicates() {
         String unique = UUID.randomUUID().toString();
         var identity = new SocialSignupDTO("GOOGLE", unique, unique + "@example.invalid", "소셜테스트");
-        var dto = signup(); dto.setAddress1("테스트 주소"); dto.setPhone("010" + String.format("%08d", Math.abs(unique.hashCode() % 100000000)));
+        var dto = signup();
+        dto.setName("  직접 입력한 이름  ");
         var result = auth.socialSignup(identity, dto);
         assertNotNull(result.getAccessToken());
         var social = members.findSocialAccount("GOOGLE", unique); assertNotNull(social);
         assertNull(members.getLoginData(social.getMemberNo()).getPassword());
         assertTrue(members.getLoginData(social.getMemberNo()).getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_USER")));
+        long no = social.getMemberNo();
+        var member = members.getLoginData(no);
+        assertEquals("직접 입력한 이름", member.getName());
+        assertEquals("ACTIVE", member.getStatus());
+        assertNull(member.getAddress1());
+        assertNull(member.getAddress2());
+        assertNull(member.getPhone());
+        assertEquals(1, db.queryForObject("""
+                SELECT COUNT(*) FROM MEMBER_VERIFICATION WHERE member_no=?
+                AND terms_version='test-v1' AND privacy_version='test-v1' AND consented_at_epoch>0
+                AND verified_at_epoch IS NULL AND adult=FALSE
+                """, Integer.class, no));
+        for (String table : List.of("IDENTITY_CLAIM", "IDENTITY_CHALLENGE", "CREDIT_ACCOUNT", "CREDIT_LEDGER"))
+            assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE member_no=?", Integer.class, no));
         assertNotNull(auth.socialLogin(social.getMemberNo()).getAccessToken());
         assertThrows(ResponseStatusException.class, () -> auth.socialSignup(identity, dto));
         var sameEmail = new SocialSignupDTO("GOOGLE", "other-" + unique, email, "소셜테스트");
         assertThrows(ResponseStatusException.class, () -> auth.socialSignup(sameEmail, dto));
     }
 
+    @Test void socialSignupStoresOnlyNormalizedUnverifiedPhoneWhenProvided() {
+        String id = UUID.randomUUID().toString();
+        String number = "010" + String.format("%08d", Math.abs(id.hashCode() % 100000000));
+        var dto = signup();
+        dto.setPhone(number.substring(0, 3) + "-" + number.substring(3, 7) + "-" + number.substring(7));
+        auth.socialSignup(new SocialSignupDTO("GOOGLE", id, id + "@example.invalid", "Google 이름"), dto);
+        long no = members.findSocialAccount("GOOGLE", id).getMemberNo();
+        assertEquals(number, members.getLoginData(no).getPhone());
+        assertNull(db.queryForObject("SELECT phone_verified_at FROM MEMBER WHERE no=?", java.sql.Timestamp.class, no));
+    }
+
+    @Test void rejectsInvalidNamePhoneMissingConsentAndUnconfiguredPolicyBeforeWrites() {
+        String id = UUID.randomUUID().toString();
+        var identity = new SocialSignupDTO("GOOGLE", id, id + "@example.invalid", "Google 이름");
+        var dto = signup();
+        dto.setName(" ");
+        assertThrows(IllegalArgumentException.class, () -> auth.socialSignup(identity, dto));
+        dto.setName("테스트");
+        dto.setPhone("010-invalid");
+        assertThrows(IllegalArgumentException.class, () -> auth.socialSignup(identity, dto));
+        dto.setPhone(null);
+        dto.setTermsAccepted(false);
+        assertThrows(IllegalArgumentException.class, () -> auth.socialSignup(identity, dto));
+        dto.setTermsAccepted(true);
+        dto.setPrivacyAccepted(false);
+        assertThrows(IllegalArgumentException.class, () -> auth.socialSignup(identity, dto));
+        dto.setPrivacyAccepted(true);
+        dto.setPrivacyVersion("old");
+        assertThrows(IllegalArgumentException.class, () -> auth.socialSignup(identity, dto));
+        dto.setPrivacyVersion("test-v1");
+        String previous = identityPolicy.getTermsUrl();
+        try {
+            identityPolicy.setTermsUrl("");
+            var unavailable = assertThrows(ResponseStatusException.class, () -> auth.socialSignup(identity, dto));
+            assertEquals(503, unavailable.getStatusCode().value());
+        } finally {
+            identityPolicy.setTermsUrl(previous);
+        }
+        assertNull(members.findSocialAccount("GOOGLE", id));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM MEMBER WHERE email=?", Integer.class, identity.getEmail()));
+    }
+
     @Test void socialSignupRollsBackMemberAndAuthorityWhenPhoneCollides() {
-        var dto = signup(); dto.setAddress1("테스트 주소"); dto.setPhone(String.format("%011d", Math.abs(UUID.randomUUID().getLeastSignificantBits() % 100000000000L)));
+        var dto = signup(); dto.setPhone(String.format("%011d", Math.abs(UUID.randomUUID().getLeastSignificantBits() % 100000000000L)));
         db.update("UPDATE MEMBER SET phone=? WHERE no=?", dto.getPhone(), memberNo);
         String candidate = UUID.randomUUID() + "@example.invalid";
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
@@ -217,8 +281,7 @@ class AuthMySqlIntegrationTests {
     @Test void concurrentSocialSignupCreatesOnlyOneCompleteMember() throws Exception {
         String id = UUID.randomUUID().toString();
         var info = new SocialSignupDTO("GOOGLE", id, id + "@example.invalid", "Concurrent signup");
-        var details = signup(); details.setAddress1("Test address");
-        details.setPhone(String.format("%011d", Math.abs(UUID.randomUUID().getLeastSignificantBits() % 100000000000L)));
+        var details = signup();
         var gate = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {
             Callable<Boolean> signup = () -> {

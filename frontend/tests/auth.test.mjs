@@ -172,7 +172,7 @@ test("social signup bootstrap preserves the pending server session", async () =>
     const { auth, calls } = setup("/signup/social");
     await auth.bootstrap();
     assert.equal(calls.length,0);
-    await auth.socialSignup({ address1: "fixture" });
+    await auth.socialSignup({ name: "fixture", termsVersion: "v1", privacyVersion: "v1", termsAccepted: true, privacyAccepted: true });
     assert.equal(auth.authStore.snapshot().member.memberNo,1);
     assert.equal(calls.filter(([method,url]) => method==="post" && url==="/social/signup").length,1);
 });
