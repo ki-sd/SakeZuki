@@ -2,12 +2,14 @@
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from catalog_image_pilot_run import assert_no_operating_worker, assert_no_pilot_ui
-from manage_catalog_image_operating import Operating, exports, locked, pressured, write_json
+from manage_catalog_image_operating import Operating, exports, locked, pressured, stream_worker, write_json
 
 
 class OperatingTest(unittest.TestCase):
@@ -63,8 +65,52 @@ class OperatingTest(unittest.TestCase):
                 self.assertIn("bash ./gradlew --no-daemon", shell_command)
                 self.assertTrue((state / "build.json").is_file())
 
+    def test_object_events_are_retained_and_reflected_in_manifest(self):
+        run_id = "30000000-0000-0000-0000-000000000000"
+        meta = {"id": run_id, "size": 3}
+        sha = "a" * 64
+        objects = []
+        events = []
+        expected = {}
+        for sake_no, outcomes in enumerate(
+            (("CREATED", "REUSED"), ("REUSED", "CREATED"), ("UNKNOWN", "UNKNOWN")), start=1
+        ):
+            asset_id = f"40000000-0000-0000-0000-{sake_no:012d}"
+            key = f"asset/{asset_id}/image-v1/{sha}.jpg"
+            for (area, event_area), outcome in zip(
+                (("STAGING", "STAGING"), ("DELIVERY", "PRIVATE_DELIVERY")), outcomes
+            ):
+                objects.append({
+                    "sake_no": sake_no, "state": "SUCCEEDED", "storage_area": area,
+                    "asset_id": asset_id, "object_key": key, "transform_version": "image-v1",
+                    "transformed_mime": "image/jpeg", "transformed_bytes": 512,
+                    "transformed_sha256": sha, "storage_state": "VERIFIED", "stored_bytes": 512,
+                    "stored_sha256": sha, "verified_at": "2026-12-02T00:00:00Z",
+                })
+                expected[(sake_no, area)] = outcome
+                if outcome != "UNKNOWN":
+                    events.append(f"pilot-object {run_id} {sake_no} {event_area} {key} {outcome}")
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            operator = Operating(state, False)
+            payload = "\n".join([*events, "unrecognized worker output"])
+            command = [sys.executable, "-c", "import sys; sys.stdin.read(); sys.stdout.write(sys.argv[1])", payload]
+            with patch("manage_catalog_image_operating.monitor"):
+                self.assertEqual(stream_worker(operator, command, {}, meta), 0)
+            with self.subTest("filtered progress log"):
+                self.assertEqual((state / "progress.log").read_text().splitlines(), events)
+
+            with patch.object(operator, "registered", return_value={"objects": objects}):
+                operator.report(meta)
+            manifest = json.loads((state / "operating-manifest.json").read_text())
+            self.assertEqual(manifest["verified"], 3)
+            self.assertEqual(
+                {(row["sake_no"], row["storage_area"]): row["created"] for row in manifest["objects"]},
+                expected,
+            )
+
     def test_shell_values_are_literal(self):
-        import subprocess
         value = "synthetic ' quote $(exit 88)"
         child = subprocess.run(["bash", "-ec", 'source /dev/stdin; printf %s "$TEST"'],
                                env={"PATH": os.environ["PATH"]}, input=exports({"TEST": value}),

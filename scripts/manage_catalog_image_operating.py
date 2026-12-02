@@ -346,7 +346,7 @@ def stream_worker(operator, command, env, meta):
                     line = raw.strip()
                     if re.fullmatch(r"(?:worker-(?:start|idle) \d+ \d+|origin-start -?\d+|"
                                     r"pilot-attempt [a-f0-9-]{36}(?: \d+){6}|"
-                                    r"pilot-object [a-f0-9-]{36} \d+ (?:SOPERATING_WORKERING|PRIVATE_DELIVERY) "
+                                    r"pilot-object [a-f0-9-]{36} \d+ (?:STAGING|PRIVATE_DELIVERY) "
                                     r"asset/[a-f0-9-]{36}/image-v\d+/[a-f0-9]{64}\.(?:png|jpg) (?:CREATED|REUSED)|"
                                     r"worker-stop [A-Za-z0-9_,]*|catalog_image_execution_failed:[A-Za-z0-9_]+)", line):
                         print(line, file=log)

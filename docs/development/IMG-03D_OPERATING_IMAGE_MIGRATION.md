@@ -46,3 +46,11 @@ oper run
 - 저장소 루트의 `python3 scripts/test_auth_integration.py`에서 V16 격리 MySQL로 전용 읽기 역할, 4,037건 CLI 승인·큐, 서로 다른 lease 및 모의 R2 겹침을 검증한다. 기존 525건 복구 경로는 첫 JVM을 200건 커밋 후 강제 종료해 새 JVM에서 완료하며, 기존 검증 객체의 재사용을 확인한다.
 - `python3 scripts/test_catalog_image_operating.py`, `python3 scripts/test_catalog_image_pilot_run.py`, `python3 scripts/test_catalog_image_pilot_ui.py`로 실행 잠금, 고아 작업 컨테이너 차단, OCI 자원 판정, 계측 파일과 이미지 증거 생성의 회귀를 검사한다.
 - 합성 MySQL에서 운영과 같은 논리 덤프 옵션, SHA 및 별도 인스턴스로의 카탈로그·크레딧·이미지 복원을 검증했다. 실제 운영 데이터의 덤프 및 복구 리허설은 운영 선행 조건으로 남는다.
+
+## PR #33 독립 QA 후속
+
+Antigravity Hydrogen은 `1856088841a76f98b805ae6828436e6533389d4f`를 독립 검증해 PASS로 판정했다. P0/P1은 0건, P2는 1건이었다. 독립 Python 오프라인 테스트는 15/15 통과했다. 독립 환경 제약으로 Gradle과 MySQL 통합 테스트는 미실행이었다. [동일 SHA의 기존 GitHub Actions 성공 기록](https://github.com/ki-sd/SakeZuki/actions/runs/46818275376)
+
+P2는 `stream_worker()`의 정규식 오타로 STAGING 이벤트가 `progress.log`에서 누락되고, 매니페스트의 생성 관측값이 `UNKNOWN`으로 남는 결함이었다. 영향 범위는 이벤트 기록과 매니페스트의 관측값이었다. 필터를 수정했고, 합성 Worker 출력과 검증된 원장 표본에서 STAGING 및 PRIVATE_DELIVERY의 `CREATED`·`REUSED`가 로그 및 매니페스트에 반영되는지, 관측 증거가 없는 객체는 `UNKNOWN`으로 유지되는지 확인했다. 회귀 명령은 `python3 -B scripts/test_catalog_image_operating.py`다.
+
+수정 후 운영·파일럿 Python 테스트는 16/16, 하네스 정리·운영 제어를 포함한 CI의 관련 오프라인 Python 테스트는 21/21 통과했다. 실제 운영 DB·R2·원본에는 접속하지 않았다.
