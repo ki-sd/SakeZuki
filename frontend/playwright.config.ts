@@ -5,7 +5,7 @@ export default defineConfig({
     fullyParallel: false,
     workers: 1,
     timeout: 30000,
-    reporter: "list",
+    reporter: process.env.GITHUB_ACTIONS === "true" ? [["list"], ["github"]] : "list",
     use: {
         baseURL: process.env.AUTH_TEST_BASE_URL ?? "http://localhost:3000",
         trace: "off", // Authentication responses and cookies must not be written to a trace archive.
