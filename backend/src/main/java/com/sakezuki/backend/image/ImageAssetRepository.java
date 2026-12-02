@@ -24,7 +24,8 @@ class ImageAssetRepository {
     record Asset(String source, String evidence, ImageTransform.Info original,
                  ImageTransform.Info transformed, String version) {}
     record Stored(long id, String key, String version, String state, long attempt) {}
-    record PublicImage(long linkId, long objectId, long generation, String objectKey, ImageTransform.Info media) {}
+    record PublicImage(long linkId, long objectId, long generation, ImageStores.Area area,
+                       String objectKey, ImageTransform.Info media) {}
 
     void ensureAsset(UUID id, Asset asset) {
         var original = asset.original();
@@ -145,9 +146,14 @@ class ImageAssetRepository {
 
     Optional<PublicImage> publicImage(long sakeNo, UUID id) {
         return sql.sql("""
-                SELECT link_id, object_id, attempt, object_key, mime, byte_length, width, height, sha256
-                FROM PUBLIC_SAKE_IMAGE WHERE active_primary_sake = ? AND asset_id = ?
+                SELECT p.link_id, p.object_id, p.attempt, p.object_key, p.mime, p.byte_length, p.width, p.height, p.sha256,
+                       j.asset_id IS NOT NULL AS from_migration
+                FROM PUBLIC_SAKE_IMAGE p
+                LEFT JOIN CATALOG_IMAGE_JOB j ON j.asset_id=p.asset_id
+                WHERE p.active_primary_sake = ? AND p.asset_id = ?
+                  AND (j.asset_id IS NULL OR (j.state='SUCCEEDED' AND j.sake_no=p.sake_no AND j.delivery_id=p.object_id))
                 """).params(sakeNo, id.toString()).query((rs, row) -> new PublicImage(rs.getLong("link_id"), rs.getLong("object_id"), rs.getLong("attempt"),
+                rs.getBoolean("from_migration") ? ImageStores.Area.PRIVATE_DELIVERY : ImageStores.Area.DELIVERY,
                 rs.getString("object_key"), new ImageTransform.Info(rs.getString("mime"), rs.getInt("byte_length"),
                 rs.getInt("width"), rs.getInt("height"), rs.getString("sha256")))).optional();
     }
@@ -171,7 +177,7 @@ class ImageAssetRepository {
                   AND NOT EXISTS (SELECT 1 FROM IMAGE_RIGHTS_EVENT h WHERE h.asset_id=a.id
                                   AND h.decision IN ('DENIED','REVOKED'))
                 """).params(sakeNo, id.toString(), owner).query((rs, row) -> new PublicImage(rs.getLong(1), rs.getLong(2),
-                rs.getLong(3), rs.getString(4), media(rs, "transformed_"))).optional();
+                rs.getLong(3), ImageStores.Area.PRIVATE_DELIVERY, rs.getString(4), media(rs, "transformed_"))).optional();
     }
 
     private static ImageTransform.Info media(ResultSet rs, String prefix) throws SQLException {
