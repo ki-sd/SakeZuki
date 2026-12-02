@@ -201,7 +201,9 @@ def main():
         subprocess.run(compose + ["exec", "-T", "mysql-auth-test", "sh", "-c",
                                   'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root'], env=env, cwd=ROOT,
                        input="CREATE DATABASE IF NOT EXISTS sakezuki_catalog_it;\n"
-                             "GRANT ALL ON sakezuki_catalog_it.* TO 'auth_it'@'%';\n",
+                             "GRANT ALL ON sakezuki_catalog_it.* TO 'auth_it'@'%';\n"
+                             "CREATE DATABASE IF NOT EXISTS sakezuki_owner_it;\n"
+                             "GRANT ALL ON sakezuki_owner_it.* TO 'auth_it'@'%';\n",
                        text=True, check=True)
         catalog_role_sql(compose, env, "bootstrap")
         # 저장소 wrapper의 실행 비트와 관계없이 Linux에서도 동일한 검증을 실행한다.
