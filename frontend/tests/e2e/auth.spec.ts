@@ -117,14 +117,21 @@ test("public legal drafts are available while signup policy is disabled", async 
 test("email signup automatically signs in with ten credits", async ({ page }) => {
     await page.goto("/login");
     await page.getByRole("link", { name: "일반 회원가입" }).click();
-    await page.getByRole("textbox", { name: "이메일", exact: true })
-        .fill(`e2e-signup-${crypto.randomUUID()}@example.invalid`);
+    await expect(page).toHaveURL(/\/signup$/);
+    const email = page.getByRole("textbox", { name: "이메일", exact: true });
+    const address = `e2e-signup-${crypto.randomUUID()}@example.invalid`;
+    await email.fill(address);
+    await expect(email).toHaveValue(address);
     await page.getByRole("textbox", { name: "이름", exact: true }).fill("브라우저 가입");
     await page.getByLabel("비밀번호", { exact: true }).fill("browser-signup-password");
     await page.getByLabel("비밀번호 확인", { exact: true }).fill("browser-signup-password");
     await expect(page.getByRole("button", { name: "가입 완료" })).toBeDisabled();
     for (const box of await page.getByRole("checkbox").all()) await box.check();
+    await expect(email).toHaveValue(address);
+    const registration = page.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/signup"
+        && response.request().method() === "POST");
     await page.getByRole("button", { name: "가입 완료" }).click();
+    expect((await registration).status()).toBe(200);
 
     await expect(page).toHaveURL(/\/account$/);
     await expect(page.getByText("브라우저 가입", { exact: true })).toBeVisible();
