@@ -88,6 +88,13 @@ public class AuthE2eServer {
         var sakeNos=db.queryForList("SELECT no FROM SAKE ORDER BY no LIMIT 3",Long.class);
         String food="E2E pairing "+java.util.UUID.randomUUID();
         for(Long sake:sakeNos)db.update("INSERT INTO RECOMMEND_SAKE(food,sake_no,reason) VALUES(?,?,?)",food,sake,"E2E 당시 추천 이유");
+        for (long sake : new long[]{4, 3, 5}) {
+            db.update("INSERT INTO RECOMMEND_SAKE(food,sake_no,reason) VALUES(?,?,?)",
+                    "격리 비교 생선구이", sake, "비교용 사케 추천 이유");
+        }
+        for (String dish : java.util.List.of("고등어 소금구이", "버섯구이", "두부구이")) {
+            db.update("INSERT INTO RECOMMEND_FOOD(sake_no,name,reason) VALUES(?,?,?)", 4L, dish, "비교용 음식 추천 이유");
+        }
         for (String submission : java.util.List.of("e2e00000-0000-4000-8000-000000000001","e2e00000-0000-4000-8000-000000000003")) {
             db.update("""
                     INSERT INTO CATALOG_SUBMISSION(id,owner_no,status,version,creation_key,payload_hash)

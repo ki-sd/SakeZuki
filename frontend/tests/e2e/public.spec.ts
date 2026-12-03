@@ -4,14 +4,13 @@ import { randomUUID } from "node:crypto";
 test("public search home and both editorial pairing directions work without paid requests", async ({ page }) => {
     const paid: string[] = [];
     const privateImages: string[] = [];
-    const publicImage = "/api/images/sakes/4/d7593b60-e309-48f0-9344-48ad18ad4f52";
-    await page.route(`**${publicImage}`, route => route.fulfill({
-        path: "public/images/sake-placeholder.png", contentType: "image/png",
-    }));
-    await page.route("**/api/sake/4", route => route.fulfill({ json: { imageUrl: publicImage } }));
-    await page.route("**/api/sake/5", route => route.fulfill({
-        json: { imageUrl: "/api/user/catalog-images/5/d7593b60-e309-48f0-9344-48ad18ad4f52" },
-    }));
+    await page.route("**/api/sake/5", async route => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: {
+            ...await response.json(),
+            imageUrl: "/api/user/catalog-images/5/d7593b60-e309-48f0-9344-48ad18ad4f52",
+        } });
+    });
     page.on("request", request => {
         const path = new URL(request.url()).pathname;
         if (path.startsWith("/api/recommend/")) paid.push(request.url());
@@ -25,11 +24,14 @@ test("public search home and both editorial pairing directions work without paid
     await page.keyboard.press("Enter");
     await expect(page.locator("main")).toHaveAttribute("id", "main-content");
     await expect(page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "사케 목록" })).toHaveAttribute("href", "/");
-    const examplesLink = page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "추천 예시" });
+    const menu = page.getByRole("navigation", { name: "주 메뉴" });
+    await expect(menu.locator('a[href="/examples"]')).toHaveCount(0);
+    await menu.getByRole("link", { name: "페어링" }).click();
+    const examplesLink = page.locator("main").getByRole("link", { name: "추천 예시", exact: true });
     const privateImageDetail = page.waitForResponse(response => new URL(response.url()).pathname === "/api/sake/5");
     await examplesLink.click();
     await expect(page).toHaveURL("/examples");
-    await expect(examplesLink).toHaveAttribute("aria-current", "page");
+    await expect(menu.locator('a[href="/examples"]')).toHaveCount(0);
     expect((await privateImageDetail).ok()).toBe(true);
     await expect(page.getByText("실제 사케 정보를 바탕으로 직접 작성한 예시입니다. 로그인 없이 무료로 볼 수 있습니다.", { exact: true })).toBeVisible();
     const examples = await (await page.request.get("/api/examples/recommendations")).json();
@@ -39,7 +41,7 @@ test("public search home and both editorial pairing directions work without paid
         await page.getByRole("button", { name: example.title, exact: true }).click();
         await expect(page.getByRole("button", { name: example.title, exact: true })).toHaveAttribute("aria-pressed", "true");
         await expect(page.getByText(/로그인 없이 무료로 볼 수 있습니다/)).toBeVisible();
-        const items = example.selectedSake ? [example.selectedSake, ...example.foods] : example.sakes;
+        const items = example.selectedSake ? example.foods : example.sakes;
         for (const item of items) await expect(page.getByText(item.reason, { exact: true })).toBeVisible();
         if (example.slug === "grilled-fish" || example.slug === "junmai-food") {
             const image = page.getByRole("img", { name: "나오자네 특별 준마이", exact: true });

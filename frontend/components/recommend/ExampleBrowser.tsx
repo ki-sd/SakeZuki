@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { getExampleImage, getExamples } from "@/app/api/examples";
+import { getExamples } from "@/app/api/examples";
 import PairingResult from "./PairingResult";
-import type { PairingProduct, PublicExample } from "@/types/pairing";
+import { getSakeDetail } from "@/app/api/sake";
+import { catalogProduct, type CatalogProduct, type PublicExample } from "@/types/pairing";
 
 export default function ExampleBrowser() {
     const query = useQuery({ queryKey: ["public-pairing-examples"], queryFn: getExamples, retry: false, staleTime: 300000 });
@@ -27,20 +28,32 @@ export default function ExampleBrowser() {
 function ExampleResult({ example }: { example: PublicExample }) {
     const products = example.selectedSake ? [example.selectedSake, ...example.sakes] : example.sakes;
     const ids = [...new Set(products.map(product => product.no))];
-    const images = useQueries({
+    const details = useQueries({
         queries: ids.map(no => ({
-            queryKey: ["public-example-image", no],
-            queryFn: () => getExampleImage(no),
+            queryKey: ["public-example-sake", no],
+            queryFn: ({ signal }) => getSakeDetail(no, { signal }),
             retry: false,
             staleTime: 300000,
         })),
     });
-    const withImage = (product: PairingProduct) => ({
-        ...product, imageUrl: images[ids.indexOf(product.no)]?.data ?? null,
-    });
+    const publicProduct = (product: CatalogProduct) => {
+        const detail = details[ids.indexOf(product.no)]?.data;
+        if (!detail) return { ...product, imageUrl: null };
+        const catalog = catalogProduct(detail);
+        const image = catalog.imageUrl?.match(/^\/api\/images\/sakes\/([1-9][0-9]*)\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+        return { ...catalog, imageUrl: image?.[1] === String(product.no) ? image[0] : null };
+    };
+    const selectedSake = example.selectedSake ? publicProduct(example.selectedSake) : null;
+
     return <PairingResult result={{
         ...example,
-        sakes: example.sakes.map(withImage),
-        selectedSake: example.selectedSake ? withImage(example.selectedSake) : null,
+        inputLabel: selectedSake?.nameKo || selectedSake?.nameJa || example.inputLabel,
+        sakes: example.sakes.map(sake => ({
+            ...publicProduct(sake),
+            // 음식 → 사케 결과 DTO에는 일본주도가 없다.
+            sakeMeterValue: undefined,
+            reason: sake.reason,
+        })),
+        selectedSake,
     }} />;
 }
