@@ -10,6 +10,7 @@ SakeZuki는 사케 탐색과 음식 페어링 서비스다. backend는 Java 21, 
 ## 개발과 검증
 - [설정·명령](docs/development/CLOUD_SETUP.md)을 따른다. Linux에서 backend와 tools는 각 디렉터리에서 `bash ./gradlew test`, Windows는 `.\gradlew.bat test`. frontend에서 `npm ci`, `npm run dev`, `npm run test:auth`, `npx tsc --noEmit`, `npm run lint`, `npm run build`.
 - frontend 변경 시 [frontend/AGENTS.md](frontend/AGENTS.md)를 따른다. 통합·브라우저·컨테이너는 [기존 CI](.github/workflows/verify.yml)의 격리 스크립트를 사용한다. 데이터 도구 실행 전 대상 DB와 외부 요청 유무를 확인한다.
+- UI 변경 전 [DESIGN.md](DESIGN.md)를 읽고 [Impeccable 실행 안내](docs/development/IMPECCABLE.md)에 따라 작업 대상의 맥락을 확인한다. 구현 후 검출 결과와 Chromium 화면 검수 결과를 각각 기록한다.
 - 한 작업에 주 개발 에이전트 한 명을 둔다. 동일 브랜치에 동시 push하지 않는다. 공통 설정·DTO·인증·크레딧·lockfile·Flyway 버전은 작업 범위를 먼저 조율한다.
 - diff와 비밀정보를 검토하고 관련 테스트를 실행한 뒤 커밋·push하고 PR을 생성 또는 갱신한다. PR의 base/head와 검사 대상 SHA를 확인한다. 이전 SHA의 결과를 최신 결과처럼 보고하지 않는다. [리뷰·독립 QA](docs/qa/README.md)를 참고한다.
 
