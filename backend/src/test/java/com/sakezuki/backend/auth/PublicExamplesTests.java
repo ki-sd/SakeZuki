@@ -57,9 +57,17 @@ class PublicExamplesTests {
         assertEquals(2,examples.stream().filter(e->e.kind().equals("SAKE")).count());
         assertEquals(2,examples.stream().filter(e->e.kind().equals("FOOD")).count());
         for(var example:examples) {
-            assertEquals("EDITORIAL_SAMPLE",example.sourceType());assertTrue(example.sourceNote().contains("실제 AI 생성 결과가 아닌"));
-            var products=new ArrayList<>(example.sakes());if(example.selectedSake()!=null)products.add(example.selectedSake());
+            assertEquals("EDITORIAL_SAMPLE",example.sourceType());assertTrue(example.sourceNote().contains("직접 작성한 예시"));
+            var products=new ArrayList<>(example.sakes());
+            if(example.selectedSake()!=null) {
+                products.add(example.selectedSake());
+                assertEquals(3,example.foods().size());
+                assertTrue(example.foods().stream().allMatch(food -> !food.reason().isBlank()));
+            } else {
+                assertEquals(3,products.size());
+            }
             for(var product:products) {
+                assertFalse(product.reason().isBlank());
                 var row=java.util.regex.Pattern.compile("\\("+product.no()+",[0-9]+,[0-9]+,(?:NULL|[0-9]+),'"+java.util.regex.Pattern.quote(product.nameJa())+"','[^']*','"+java.util.regex.Pattern.quote(product.nameKo())+"'");
                 assertTrue(row.matcher(seed).find(),"Product must match seed row: "+product.no());
             }

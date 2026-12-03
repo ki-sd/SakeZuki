@@ -30,8 +30,7 @@ export default function Header (){
                     <img src={"/images/logo.png"} alt={"SakeZuki"} className={"h-10 w-auto object-contain sm:h-11"}/>
                 </Link>
 
-                <nav aria-label={"주 메뉴"} className={"flex w-full flex-wrap items-center gap-x-5 gap-y-3 pb-2 text-sm font-medium sm:w-auto sm:gap-x-6 sm:pb-0"}>
-                    <Link href="/examples" aria-current={pathname === "/examples" ? "page" : undefined} className="py-2 text-stone-600 underline-offset-4 hover:underline">추천 예시</Link>
+                <nav aria-label={"주 메뉴"} className={"flex w-full flex-wrap items-center gap-x-3 gap-y-3 pb-2 text-sm font-medium sm:w-auto sm:gap-x-6 sm:pb-0"}>
                     <Link href="/" aria-current={catalogActive ? "page" : undefined}
                           className={`flex h-full items-center border-b-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-700 ${catalogActive ? "border-stone-800 text-stone-900" : "border-transparent text-stone-500 hover:text-stone-900"}`}>
                         사케 목록
@@ -39,6 +38,10 @@ export default function Header (){
                     <Link href={"/recommend"} aria-current={pathname.startsWith("/recommend") ? "page" : undefined}
                           className={`flex h-full items-center border-b-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-700 ${pathname.startsWith("/recommend") ? "border-stone-800 text-stone-900" : "border-transparent text-stone-500 hover:text-stone-900"}`}>
                         페어링
+                    </Link>
+                    <Link href="/examples" aria-current={pathname === "/examples" ? "page" : undefined}
+                          className={`flex h-full items-center border-b-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-700 ${pathname === "/examples" ? "border-stone-800 text-stone-900" : "border-transparent text-stone-500 hover:text-stone-900"}`}>
+                        추천 예시
                     </Link>
                     {status === "loading" ? <span className="text-xs text-stone-500" role="status">확인 중…</span> : member ? <>
                         <Link href="/account" className="text-stone-600 hover:text-stone-900">{member.roles.includes("ROLE_ADMIN") ? "관리자 계정" : "마이페이지"}</Link>
