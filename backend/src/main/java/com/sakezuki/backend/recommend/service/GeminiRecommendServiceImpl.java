@@ -13,6 +13,18 @@ import java.util.List;
 public class GeminiRecommendServiceImpl implements GeminiRecommendService {
     private final ChatClient.Builder builder;
 
+    private static final String REASON_WRITING_GUIDE = """
+        [사용자에게 보여줄 추천 이유]
+        - reason은 한국어 1~3문장으로 쓴다. 음식의 조리법, 소스, 간, 지방감, 질감 중 실제로 중요한 부분을
+          제공된 제품 특성과 연결해 왜 함께 먹기 좋은지 설명한다.
+        - 정미보합, 특정명칭, 일본주도 같은 숫자나 분류 하나만으로 제품 고유의 향, 맛, 적정 음용 온도를
+          단정하지 않는다. 제품 설명이 없으면 확인 가능한 정보와 음식의 특성을 중심으로 제안한다.
+        - 직접 시음한 것처럼 쓰지 않는다. 탐색할 후보라는 말, 막연한 호평, 취향에 따라 다르다는
+          상투적인 단서, 데이터베이스나 AI가 어떻게 선택했는지에 대한 설명은 넣지 않는다.
+        - 같은 문장 틀과 표현을 반복하지 않는다. 필요한 경우 먹는 방법을 한 가지 구체적으로 제안한다.
+        """;
+
+
     @Override
     public List<RecommendedFoodResponse> recommendFood(SakeDetailResponse sake) {
         // 실제 SAKE 상세값을 프롬프트에 넣고, 없는 필드는 정보없음으로 표시해 추측을 줄인다.
@@ -68,7 +80,7 @@ public class GeminiRecommendServiceImpl implements GeminiRecommendService {
                         ? sake.getBrewery().getNameJa():"정보없음",
                 sake.getBrewery()!=null && sake.getBrewery().getPrefecture()!=null
                         ? sake.getBrewery().getPrefecture():"정보없음"
-        );
+        ) + REASON_WRITING_GUIDE;
 
         // 구조화 출력으로 DTO 형태를 요청하더라도 필드가 비거나 개수가 틀릴 수 있어 뒤에서 다시 검증한다.
         AiFoodRecommendResponse response=builder.build()
@@ -243,7 +255,7 @@ public class GeminiRecommendServiceImpl implements GeminiRecommendService {
                 condition.getPolishingRatioMax(),
                 condition.getReason(),
                 candidateText
-        );
+        ) + REASON_WRITING_GUIDE;
 
         SakeRerankResponse response=builder.build()
                 .prompt()

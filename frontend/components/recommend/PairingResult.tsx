@@ -7,7 +7,14 @@ export default function PairingResult({ result }: { result: PairingView }) {
     // 공개 편집 예시와 개인 스냅샷은 표시만 공유한다. 이 컴포넌트에는 조회·과금 동작을 넣지 않는다.
     return <section aria-label="추천 결과" className="space-y-5">
         <h2 className="break-words text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">{result.inputLabel}</h2>
-        {result.selectedSake && <div className="ui-panel space-y-3 p-5"><Link className="inline-block text-sm underline underline-offset-4" href={`/sake/${result.selectedSake.no}`}>선택한 사케 자세히 보기</Link><ProductFacts product={result.selectedSake} /></div>}
+        {result.selectedSake && <div className="ui-panel space-y-3 p-5">
+            {result.selectedSake.reason && <div className="flex items-center gap-4">
+                <div className="relative h-24 w-16 shrink-0 rounded bg-stone-50"><SakeImage src={result.selectedSake.imageUrl ?? null} alt={result.selectedSake.nameKo || result.selectedSake.nameJa} /></div>
+                <p className="min-w-0 break-words text-sm leading-7 text-stone-600">{result.selectedSake.reason}</p>
+            </div>}
+            <Link className="inline-block text-sm underline underline-offset-4" href={`/sake/${result.selectedSake.no}`}>선택한 사케 자세히 보기</Link>
+            <ProductFacts product={result.selectedSake} />
+        </div>}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {result.sakes.map(sake => <article key={sake.no} className="ui-panel min-w-0 overflow-hidden">
                 <div className="relative h-44 bg-stone-50 p-4"><SakeImage src={sake.imageUrl ?? null} alt={sake.nameKo || sake.nameJa} /></div>
