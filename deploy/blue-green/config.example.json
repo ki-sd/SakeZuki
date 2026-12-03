@@ -1,0 +1,13 @@
+{
+  "host": "your-existing-domain.example",
+  "network": "sakezuki_default",
+  "nginx": "sakezuki-nginx",
+  "project_prefix": "sakezuki-release",
+  "backend_env": "/etc/sakezuki/backend.env",
+  "image_prefix": "ghcr.io/ki-sd/sakezuki",
+  "min_memory_mib": 1900,
+  "min_disk_mib": 4096,
+  "drain_seconds": 30,
+  "https_port": 443,
+  "platform": "arm64"
+}

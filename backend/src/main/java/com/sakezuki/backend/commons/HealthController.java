@@ -1,6 +1,8 @@
 package com.sakezuki.backend.commons;
 
 import lombok.RequiredArgsConstructor;
+import com.sakezuki.backend.config.SharedSchema;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -9,10 +11,12 @@ import java.util.Map;
 @RestController @RequiredArgsConstructor
 public class HealthController {
     private final JdbcTemplate database;
+    private final ObjectProvider<SharedSchema> sharedSchema;
     @GetMapping("/api/health/ready")
     public ResponseEntity<?> ready() {
         try {
             database.queryForObject("SELECT 1", Integer.class);
+            sharedSchema.ifAvailable(SharedSchema::verify);
             return ResponseEntity.ok().header("Cache-Control", "no-store").body(Map.of("status", "UP"));
         } catch (RuntimeException error) {
             return ResponseEntity.status(503).header("Cache-Control", "no-store").body(Map.of("status", "DOWN"));

@@ -1,0 +1,6 @@
+services:
+  nginx:
+    depends_on: !reset {}
+    volumes:
+      - ${SAKEZUKI_PROXY_DIR:?}:/etc/nginx/blue-green:ro
+      - ${SAKEZUKI_PROXY_TEMPLATE:?}:/etc/nginx/templates/default.conf.template:ro

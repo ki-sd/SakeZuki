@@ -3,6 +3,8 @@ package com.sakezuki.backend.config;
 import com.sakezuki.backend.auth.AuthProperties;
 import com.sakezuki.backend.security.oauth.CustomOidcUserService;
 import com.sakezuki.backend.security.oauth.OAuth2LoginSuccessHandler;
+import com.sakezuki.backend.security.oauth.SharedOAuthRequests;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -35,19 +37,24 @@ public class SecurityConfig {
     @Bean
     @Order(1)
     public SecurityFilterChain oauthChain(HttpSecurity http, CustomOidcUserService users,
-                                          OAuth2LoginSuccessHandler success, AuthProperties properties) throws Exception {
+                                          OAuth2LoginSuccessHandler success, AuthProperties properties,
+                                          ObjectProvider<SharedOAuthRequests> sharedRequests) throws Exception {
         http.securityMatcher("/oauth2/**", "/login/oauth2/**")
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED)
                         .sessionFixation(fixation -> fixation.changeSessionId()))
                 .requestCache(cache -> cache.requestCache(new NullRequestCache()))
-                .oauth2Login(oauth -> oauth.userInfoEndpoint(info -> info.oidcUserService(users))
-                        .successHandler(success)
-                        .failureHandler((request, response, error) -> {
-                            var session = request.getSession(false);
-                            if (session != null) session.invalidate();
-                            response.sendRedirect(properties.getFrontendUrl() + "/login?error=oauth");
-                        }));
+                .oauth2Login(oauth -> {
+                    sharedRequests.ifAvailable(shared -> oauth.authorizationEndpoint(
+                            authorization -> authorization.authorizationRequestRepository(shared)));
+                    oauth.userInfoEndpoint(info -> info.oidcUserService(users))
+                            .successHandler(success)
+                            .failureHandler((request, response, error) -> {
+                                var session = request.getSession(false);
+                                if (session != null) session.invalidate();
+                                response.sendRedirect(properties.getFrontendUrl() + "/login?error=oauth");
+                            });
+                });
         return http.build();
     }
 

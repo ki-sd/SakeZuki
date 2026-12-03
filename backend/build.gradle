@@ -26,6 +26,7 @@ dependencies {
     implementation 'com.sakezuki:image-core:1.0-SNAPSHOT'
     implementation 'com.sakezuki:catalog-identity:1.0-SNAPSHOT'
     implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    implementation 'org.springframework.session:spring-session-jdbc'
     implementation 'org.springframework.boot:spring-boot-starter-web'
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation platform("org.springframework.ai:spring-ai-bom:2.0.1")

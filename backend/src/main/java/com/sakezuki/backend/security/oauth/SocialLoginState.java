@@ -1,5 +1,6 @@
 package com.sakezuki.backend.security.oauth;
 
+import java.io.Serial;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.http.HttpStatus;
@@ -8,6 +9,9 @@ import java.io.Serializable;
 import java.time.Instant;
 
 public record SocialLoginState(SocialSignupDTO signup, Long memberNo, Instant expiresAt) implements Serializable {
+    @Serial
+    private static final long serialVersionUID = 0L;
+
     public static final String KEY = "socialLoginState";
     public static SocialLoginState read(HttpServletRequest request, boolean consume) {
         HttpSession session = request.getSession(false);

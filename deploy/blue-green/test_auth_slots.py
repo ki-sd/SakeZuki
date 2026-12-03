@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Use two real JVMs, an isolated MySQL container and a local fake Google OIDC provider."""
+import base64
+import contextlib
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from apply_shared_schema import DDL, check_or_apply
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, text=True, **kwargs).stdout
+
+
+def b64(value):
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode()
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class Redirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def request(browser, slot, path, *, headers=None, data=None):
+    call = urllib.request.Request(f"http://127.0.0.1:{slot}{path}", headers=headers or {}, data=data)
+    try:
+        response = browser.open(call, timeout=5)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        return response.code, response.headers, response.read()
+
+
+def until_ready(port, process):
+    for _ in range(90):
+        if process.poll() is not None:
+            raise RuntimeError("Backend exited before readiness")
+        try:
+            if request(urllib.request.build_opener(), port, "/api/health/ready")[0] == 200:
+                return
+        except OSError:
+            pass
+        time.sleep(1)
+    raise RuntimeError("Backend readiness deadline")
+
+
+def start_backend(jar, slot, env, log, *, shared):
+    return subprocess.Popen(["java", "-jar", str(jar), "--spring.config.import=",
+                             "--server.address=127.0.0.1", f"--server.port={slot}",
+                             f"--sakezuki.blue-green.enabled={str(shared).lower()}"],
+                            cwd=log.parent, env=env, stdout=log.open("w"), stderr=subprocess.STDOUT)
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def oidc(server_root):
+    key = server_root / "oidc-key.pem"
+    run("openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(key),
+        stderr=subprocess.DEVNULL)
+    modulus = run("openssl", "rsa", "-in", str(key), "-modulus", "-noout", capture_output=True).split("=")[1]
+    public = {"kty": "RSA", "kid": "fixture", "alg": "RS256", "use": "sig",
+              "e": "AQAB", "n": b64(bytes.fromhex(modulus.strip()))}
+    codes = {}
+    exchanges = []
+
+    def claims(nonce):
+        return {"sub": "subject-fixture", "email": "fixture@example.test", "email_verified": True,
+                "name": "OIDC Fixture", "aud": "isolated-client", "iss": issuer, "nonce": nonce,
+                "iat": int(time.time()), "exp": int(time.time()) + 300}
+
+    class Provider(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def send_json(self, data, status=200):
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(data).encode())
+
+        def do_GET(self):
+            if self.path == "/.well-known/openid-configuration":
+                self.send_json({"issuer": issuer, "authorization_endpoint": issuer + "/authorize",
+                                "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/jwks",
+                                "userinfo_endpoint": issuer + "/userinfo",
+                                "response_types_supported": ["code"], "subject_types_supported": ["public"],
+                                "id_token_signing_alg_values_supported": ["RS256"]})
+            elif self.path == "/jwks":
+                self.send_json({"keys": [public]})
+            elif self.path == "/userinfo":
+                self.send_json(claims("unused"))
+            else:
+                self.send_json({}, 404)
+
+        def do_POST(self):
+            data = urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+            code = data.get("code", [""])[0]
+            exchanges.append(code)
+            if self.path != "/token" or code not in codes:
+                self.send_json({"error": "invalid_grant"}, 400)
+                return
+            content = (b64(b'{"typ":"JWT","alg":"RS256","kid":"fixture"}') + "." +
+                       b64(json.dumps(claims(codes.pop(code))).encode()))
+            signature = subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(key)],
+                                       input=content.encode(), capture_output=True, check=True).stdout
+            self.send_json({"access_token": "fixture-access-token", "token_type": "Bearer",
+                            "expires_in": 300, "scope": "openid profile email",
+                            "id_token": content + "." + b64(signature)})
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+    issuer = f"http://127.0.0.1:{server.server_port}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, issuer, codes, exchanges
+
+
+def auth_checks(blue, green, codes, exchanges, issuer):
+    jar = http.cookiejar.CookieJar()
+    browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), Redirects())
+    content_headers = {"Content-Type": "application/json"}
+
+    def csrf(slot):
+        status, _, body = request(browser, slot, "/api/auth/csrf")
+        assert status == 200, status
+        token = json.loads(body)
+        return {**content_headers, token["headerName"]: token["token"]}
+
+    def post(slot, path, headers, document=None):
+        return request(browser, slot, path, headers=headers, data=json.dumps(document or {}).encode())
+
+    credentials = {"email": "member@example.test", "password": "FixturePassword123!"}
+    signup = {**credentials, "name": "Fixture member", "passwordConfirmation": credentials["password"],
+              "termsVersion": "test-v1", "privacyVersion": "test-v1", "termsAccepted": True, "privacyAccepted": True}
+    assert post(green, "/api/auth/signup", content_headers, signup)[0] == 403
+    assert post(green, "/api/auth/signup", csrf(blue), signup)[0] == 200
+    assert post(blue, "/api/auth/logout", csrf(green))[0] == 204
+    status, _, body = post(green, "/api/auth/login", csrf(blue), credentials)
+    assert status == 200, ("cross-slot CSRF/login", status)
+    token = json.loads(body)["accessToken"]
+    authorization = {"Authorization": "Bearer " + token}
+    assert request(browser, blue, "/api/user/me", headers=authorization)[0] == 200
+    assert request(browser, green, "/api/user/me", headers=authorization)[0] == 200
+    first_refresh = next(cookie.value for cookie in jar if cookie.path == "/api/auth")
+    assert post(blue, "/api/auth/refresh", csrf(green))[0] == 200
+    refresh = next(cookie for cookie in jar if cookie.path == "/api/auth")
+    assert refresh.value != first_refresh
+    assert post(green, "/api/auth/logout", csrf(blue))[0] == 204
+    headers = csrf(green)
+    session = next(cookie for cookie in jar if cookie.name == "JSESSIONID")
+    headers["Cookie"] = f"{session.name}={session.value}; {refresh.name}={refresh.value}"
+    assert post(blue, "/api/auth/refresh", headers)[0] == 401
+    assert request(browser, blue, "/api/user/me", headers=authorization)[0] == 200
+    print("PASS: cross-slot CSRF, standard login/JWT, refresh rotation, logout and rejected refresh replay")
+
+    def begin(slot):
+        status, headers, _ = request(browser, slot, "/oauth2/authorization/google")
+        assert status == 302 and headers["Location"].startswith(issuer + "/authorize?"), status
+        return urllib.parse.parse_qs(urllib.parse.urlsplit(headers["Location"]).query)
+
+    def callback(slot, state, code):
+        return request(browser, slot, "/login/oauth2/code/google?" +
+                       urllib.parse.urlencode({"state": state, "code": code}))
+
+    begun = begin(blue)
+    assert callback(green, "forged", "never-exchange")[1]["Location"].endswith("/login?error=oauth")
+    assert not exchanges
+    begun = begin(blue)
+    codes["code-blue-to-green"] = begun["nonce"][0]
+    status, headers, _ = callback(green, begun["state"][0], "code-blue-to-green")
+    assert status == 302 and headers["Location"].endswith("/signup/social"), (status, headers["Location"])
+    assert exchanges == ["code-blue-to-green"]
+    assert request(browser, blue, "/api/auth/social/signup-info")[0] == 200
+    begun = begin(green)
+    codes["code-green-to-blue"] = begun["nonce"][0]
+    assert callback(blue, begun["state"][0], "code-green-to-blue")[1]["Location"].endswith("/signup/social")
+    assert request(browser, green, "/api/auth/social/signup-info")[0] == 200
+    assert callback(green, begun["state"][0], "code-green-to-blue")[1]["Location"].endswith("/login?error=oauth")
+    assert exchanges == ["code-blue-to-green", "code-green-to-blue"], exchanges
+    print("PASS: simulated Google OIDC Blue→Green and Green→Blue, forged state and callback replay rejected")
+
+
+def schema_checks(mysql, limited):
+    def sql(command):
+        return run(*mysql, input=command, capture_output=True).strip()
+
+    def rejected(client, expected, **options):
+        try:
+            check_or_apply(client, **options)
+        except ValueError as failure:
+            assert expected in str(failure), str(failure)
+        else:
+            raise AssertionError("Invalid shared schema was accepted")
+
+    rejected(mysql, "MISSING", verify_only=True)
+    try:
+        check_or_apply(limited)
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError("Installation succeeded without CREATE permission")
+    assert sql("SHOW TABLES;") == ""
+
+    # A prior run created only the first table. Its data must survive the retry.
+    sql(DDL.read_text().split(";", maxsplit=1)[0] + ";")
+    sql("""INSERT INTO SPRING_SESSION VALUES
+        ('fixture-row', 'fixture-session', 1, 1, 600, 9999999999999, 'fixture');""")
+    sql("ALTER TABLE SPRING_SESSION DROP INDEX SPRING_SESSION_IX2;")
+    rejected(mysql, "MISMATCH SPRING_SESSION expected index:SPRING_SESSION_IX2")
+    assert sql("SHOW TABLES;") == "SPRING_SESSION"
+    sql("CREATE INDEX SPRING_SESSION_IX2 ON SPRING_SESSION (EXPIRY_TIME);")
+    check_or_apply(mysql)
+    check_or_apply(mysql)
+    check_or_apply(limited, verify_only=True)
+    assert sql("SELECT PRINCIPAL_NAME FROM SPRING_SESSION;") == "fixture"
+
+    sql("ALTER TABLE SAKEZUKI_GENERATION_BUDGET MODIFY attempts BIGINT NOT NULL;")
+    rejected(mysql, "MISMATCH SAKEZUKI_GENERATION_BUDGET")
+    sql("ALTER TABLE SAKEZUKI_GENERATION_BUDGET MODIFY attempts INT NOT NULL;")
+    sql("ALTER TABLE SPRING_SESSION_ATTRIBUTES DROP FOREIGN KEY SPRING_SESSION_ATTRIBUTES_FK;")
+    rejected(mysql, "MISMATCH SPRING_SESSION_ATTRIBUTES")
+    sql("""ALTER TABLE SPRING_SESSION_ATTRIBUTES ADD CONSTRAINT SPRING_SESSION_ATTRIBUTES_FK
+        FOREIGN KEY (SESSION_PRIMARY_ID) REFERENCES SPRING_SESSION(PRIMARY_ID) ON DELETE CASCADE;""")
+    check_or_apply(mysql, verify_only=True)
+    print("PASS: missing schema, insufficient CREATE, partial recovery, repeat, index/type/FK drift and data preservation")
+
+
+def check_readiness(blue, green, mysql):
+    browser = urllib.request.build_opener()
+    for slot in (blue, green):
+        assert request(browser, slot, "/api/health/ready")[0] == 200
+    change = "ALTER TABLE SAKEZUKI_OAUTH_REQUEST ALTER INDEX SAKEZUKI_OAUTH_EXPIRY"
+    run(*mysql, input=change + " INVISIBLE;")
+    try:
+        for slot in (blue, green):
+            status, _, body = request(browser, slot, "/api/health/ready")
+            assert (status, json.loads(body)) == (503, {"status": "DOWN"})
+    finally:
+        run(*mysql, input=change + " VISIBLE;")
+    for slot in (blue, green):
+        assert request(browser, slot, "/api/health/ready")[0] == 200
+    print("PASS: both slots are unready with index drift and recover after it is repaired")
+
+
+def main():
+    jar, = (ROOT / "backend/build/libs").glob("backend-*.jar")
+    with tempfile.TemporaryDirectory(prefix="sakezuki-bg-auth-", dir=ROOT.parent) as path, contextlib.ExitStack() as cleanup:
+        temp = Path(path)
+        password = secrets.token_hex(20)
+        name = temp.name.replace("_", "-")
+        mysql_env = {**os.environ, "MYSQL_ROOT_PASSWORD": password, "MYSQL_PASSWORD": password,
+                     "MYSQL_DATABASE": "sakezuki_bg_it", "MYSQL_USER": "bg_test"}
+        cleanup.callback(subprocess.run, ("docker", "rm", "-f", name), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run("docker", "run", "-d", "--name", name, "-p", f"127.0.0.1:{free_port()}:3306",
+            "--tmpfs", "/var/lib/mysql", "-e", "MYSQL_ROOT_PASSWORD", "-e", "MYSQL_PASSWORD",
+            "-e", "MYSQL_DATABASE", "-e", "MYSQL_USER", "mysql:8.4", env=mysql_env, capture_output=True)
+        mysql = ["docker", "exec", "-i", name, "sh", "-c",
+                 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --batch --raw --skip-column-names --skip-force -h127.0.0.1 -uroot "$1"',
+                 'mysql', 'sakezuki_bg_it']
+        for _ in range(80):
+            if subprocess.run(mysql, input="SELECT 1;", text=True, capture_output=True).returncode == 0:
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError("Isolated MySQL did not start")
+        schema_name = "sakezuki_shared_schema_it"
+        run(*mysql, input="CREATE DATABASE sakezuki_shared_schema_it; "
+            "GRANT SELECT ON sakezuki_shared_schema_it.* TO 'bg_test'@'%';")
+        schema_mysql = [*mysql[:-1], schema_name]
+        limited = [*mysql[:6],
+                   'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql --batch --raw --skip-column-names --skip-force '
+                   '-h127.0.0.1 -ubg_test "$1"', 'mysql', schema_name]
+        schema_checks(schema_mysql, limited)
+        db_port = int(run("docker", "port", name, "3306", capture_output=True).strip().rsplit(":", 1)[1])
+        provider, issuer, codes, exchanges = oidc(temp)
+        cleanup.callback(provider.server_close)
+        cleanup.callback(provider.shutdown)
+        slots = free_port(), free_port()
+        env = {key: os.environ[key] for key in ("PATH", "JAVA_HOME") if key in os.environ}
+        env.update(MYSQL_HOST="127.0.0.1", MYSQL_PORT=str(db_port), MYSQL_DATABASE="sakezuki_bg_it", MYSQL_USER="bg_test",
+                   MYSQL_PASSWORD=password, JWT_SECRET=base64.b64encode(secrets.token_bytes(32)).decode(),
+                   GEMINI_API_KEY="isolated-no-external-calls", GOOGLE_CLIENT_ID="isolated-client",
+                   GOOGLE_CLIENT_SECRET="isolated-secret", GOOGLE_REDIRECT_URI="http://localhost/login/oauth2/code/google",
+                   SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_GOOGLE_ISSUER_URI=issuer, DEMO_LOGIN_ENABLED="true",
+                   AUTH_FRONTEND_URL="http://localhost", AUTH_SECURE_COOKIES="false",
+                   IDENTITY_TERMS_VERSION="test-v1", IDENTITY_PRIVACY_VERSION="test-v1",
+                   IDENTITY_TERMS_URL="/terms", IDENTITY_PRIVACY_URL="/privacy")
+        try:
+            bootstrap = start_backend(jar, slots[0], env, temp / "bootstrap.log", shared=False)
+            cleanup.callback(stop, bootstrap)
+            until_ready(slots[0], bootstrap)
+            stop(bootstrap)
+            check_or_apply(mysql)
+            check_or_apply(mysql)
+            for slot in slots:
+                process = start_backend(jar, slot, env, temp / f"backend-{slot}.log", shared=True)
+                cleanup.callback(stop, process)
+                until_ready(slot, process)
+            check_readiness(*slots, mysql)
+            auth_checks(*slots, codes, exchanges, issuer)
+        except Exception:
+            for log in temp.glob("*.log"):
+                print(log.name, "\n".join(log.read_text().splitlines()[-30:]), flush=True)
+            raise
+
+
+if __name__ == "__main__":
+    main()
