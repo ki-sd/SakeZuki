@@ -146,6 +146,12 @@ def main():
 
         apply("seed", 1)
         assert json.loads((root / "state.json").read_text())["active"]["slot"] == "blue"
+        for kind in ("backend", "frontend"):
+            identifier = deployment.compose({**payload(1), "slot": "blue"}, "ps", "-q", "slot-" + kind,
+                                            capture=True).strip()
+            info = json.loads(command("docker", "container", "inspect", identifier, capture=True))[0]
+            aliases = info["NetworkSettings"]["Networks"][name]["Aliases"]
+            assert f"sakezuki-{kind}-blue" in aliases and kind not in aliases, aliases
         command("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                 "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
                 "-keyout", str(root / "privkey.pem"), "-out", str(root / "fullchain.pem"), quiet=True)

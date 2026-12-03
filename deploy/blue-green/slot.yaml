@@ -1,5 +1,5 @@
 services:
-  backend:
+  slot-backend:
     image: ${BACKEND_IMAGE:?}
     restart: unless-stopped
     env_file: ${SAKEZUKI_BACKEND_ENV:?}
@@ -20,7 +20,7 @@ services:
     networks:
       shared:
         aliases: ["sakezuki-backend-${SAKEZUKI_SLOT:?}"]
-  frontend:
+  slot-frontend:
     image: ${FRONTEND_IMAGE:?}
     restart: unless-stopped
     mem_limit: 384m

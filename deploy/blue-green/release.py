@@ -161,7 +161,7 @@ class Deployment:
             image_ids[kind] = info["Id"]
         self.compose(release, "up", "-d", "--no-build", "--pull", "never", timeout=180)
         for kind, expected in image_ids.items():
-            identifier = self.compose(release, "ps", "-q", kind, capture=True).strip()
+            identifier = self.compose(release, "ps", "-q", "slot-" + kind, capture=True).strip()
             actual = command("docker", "container", "inspect", "--format", "{{.Image}}", identifier, capture=True).strip()
             require(actual == expected, f"Running {kind} does not match the verified image")
         self.wait(lambda: self.slot_ready(release), "Candidate slot readiness failed", 120)
@@ -180,7 +180,7 @@ class Deployment:
         require("<html" in direct("frontend", 3000, "/").lower(), "Candidate frontend failed")
 
     def copy_assets(self, release):
-        identifier = self.compose(release, "ps", "-q", "frontend", capture=True).strip()
+        identifier = self.compose(release, "ps", "-q", "slot-frontend", capture=True).strip()
         with tempfile.TemporaryDirectory(dir=self.root) as scratch:
             command("docker", "cp", f"{identifier}:/app/.next/static/.", scratch)
             self.proxy.chmod(0o755)
