@@ -112,6 +112,8 @@ test("admin authorization, immutable edits, member revision and text-only approv
         await expect(heading(page, "사케 제보 검수")).toBeVisible();
         await expect(page.getByRole("link", { name: "관리자 텍스트 승인", exact: true })).toBeVisible();
         await assertViewport(page, 320);
+        const nameFilter = page.getByRole("textbox", { name: "사케 이름" });
+        await expect.poll(async () => (await nameFilter.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(150);
         await assertViewport(page, 1280);
         await page.screenshot({ path: info.outputPath("admin-queue.png"), fullPage: true });
         await page.getByRole("link", { name: "관리자 텍스트 승인", exact: true }).click();

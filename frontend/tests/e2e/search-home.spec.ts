@@ -94,7 +94,7 @@ for (const role of ["LOGIN", "ADMIN"] as const) {
             await expect(page).toHaveURL("/");
         } else {
             await expect(admin).toHaveCount(0);
-            await nav.getByRole("link", { name: "내 계정", exact: true }).click();
+            await nav.getByRole("link", { name: "마이페이지", exact: true }).click();
             await expect(page).toHaveURL("/account");
             await nav.getByRole("link", { name: "사케 목록", exact: true }).click();
             await expect(page).toHaveURL("/");

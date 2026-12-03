@@ -23,7 +23,7 @@ export default function SubmissionShell({ title, children }: { title: string; ch
         <header className="flex flex-wrap items-end justify-between gap-4">
             <div>
                 <Link className="text-sm text-stone-600 underline underline-offset-4" href={top ? "/account" : submissionsPath}>
-                    {top ? "내 계정" : "내 제보 목록"}
+                    {top ? "마이페이지" : "내 제보 목록"}
                 </Link>
                 <h1 className="mt-3 text-3xl font-semibold">{title}</h1>
             </div>

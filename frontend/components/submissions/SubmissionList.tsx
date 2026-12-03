@@ -18,7 +18,7 @@ export default function SubmissionList() {
     if (result.isError) return <div role="alert" className="ui-state">{submissionError(result.error)}{" "}
         <button className="underline" onClick={() => void result.refetch()}>다시 불러오기</button></div>;
     return <section className="ui-panel p-5 sm:p-7" aria-label="제보 목록">
-        {result.data.items.length === 0 ? <p className="py-5 text-sm text-stone-600">이 페이지에 제보가 없습니다.</p> :
+        {result.data.items.length === 0 ? <p className="py-5 text-sm text-stone-600">표시할 제보가 없습니다.</p> :
             <ul className="divide-y divide-stone-200">{result.data.items.map(item => <li className="py-4" key={item.id}>
                 <Link href={`${submissionsPath}/${item.id}`} className="block rounded p-2 hover:bg-stone-50">
                     <p className="text-sm font-medium text-stone-600">{statusLabels[item.status]}{item.approvalInProgress && " · 이미지 승인 진행 중"}</p>

@@ -6,9 +6,8 @@ import type { PairingView, PairingProduct } from "@/types/pairing";
 export default function PairingResult({ result }: { result: PairingView }) {
     // 공개 편집 예시와 개인 스냅샷은 표시만 공유한다. 이 컴포넌트에는 조회·과금 동작을 넣지 않는다.
     return <section aria-label="추천 결과" className="space-y-5">
-        <div><p className="text-xs font-medium tracking-wider text-stone-500">{result.kind === "SAKE" ? "음식 → 사케" : "사케 → 음식"}</p>
-            <h2 className="mt-2 break-words text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">{result.inputLabel}</h2></div>
-        {result.selectedSake && <div className="ui-panel space-y-3 p-5"><Link className="inline-block text-sm underline underline-offset-4" href={`/sake/${result.selectedSake.no}`}>선택한 사케 상세정보</Link><ProductFacts product={result.selectedSake} /></div>}
+        <h2 className="break-words text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">{result.inputLabel}</h2>
+        {result.selectedSake && <div className="ui-panel space-y-3 p-5"><Link className="inline-block text-sm underline underline-offset-4" href={`/sake/${result.selectedSake.no}`}>선택한 사케 자세히 보기</Link><ProductFacts product={result.selectedSake} /></div>}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {result.sakes.map(sake => <article key={sake.no} className="ui-panel min-w-0 overflow-hidden">
                 <div className="relative h-44 bg-stone-50 p-4"><SakeImage src={sake.imageUrl ?? null} alt={sake.nameKo || sake.nameJa} /></div>
@@ -21,7 +20,7 @@ export default function PairingResult({ result }: { result: PairingView }) {
                 </div>
             </article>)}
             {result.foods.map((food, index) => <article key={`${food.name}-${index}`} className="ui-panel min-w-0 break-words p-6 [overflow-wrap:anywhere]">
-                <span aria-hidden="true" className="text-sm text-stone-400">0{index + 1}</span><h3 className="mt-5 text-lg font-semibold">{food.name}</h3>
+                <h3 className="text-lg font-semibold">{food.name}</h3>
                 <p className="mt-3 text-sm leading-7 text-stone-600">{food.reason}</p>
             </article>)}
         </div>

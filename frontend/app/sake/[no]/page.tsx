@@ -52,7 +52,7 @@ export default function SakeDetailPage(){
             <>
                 <Header/>
                 <main id="main-content" className={"page-shell py-10"}>
-                    <div className={"ui-state"}>정보를 불러오지 못했습니다.</div>
+                    <div className={"ui-state"}>사케 정보를 불러오지 못했습니다.</div>
                 </main>
             </>
         );
@@ -123,7 +123,7 @@ export default function SakeDetailPage(){
                         </div>
                         <Link href={`/recommend?sakeNo=${data.no}`}
                             className={"ui-button-secondary mt-6 w-fit max-w-full text-center"}>
-                            이 사케와 어울리는 음식 찾기
+                            어울리는 음식 찾기
                         </Link>
                     </div>
 

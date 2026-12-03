@@ -22,6 +22,8 @@ export default function RecommendPage() {
 function RecommendContent() {
     const guard = useSessionGuard();
     const params = useSearchParams(); const auth = useAuth(); const queryClient = useQueryClient();
+    const query = params.toString();
+    const loginHref = `/login?returnTo=${encodeURIComponent(query ? `/recommend?${query}` : "/recommend")}`;
     const initialNo = Number(params.get("sakeNo"));
     const validNo = Number.isSafeInteger(initialNo) && initialNo > 0;
     const [mode, setMode] = useState<"SAKE" | "FOOD">(validNo ? "FOOD" : "SAKE");
@@ -76,19 +78,18 @@ function RecommendContent() {
         if (mode === "SAKE" && food.trim()) void execute({ kind: "SAKE", food: food.trim() }, false);
         else if (mode === "FOOD" && current) void execute({ kind: "FOOD", sakeNo: current.no }, false);
     }
-    return <><Header /><main id="main-content" className="page-shell space-y-8 py-10 sm:py-14">
-        <header className="max-w-2xl"><p className="text-sm font-medium text-stone-500">음식에서 사케로, 사케에서 음식으로</p>
-            <h1 className="mt-3 text-3xl font-semibold tracking-tight">사케 페어링</h1>
-            <p className="mt-4 text-sm leading-7 text-stone-600">{demo ? "체험 계정은 공통 생성 한도 안에서 무료로 추천을 이용할 수 있습니다." : "새 요청은 공용 캐시 사용 여부와 관계없이 1크레딧입니다. 이전 결과와 같을 수 있으며, 이미 받은 기록의 재열람은 무료입니다."}</p></header>
+    return <><Header /><main id="main-content" className="page-shell space-y-6 py-8 sm:py-12">
+        <h1 className="text-3xl font-semibold tracking-tight">사케 페어링</h1>
         <aside className="ui-panel p-5 text-sm leading-7" aria-label="추천 이용 상태">
-            {auth.status === "loading" || (auth.status === "authenticated" && account.isPending) ? <p role="status">회원 이용 상태를 확인하고 있습니다…</p> :
+            {auth.status === "loading" || (auth.status === "authenticated" && account.isPending) ? <p role="status">이용 가능 여부를 확인하는 중…</p> :
                 account.isError && auth.status === "authenticated" ? <p role="alert">회원 정보를 확인하지 못했습니다. {errorMessage(account.error)}</p> :
-                demo && allowed ? <p className="font-semibold">무료 체험 계정</p> : allowed ? <><p className="font-semibold">잔여 크레딧 {account.data?.balance}개</p>{account.data?.balance === 0 && <p>새 추천을 위한 크레딧이 부족합니다. 이전 기록은 무료로 볼 수 있으며 유료 충전은 준비 중입니다.</p>}</> :
-                    <><p className="font-semibold">AI 추천 기능은 정식 서비스 준비 중입니다.</p><p>추천 예시는 무료로 확인할 수 있습니다. 신규 가입이나 체험 이용은 로그인 화면에서 확인하세요.</p></>}
-            <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2"><Link className="underline underline-offset-4" href="/examples">무료 페어링 예시 보기</Link><Link className="underline underline-offset-4" href="/account">내 계정 · 크레딧 · 추천 기록</Link></div>
+                demo && allowed ? <p className="font-semibold">무료 체험 계정</p> : allowed ? <><p className="font-semibold">잔여 크레딧 {account.data?.balance}개</p>{account.data?.balance === 0 && <p>크레딧이 부족합니다. 이전 추천은 무료로 볼 수 있습니다.</p>}</> :
+                    auth.status === "anonymous" ? <p>추천을 받으려면 <Link href={loginHref} className="underline underline-offset-4">로그인</Link>해 주세요.</p> :
+                    <p>이 계정은 아직 추천을 이용할 수 없습니다.</p>}
+            <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2"><Link className="underline underline-offset-4" href="/examples">추천 예시</Link><Link className="underline underline-offset-4" href="/account">마이페이지</Link></div>
         </aside>
         <section className="ui-panel p-5 sm:p-7" aria-label="추천 조건">
-            <div className="mb-7 flex flex-wrap gap-2" aria-label="추천 방향">
+            <div className="mb-5 flex flex-wrap gap-2" aria-label="추천 방향">
                 {([["SAKE", "음식으로 사케 찾기"], ["FOOD", "사케로 음식 찾기"]] as const).map(([value,label]) => <button key={value} type="button" disabled={busy} aria-pressed={mode === value} onClick={() => { clearResult(); setMode(value); }}
                     className={mode === value ? "ui-button" : "ui-button-secondary"}>{label}</button>)}
             </div>
@@ -107,20 +108,20 @@ function RecommendContent() {
                         {current && <div className="flex gap-4 rounded-md bg-stone-50 p-4"><div className="relative h-24 w-16 shrink-0"><SakeImage src={current.imageUrl} alt={current.nameKo || current.nameJa} /></div><div className="min-w-0 flex-1 space-y-3"><p className="break-words text-sm text-stone-600">선택한 제품: <Link className="underline" href={`/sake/${current.no}`}>{current.nameKo || current.nameJa}</Link></p>
                             {selectedDetail.data && <ProductFacts product={selectedDetail.data} />}</div></div>}
                     </div>}
-                <button className="ui-button" disabled={!allowed || busy || (mode === "SAKE" ? !food.trim() : !current)}>{busy ? "추천 요청 확인 중…" : "추천받기"}</button>
-                <p className="text-xs leading-6 text-stone-500">먼저 최근 기록을 확인합니다. 같은 조건의 유효한 기록이 있으면 무료 열람과 새 요청 중 선택할 수 있습니다.</p>
+                <button className="ui-button" disabled={!allowed || busy || (mode === "SAKE" ? !food.trim() : !current)}>{busy ? "추천받는 중…" : "추천받기"}</button>
+                {allowed && !demo && <p className="text-sm text-stone-600">새 추천은 1크레딧이 필요합니다.</p>}
             </form>
         </section>
-        {busy && <p role="status" className="ui-state">추천 요청을 확인하고 있습니다. 완료될 때까지 잠시 기다려 주세요.</p>}
-        {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-5 text-sm leading-7 text-red-800"><p>{error}</p><p className="mt-2">이전 기록 확인에 실패하면 새 과금을 진행하지 않습니다. 응답을 받지 못한 추천 요청은 같은 조건으로 다시 확인해 주세요.</p></div>}
+        {busy && <p role="status" className="ui-state">추천을 불러오는 중…</p>}
+        {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-5 text-sm leading-7 text-red-800"><p>{error}</p><p className="mt-2">이전 기록을 확인하지 못하면 크레딧을 차감하지 않습니다. 응답이 끊겼다면 같은 조건으로 다시 확인해 주세요.</p></div>}
         {currentDuplicate && <section ref={notice} tabIndex={-1} role="region" aria-labelledby="duplicate-title" className="rounded-lg border border-amber-300 bg-amber-50 p-6 focus-visible:outline-2 focus-visible:outline-stone-700">
-            <h2 id="duplicate-title" className="text-lg font-semibold">이전에 동일한 조건으로 추천받은 기록이 있습니다.</h2>
+            <h2 id="duplicate-title" className="text-lg font-semibold">같은 조건의 추천 기록이 있습니다</h2>
             <p className="mt-3 text-sm leading-7 text-stone-600">추천일 {new Date(currentDuplicate.previous.completedAtEpoch * 1000).toLocaleString("ko-KR")} · 열람 만료 {new Date(currentDuplicate.previous.expiresAtEpoch * 1000).toLocaleString("ko-KR")}</p>
-            <p className="mt-2 text-sm leading-7">새 요청도 공용 캐시를 사용할 수 있어 결과가 이전과 같을 수 있습니다.</p>
-            <div className="mt-5 flex flex-wrap gap-3"><Link className="ui-button" href={`/account/recommendations/${currentDuplicate.previous.id}`}>이전 추천 결과 보기 - 무료</Link>
-                <button type="button" className="ui-button-secondary" disabled={busy || (!demo && !account.data?.balance)} onClick={() => execute(currentDuplicate.condition, true)}>{demo ? "새롭게 추천받기 - 무료 체험" : "새롭게 추천받기 - 1크레딧"}</button>
+            <p className="mt-2 text-sm leading-7">새로 추천받아도 이전과 같은 결과가 나올 수 있습니다.</p>
+            <div className="mt-5 flex flex-wrap gap-3"><Link className="ui-button" href={`/account/recommendations/${currentDuplicate.previous.id}`}>이전 결과 보기 (무료)</Link>
+                <button type="button" className="ui-button-secondary" disabled={busy || (!demo && !account.data?.balance)} onClick={() => execute(currentDuplicate.condition, true)}>{demo ? "새로 추천받기 (무료)" : "새로 추천받기 (1크레딧)"}</button>
                 <button type="button" className="min-h-11 px-3 text-sm underline" onClick={() => setDuplicate(null)}>취소</button></div>
-            {!demo && !account.data?.balance && <p className="mt-3 text-sm">현재 크레딧이 부족합니다. 이전 결과는 무료로 확인할 수 있습니다.</p>}
+            {!demo && !account.data?.balance && <p className="mt-3 text-sm">크레딧이 부족합니다.</p>}
         </section>}
         {result && <PairingResult result={snapshotView(result)} />}
     </main></>;
