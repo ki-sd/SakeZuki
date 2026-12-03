@@ -16,13 +16,16 @@ server = server.replace("http://frontend:3000", "http://sakezuki_frontend")
 server += """
 location ^~ /_next/static/ {
     alias /etc/nginx/blue-green/static/;
-    expires 1y;
-    add_header Cache-Control "public, immutable";
+    add_header Cache-Control "public, max-age=31536000, immutable";
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
 }
 location = /__sakezuki_release {
     access_log off;
     default_type text/plain;
     add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
     return 200 "$sakezuki_release";
 }
 """

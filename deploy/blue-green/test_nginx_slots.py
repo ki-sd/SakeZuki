@@ -171,6 +171,11 @@ def main():
             assert json.loads(green.https("/api/sake/list", True))["version"] == 2
             assert green.https("/_next/static/chunks/asset-1.js", True) == "static for 1"
             assert green.https("/_next/static/chunks/asset-2.js", True) == "static for 2"
+            with urllib.request.urlopen(f"https://localhost:{port}/_next/static/chunks/asset-1.js",
+                                        context=ssl.create_default_context(cafile=str(root / "fullchain.pem"))) as response:
+                assert response.headers["X-Content-Type-Options"] == "nosniff"
+                assert response.headers["Referrer-Policy"] == "no-referrer"
+                assert "immutable" in response.headers["Cache-Control"]
             check = LocalImages.verify_https
 
             def injected(state, release, local):
