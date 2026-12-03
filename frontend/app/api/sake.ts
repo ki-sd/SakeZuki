@@ -23,8 +23,8 @@ export const getSakeList=async (
 
 // 라우트의 no를 그대로 상세 API 식별자로 사용하므로 목록 카드와 상세 데이터가 연결된다.
 // 사케 상세 조회
-export const getSakeDetail=async (no:number):Promise<SakeDetailResponse>=>{
-    const response=await api.get<SakeDetailResponse>(`/sake/${no}`);
+export const getSakeDetail=async (no:number, publicRequest?: { signal: AbortSignal }):Promise<SakeDetailResponse>=>{
+    const response=await api.get<SakeDetailResponse>(`/sake/${no}`, publicRequest && { _authAnonymous: true, signal: publicRequest.signal });
     return response.data;
 };
 

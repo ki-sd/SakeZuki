@@ -39,10 +39,6 @@ export default function Header (){
                           className={`flex h-full items-center border-b-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-700 ${pathname.startsWith("/recommend") ? "border-stone-800 text-stone-900" : "border-transparent text-stone-500 hover:text-stone-900"}`}>
                         페어링
                     </Link>
-                    <Link href="/examples" aria-current={pathname === "/examples" ? "page" : undefined}
-                          className={`flex h-full items-center border-b-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-700 ${pathname === "/examples" ? "border-stone-800 text-stone-900" : "border-transparent text-stone-500 hover:text-stone-900"}`}>
-                        추천 예시
-                    </Link>
                     {status === "loading" ? <span className="text-xs text-stone-500" role="status">확인 중…</span> : member ? <>
                         <Link href="/account" className="text-stone-600 hover:text-stone-900">{member.roles.includes("ROLE_ADMIN") ? "관리자 계정" : "마이페이지"}</Link>
                         {member.roles.includes("ROLE_ADMIN") && <Link href="/admin" className="text-stone-600 hover:text-stone-900">관리자 검수</Link>}
