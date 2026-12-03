@@ -37,7 +37,7 @@ export default function ReviewList() {
                     <option value="UPDATED">최근 수정</option><option value="CREATED">최근 등록</option>
                 </select>
             </label>
-            <label className="grid min-w-0 flex-1 gap-1 text-sm">사케 이름
+            <label className="grid min-w-0 grow basis-40 gap-1 text-sm sm:basis-0">사케 이름
                 <input className="ui-input w-full" value={text} maxLength={100} onChange={event => setText(event.target.value)} />
             </label>
             <button className="ui-button-secondary" type="submit">검색</button>
