@@ -17,6 +17,8 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from apply_shared_schema import DDL, check_or_apply
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -204,6 +206,68 @@ def auth_checks(blue, green, codes, exchanges, issuer):
     print("PASS: simulated Google OIDC Blue→Green and Green→Blue, forged state and callback replay rejected")
 
 
+def schema_checks(mysql, limited):
+    def sql(command):
+        return run(*mysql, input=command, capture_output=True).strip()
+
+    def rejected(client, expected, **options):
+        try:
+            check_or_apply(client, **options)
+        except ValueError as failure:
+            assert expected in str(failure), str(failure)
+        else:
+            raise AssertionError("Invalid shared schema was accepted")
+
+    rejected(mysql, "MISSING", verify_only=True)
+    try:
+        check_or_apply(limited)
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError("Installation succeeded without CREATE permission")
+    assert sql("SHOW TABLES;") == ""
+
+    # A prior run created only the first table. Its data must survive the retry.
+    sql(DDL.read_text().split(";", maxsplit=1)[0] + ";")
+    sql("""INSERT INTO SPRING_SESSION VALUES
+        ('fixture-row', 'fixture-session', 1, 1, 600, 9999999999999, 'fixture');""")
+    sql("ALTER TABLE SPRING_SESSION DROP INDEX SPRING_SESSION_IX2;")
+    rejected(mysql, "MISMATCH SPRING_SESSION expected index:SPRING_SESSION_IX2")
+    assert sql("SHOW TABLES;") == "SPRING_SESSION"
+    sql("CREATE INDEX SPRING_SESSION_IX2 ON SPRING_SESSION (EXPIRY_TIME);")
+    check_or_apply(mysql)
+    check_or_apply(mysql)
+    check_or_apply(limited, verify_only=True)
+    assert sql("SELECT PRINCIPAL_NAME FROM SPRING_SESSION;") == "fixture"
+
+    sql("ALTER TABLE SAKEZUKI_GENERATION_BUDGET MODIFY attempts BIGINT NOT NULL;")
+    rejected(mysql, "MISMATCH SAKEZUKI_GENERATION_BUDGET")
+    sql("ALTER TABLE SAKEZUKI_GENERATION_BUDGET MODIFY attempts INT NOT NULL;")
+    sql("ALTER TABLE SPRING_SESSION_ATTRIBUTES DROP FOREIGN KEY SPRING_SESSION_ATTRIBUTES_FK;")
+    rejected(mysql, "MISMATCH SPRING_SESSION_ATTRIBUTES")
+    sql("""ALTER TABLE SPRING_SESSION_ATTRIBUTES ADD CONSTRAINT SPRING_SESSION_ATTRIBUTES_FK
+        FOREIGN KEY (SESSION_PRIMARY_ID) REFERENCES SPRING_SESSION(PRIMARY_ID) ON DELETE CASCADE;""")
+    check_or_apply(mysql, verify_only=True)
+    print("PASS: missing schema, insufficient CREATE, partial recovery, repeat, index/type/FK drift and data preservation")
+
+
+def check_readiness(blue, green, mysql):
+    browser = urllib.request.build_opener()
+    for slot in (blue, green):
+        assert request(browser, slot, "/api/health/ready")[0] == 200
+    change = "ALTER TABLE SAKEZUKI_OAUTH_REQUEST ALTER INDEX SAKEZUKI_OAUTH_EXPIRY"
+    run(*mysql, input=change + " INVISIBLE;")
+    try:
+        for slot in (blue, green):
+            status, _, body = request(browser, slot, "/api/health/ready")
+            assert (status, json.loads(body)) == (503, {"status": "DOWN"})
+    finally:
+        run(*mysql, input=change + " VISIBLE;")
+    for slot in (blue, green):
+        assert request(browser, slot, "/api/health/ready")[0] == 200
+    print("PASS: both slots are unready with index drift and recover after it is repaired")
+
+
 def main():
     jar, = (ROOT / "backend/build/libs").glob("backend-*.jar")
     with tempfile.TemporaryDirectory(prefix="sakezuki-bg-auth-", dir=ROOT.parent) as path, contextlib.ExitStack() as cleanup:
@@ -217,13 +281,22 @@ def main():
             "--tmpfs", "/var/lib/mysql", "-e", "MYSQL_ROOT_PASSWORD", "-e", "MYSQL_PASSWORD",
             "-e", "MYSQL_DATABASE", "-e", "MYSQL_USER", "mysql:8.4", env=mysql_env, capture_output=True)
         mysql = ["docker", "exec", "-i", name, "sh", "-c",
-                 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -h127.0.0.1 -uroot sakezuki_bg_it']
+                 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --batch --raw --skip-column-names --skip-force -h127.0.0.1 -uroot "$1"',
+                 'mysql', 'sakezuki_bg_it']
         for _ in range(80):
             if subprocess.run(mysql, input="SELECT 1;", text=True, capture_output=True).returncode == 0:
                 break
             time.sleep(1)
         else:
             raise RuntimeError("Isolated MySQL did not start")
+        schema_name = "sakezuki_shared_schema_it"
+        run(*mysql, input="CREATE DATABASE sakezuki_shared_schema_it; "
+            "GRANT SELECT ON sakezuki_shared_schema_it.* TO 'bg_test'@'%';")
+        schema_mysql = [*mysql[:-1], schema_name]
+        limited = [*mysql[:6],
+                   'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql --batch --raw --skip-column-names --skip-force '
+                   '-h127.0.0.1 -ubg_test "$1"', 'mysql', schema_name]
+        schema_checks(schema_mysql, limited)
         db_port = int(run("docker", "port", name, "3306", capture_output=True).strip().rsplit(":", 1)[1])
         provider, issuer, codes, exchanges = oidc(temp)
         cleanup.callback(provider.server_close)
@@ -243,11 +316,13 @@ def main():
             cleanup.callback(stop, bootstrap)
             until_ready(slots[0], bootstrap)
             stop(bootstrap)
-            run(*mysql, input=(ROOT / "deploy/blue-green/shared-schema.sql").read_text())
+            check_or_apply(mysql)
+            check_or_apply(mysql)
             for slot in slots:
                 process = start_backend(jar, slot, env, temp / f"backend-{slot}.log", shared=True)
                 cleanup.callback(stop, process)
                 until_ready(slot, process)
+            check_readiness(*slots, mysql)
             auth_checks(*slots, codes, exchanges, issuer)
         except Exception:
             for log in temp.glob("*.log"):

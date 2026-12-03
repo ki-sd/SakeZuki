@@ -16,7 +16,7 @@ SSH 접속은 핀으로 고정한 서버 키를 검증한다. Job에서는 동�
 
 - API 체인은 `STATELESS`이며 서명된 Bearer JWT와 DB의 활성 회원 상태를 사용한다. 기존 두 슬롯은 동일한 `JWT_SECRET`, OAuth 등록, 쿠키·도메인 설정을 사용한다. Refresh Token 원문은 `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/api/auth` 쿠키에 있고 MySQL에는 해시와 회전/폐기 상태가 있다. 로그아웃은 Refresh Token 계열을 폐기한다. 이미 발급한 Access Token은 기존 15분 검증 계약을 따르며, 프런트는 로그아웃 시 보유 토큰을 제거한다.
 - OAuth 체인은 `IF_REQUIRED`이고 기본 Spring Security AuthorizationRequest 저장소는 `HttpSession`에 state와 nonce 검증용 요청을 저장한다. 로그인 후 발급 전의 소셜 상태 및 `/api/auth/*`의 CSRF 토큰 역시 세션에 있다. 두 슬롯에서는 Spring Session JDBC가 이를 기존 MySQL에 공유하며, 로그인 세션 쿠키는 `JSESSIONID`, host-only, `Path=/`, `HttpOnly`, `Secure`, `SameSite=Lax`, 기본 10분을 사용한다. 쿠키 ID별 DB 락으로 인증 요청을 직렬화하고, 유효한 OAuth state의 해시를 DB에서 한 번만 소비한 뒤 토큰 교환을 요청한다. 잠금을 얻거나 DB에서 상태를 읽을 수 없으면 요청은 실패한다.
-- Redis는 추가하지 않는다. JDBC는 기존 DB를 사용하고 추가 메모리·네트워크 서비스가 필요 없다. 세션 속성은 서버에서 생성하며 Java 역직렬화에 범위 및 허용 클래스 제한을 둔다. Spring Security 및 세션 DTO를 변경할 때 두 버전이 같은 세션을 읽을 수 있는지 검증한다. 레거시 JVM 메모리에 남은 일회성 OAuth·CSRF 흐름은 최초 전환 시 다시 시작해야 할 수 있다. JWT와 DB Refresh 계열을 유지하려면 서명키와 동일 도메인을 유지한다.
+- Redis는 추가하지 않는다. JDBC는 기존 DB를 사용하고 추가 메모리·네트워크 서비스가 필요 없다. 세션 속성은 서버에서 생성하며 Java 역직렬화에 범위 및 허용 클래스 제한을 둔다. `SocialLoginState`와 `SocialSignupDTO`는 첫 슬롯 배포본의 Java 직렬화 UID를 명시한다. UID가 같아도 필드 타입·의미 및 중첩 클래스나 Spring Security 버전이 달라지면 두 버전이 같은 세션을 읽지 못할 수 있다. 슬롯을 교차 운영하기 전에 두 방향을 검증한다. 레거시 JVM 메모리에 남은 일회성 OAuth·CSRF 흐름은 최초 전환 시 다시 시작해야 할 수 있다. JWT와 DB Refresh 계열을 유지하려면 서명키와 동일 도메인을 유지한다.
 - 기존 Gemini 보호는 JVM당 1회 동시 호출, UTC 당일 시도 한도, 실패도 시도 소비 방식이었다. 슬롯 프로필에서는 공유 MySQL named lock과 날짜별 행의 원자 갱신으로 양쪽의 합산 한도를 적용한다. 캐시 재조회는 한도를 소비하지 않는다. DB 오류는 외부 호출 전에 실패한다. 연결 종료 시 MySQL이 잠금을 반환한다. 공급자가 이미 수락한 호출은 JVM 종료나 연결 손실로 취소된다고 가정할 수 없다. 추천 캐시, 요청 멱등성, 차감·환불은 기존 MySQL 계약을 유지한다. UTC 당일 기존 로컬 카운터를 복원할 수 없으므로 첫 전환의 남은 한도를 운영자가 확인한다.
 - 만료 및 크레딧 정리 작업은 DB 상태 조건과 트랜잭션을 따르고, 이미지 승인 Worker는 DB claim/lease와 작업 세대로 중복 처리를 제어한다. 두 JVM의 부하가 잠시 중첩될 수 있다. 최초 전환 전 워커 활성 플래그와 처리 중 작업을 점검한다. 재시도와 lease 복구는 [UGC 운영 런북](UGC_ROLLOUT_RUNBOOK.md)을 따른다.
 
@@ -32,11 +32,24 @@ SSH 접속은 핀으로 고정한 서버 키를 검증한다. Job에서는 동�
 ### OCI 사전점검 및 레거시에서 첫 전환
 
 1. 변경 승인 및 작업 시간을 확보한다. [기존 백업·복구 런북](UGC_BACKUP_RECOVERY_RUNBOOK.md)으로 복원이 검증된 백업을 준비하고 운영 Flyway 적용 버전, Compose 프로젝트명, MySQL 볼륨, 네트워크 `mysql` 별칭, TLS 인증서 및 기존 컨테이너 이미지 ID를 기록한다. 적어도 새 슬롯 1.2GB Backend와 384MB Frontend 및 Nginx·MySQL·OS 여유가 있어야 한다. 앱의 JVM 힙은 슬롯 컨테이너 제한의 60%에 상한을 둔다. 1 OCPU의 동시 기동 영향과 보수적인 1.9GiB·4GiB 시작 기준은 OCI에서 검량한다.
-2. 검증 SHA에 해당하는 배포 번들의 `release.py`, `slot.yaml`, `receive.sh`를 root 소유로 `/opt/sakezuki-release`에 설치한다. `/var/lib/sakezuki-release` 아래 `proxy/`와 설정을 준비한다. `config.example.json`을 참고하여 실제 호스트, 네트워크, Nginx 컨테이너명과 root 전용 Backend env 파일을 지정한다. 로컬 Docker Unix socket을 사용한다. 운영자가 인증 상태 테이블의 신규 생성 여부와 조회·갱신 권한을 검토하고 승인 후 `shared-schema.sql`을 적용한다. 임시 OAuth·CSRF와 생성 예산 테이블만 추가한다.
+2. 검증 SHA에 해당하는 배포 번들의 `release.py`, `slot.yaml`, `receive.sh`를 root 소유로 `/opt/sakezuki-release`에 설치한다. `/var/lib/sakezuki-release` 아래 `proxy/`와 설정을 준비한다. `config.example.json`을 참고하여 실제 호스트, 네트워크, Nginx 컨테이너명과 root 전용 Backend env 파일을 지정한다. 로컬 Docker Unix socket을 사용한다. 운영자가 공유 상태 테이블과 권한을 검토한 뒤 아래 공유 스키마 절차를 수행한다.
 3. 전용 SSH 계정은 Docker 그룹에 넣지 않는다. 별도 `authorized_keys` 키에 `restrict,command="/opt/sakezuki-release/receive.sh"`를 설정한다. sudoers는 정확히 `/opt/sakezuki-release/release.py deploy` 및 `/opt/sakezuki-release/release.py check`만 root로 허용하고 `visudo -c`로 검증한다. 배포 스크립트·Compose·설정 디렉터리는 해당 계정 쓰기를 금지한다. Docker socket, 임의 sudo, 상호작용 셸 및 포트 포워딩 접근을 부여하지 않는다.
 4. 최초 이미지 세트는 승인된 Agent에서 `RELEASE_SHA="$(git rev-parse HEAD)"`를 export한 뒤 Job과 같은 Credentials 바인딩으로 `python3 deploy/blue-green/github_gate.py "$RELEASE_SHA"`와 `bash deploy/blue-green/build_images.sh`를 실행해 확보한다. 생성된 `sakezuki-release.json`을 운영자에게 전달하고 Flyway tree가 승인된 기준선과 같은지 확인한다. 기존 Compose와 Nginx는 유지한 상태에서 `sudo /opt/sakezuki-release/release.py seed < release.json`으로 Blue를 내부에 기동한다. `prepare_proxy.py <승인된 저장소> <새 템플릿 경로>`로 HTTPS 템플릿을 생성한다. 원래 템플릿·정책·인증서를 보관하고 별도 Nginx 검증으로 인증서 읽기, named upstream과 정적 에셋을 확인한다.
 5. 기존과 같은 Compose 프로젝트명과 env 설정을 사용한다. `SAKEZUKI_PROXY_DIR`에 준비한 `proxy/`, `SAKEZUKI_PROXY_TEMPLATE`에 생성한 템플릿 절대 경로를 설정한다. 기존 `docker-compose.yaml`, `compose.https.yaml`, 필요한 승인된 운영 override 뒤에 `proxy.override.yaml`을 적용하여 `docker compose ... config --quiet` 후 `up -d --no-deps nginx`로 **Nginx만** 재생성한다. Compose v2.24.4 이상에서 `!reset` 병합을 확인한다. `release.py status`와 외부 HTTPS를 확인한 뒤 레거시 Backend/Frontend만 정지한다. 동일 인증서·도메인을 사용한다. 최초 프록시 재생성 중 연결이 짧게 끊길 수 있다.
 6. 최초 전환 실패 시 레거시 두 컨테이너를 유지하고 원래 Compose 파일 세트로 Nginx만 다시 생성한다. 레거시 정지 이후에는 원래 앱 두 컨테이너를 시작해 readiness를 확인한 후 되돌린다. MySQL과 볼륨을 대상으로 `down`, `--remove-orphans`, 볼륨 정리를 사용하지 않는다. Seed 도중 중단됐다면 Nginx가 여전히 레거시인지 확인한 뒤, Blue의 리소스와 남은 초기화 파일을 검토하고 초기화 절차를 재개한다.
+
+### 공유 스키마 설치와 재실행
+
+승인된 저장소 체크아웃에서 MySQL 8.4 클라이언트의 보호된 로그인 프로필을 사용한다. 대상 기존 앱 DB와 승인된 스키마 관리자 계정은 실행 전에 확인한다. 초기 설치에는 누락된 테이블을 생성할 권한과 참조 테이블의 `REFERENCES` 권한이 필요하다. 슬롯 계정에는 공유 테이블 DML 및 Flyway 이력 조회 권한을 부여한다.
+
+```bash
+python3 deploy/blue-green/apply_shared_schema.py --login-path "$SCHEMA_ADMIN_LOGIN" --database "$SAKEZUKI_DATABASE"
+python3 deploy/blue-green/apply_shared_schema.py --verify-only --login-path "$RUNTIME_LOGIN" --database "$SAKEZUKI_DATABASE"
+```
+
+설치 도구는 기존 테이블의 컬럼, 타입, 기본값, 인덱스와 제약조건을 먼저 비교한다. 전체가 정상이면 DDL 없이 성공하고 일부가 없으면 해당 테이블을 추가한다. MySQL DDL은 문장마다 암묵적으로 커밋되므로 중단 시 완료된 테이블이 남을 수 있다. 오류를 해소하고 같은 명령을 재실행한다. 기존 테이블의 인덱스 누락 또는 구조 불일치는 자동 적용을 차단한다. 이전 설치가 테이블 생성과 별도 인덱스 생성 사이에 중단된 경우에도 같은 차단이 적용된다. 출력에 표시된 차이를 승인된 유지보수 절차로 먼저 교정한다. 설치 도구는 기존 테이블이나 데이터를 삭제하거나 다시 만들지 않는다.
+
+신규 슬롯의 readiness는 같은 읽기 전용 구조 검사를 사용한다. Nginx 전환 전 503이 지속되면 기존 활성 슬롯을 유지한다. 테스트와 운영 점검에서 Flyway 이력, 대상 DB, 공유 스키마, 런타임 계정 권한을 차례로 확인한다.
 
 ## 정상 배포, 복구, 정리
 
@@ -48,6 +61,11 @@ SSH 접속은 핀으로 고정한 서버 키를 검증한다. Job에서는 동�
 
 ## 독립 QA
 
-Cloud에서 `source /workspace/sakezuki-dev/activate.sh` 후 `python3 -B deploy/blue-green/test_release.py`, `python3 -B deploy/blue-green/test_nginx_slots.py`, `(cd backend && bash ./gradlew bootJar)`, `python3 -B deploy/blue-green/test_auth_slots.py`를 실행한다. 기존 통합·브라우저 검증은 `python3 scripts/test_auth_integration.py --e2e`를 이용한다. 계정, MySQL, HTTPS 인증서, OAuth 발급자 및 테스트 데이터는 격리용이다. QA를 시작하기 전에 head SHA를 확인하고 실패 주입 유형, 상태 파일, HTTP 샘플 수/오류/중앙값/p95/최댓값 및 정리 결과를 해당 SHA에 기록한다. [독립 검토 지침](../qa/README.md)
+Cloud에서 `source /workspace/sakezuki-dev/activate.sh` 후 `python3 -B deploy/blue-green/test_release.py`, `python3 -B deploy/blue-green/test_nginx_slots.py`, `(cd backend && bash ./gradlew bootJar)`, `python3 -B deploy/blue-green/test_auth_slots.py`를 실행한다. 공유 세션의 이전 바이트 형식은 `(cd backend && bash ./gradlew test --tests "*SharedSessionSerializationTests")`로 확인한다. 기존 통합·브라우저 검증은 `python3 scripts/test_auth_integration.py --e2e`를 이용한다. 계정, MySQL, HTTPS 인증서, OAuth 발급자 및 테스트 데이터는 격리용이다. QA를 시작하기 전에 head SHA를 확인하고 실패 주입 유형, 상태 파일, HTTP 샘플 수/오류/중앙값/p95/최댓값 및 정리 결과를 해당 SHA에 기록한다. [독립 검토 지침](../qa/README.md)
 
 검토 시 실제 OCI 디스크 및 JVM 여유, ARM64 빌드·기동, 프록시 전환/롤백, 로그인·OAuth·기존 정적 파일과 운영 API 호환성, Worker claim 회복 및 Gemini 호출 잠금의 장애 경계를 중점 확인한다. 운영 SSH, R2, Google 및 Gemini에는 테스트 중 접근하지 않는다.
+
+
+### Antigravity 독립 QA 기준
+
+기준 HEAD는 `af8e8ced912b53baef5bdf10a2a2a31c94aa0a7e`다. 사용자 제공 독립 결과는 배포 회귀 9/9, Nginx 및 자동·수동 롤백, SIGKILL 복구, 이전 자산·공유 볼륨, Backend bootJar, 두 슬롯 인증, MySQL 사용량 제한과 연결 중단 후 잠금 회복을 통과했다. HTTP 607/607, 실패 0건, 중앙값 11.7ms, p95 23.6ms, 최대 46.8ms였다. P0–P2는 0건이며 P3 두 건은 직렬화 UID와 공유 스키마 재실행이었다. 이 결과와 성능 수치는 해당 HEAD의 기록이다. ARM64 실기와 운영 전환은 독립 QA 범위에 포함되지 않았다.
