@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise real disposable Nginx TLS, Compose slots and static asset continuity."""
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -84,6 +85,20 @@ def request_sequence(port, cert, stop, timings, failures):
         stop.wait(0.08)
 
 
+def pause_after_switch(root):
+    class PausedSwitch(LocalImages):
+        def verify_https(self, release, local):
+            super().verify_https(release, local)
+            if not local and release["generation"] == 3:
+                (root / "switched").touch()
+                time.sleep(120)
+
+    with (root / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with patch("sys.stdin", io.StringIO(json.dumps(payload(3)))):
+            PausedSwitch(root).run("deploy")
+
+
 def main():
     with tempfile.TemporaryDirectory(dir=REPO.parent, prefix="sz-bg-") as directory, contextlib.ExitStack() as cleanup:
         root = Path(directory)
@@ -105,6 +120,13 @@ def main():
         deployment = LocalImages(root)
         command("docker", "network", "create", name, capture=True)
         cleanup.callback(command, "docker", "network", "rm", name, capture=True)
+        volume = name + "-shared-sentinel"
+        command("docker", "volume", "create", volume, capture=True)
+        cleanup.callback(command, "docker", "volume", "rm", volume, capture=True)
+        def sentinel(mode):
+            return command("docker", "run", "--rm", "-v", f"{volume}:/sentinel", "nginx:alpine",
+                           "sh", "-c", mode, capture=True).strip()
+        sentinel("printf shared-data > /sentinel/value")
         command("docker", "run", "-d", "--name", name, "--network", name, "nginx:alpine", capture=True)
         cleanup.callback(command, "docker", "rm", "-f", name, capture=True)
         for number in (1, 2, 3):
@@ -164,6 +186,21 @@ def main():
                 else:
                     raise AssertionError("Failed public probe did not roll back")
             assert "frontend-2" in apply("status").https("/", True)
+            child = subprocess.Popen([sys.executable, "-B", __file__, "--pause-switch", str(root)])
+            try:
+                deadline = time.monotonic() + 35
+                while not (root / "switched").exists() and child.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.2)
+                assert (root / "switched").exists(), "Child did not reach the post-switch checkpoint"
+                assert "frontend-3" in deployment.https("/", True)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                child.wait(timeout=5)
+            assert child.returncode == -9
+            apply("recover")
+            assert "frontend-2" in apply("status").https("/", True)
+            assert sentinel("cat /sentinel/value") == "shared-data"
             blue = apply("deploy", 3)
             assert blue.state["active"]["slot"] == "blue"
             assert json.loads(blue.https("/api/sake/list", True))["version"] == 3
@@ -171,6 +208,7 @@ def main():
         finally:
             finished.set()
             sampler.join()
+        assert sentinel("cat /sentinel/value") == "shared-data"
         assert timings and not failures, failures
         p95 = statistics.quantiles(timings, n=20, method="inclusive")[18]
         print(f"HTTP samples={len(timings)} failures={len(failures)} "
@@ -178,4 +216,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--pause-switch":
+        pause_after_switch(Path(sys.argv[2]))
+    else:
+        main()

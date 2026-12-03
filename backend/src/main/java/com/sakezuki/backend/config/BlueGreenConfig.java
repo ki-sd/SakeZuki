@@ -22,6 +22,7 @@ import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.sql.SQLException;
 import java.util.Arrays;
+import java.util.concurrent.Semaphore;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "sakezuki.blue-green.enabled", havingValue = "true")
@@ -70,6 +71,8 @@ public class BlueGreenConfig {
 
     @Bean
     FilterRegistrationBean<Filter> sharedAuthSessionLock(DataSource source) {
+        // Leave connections available for session writes and application queries.
+        var parallelSessions = new Semaphore(4);
         Filter filter = (request, response, chain) -> {
             var http = (HttpServletRequest) request;
             var cookies = http.getCookies();
@@ -82,6 +85,10 @@ public class BlueGreenConfig {
                 chain.doFilter(request, response);
                 return;
             }
+            if (!parallelSessions.tryAcquire()) {
+                ((HttpServletResponse) response).sendError(503);
+                return;
+            }
             // Run outside SessionRepositoryFilter so the DB lock covers its final session write.
             try (var lock = new MysqlNamedLock(source, "sakezuki-auth:" + session, 5)) {
                 if (lock.acquired()) chain.doFilter(request, response);
@@ -89,6 +96,8 @@ public class BlueGreenConfig {
             } catch (SQLException failure) {
                 if (!response.isCommitted()) ((HttpServletResponse) response).sendError(503);
                 else throw new jakarta.servlet.ServletException("Shared session lock unavailable", failure);
+            } finally {
+                parallelSessions.release();
             }
         };
         var registration = new FilterRegistrationBean<>(filter);
