@@ -1,7 +1,6 @@
 package com.sakezuki.backend.recommend.service;
 
 import com.sakezuki.backend.credit.CreditProperties;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -10,14 +9,26 @@ import java.time.ZoneOffset;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
-@Component @RequiredArgsConstructor
+@Component
 public class GenerationGuard {
     private final CreditProperties properties;
+    private final @org.jspecify.annotations.Nullable SharedGenerationBudget shared;
     private final ReentrantLock lock = new ReentrantLock();
     private LocalDate date = LocalDate.now(ZoneOffset.UTC);
     private int attempts;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    GenerationGuard(CreditProperties properties, @org.jspecify.annotations.Nullable SharedGenerationBudget shared) {
+        this.properties = properties;
+        this.shared = shared;
+    }
+
+    public GenerationGuard(CreditProperties properties) {
+        this(properties, null);
+    }
+
     public <T> T generate(Supplier<T> cached, Supplier<T> generate) {
+        if (shared != null) return shared.generate(cached, generate);
         if (!lock.tryLock()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "추천 생성이 혼잡합니다. 잠시 후 다시 시도해 주세요.");
         try {
             // 대기 중 다른 요청이 저장한 캐시는 다시 사용한다. 캐시 조회 자체는 일일 생성 한도를 소비하지 않는다.

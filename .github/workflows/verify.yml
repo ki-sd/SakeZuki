@@ -1,7 +1,7 @@
 name: 서비스 검증
 on:
   push:
-    branches: [feat/public-examples-history-ux]
+    branches: [main, feat/public-examples-history-ux]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -61,6 +61,7 @@ jobs:
           python3 scripts/test_catalog_image_pilot_ui.py
           python3 scripts/test_catalog_image_operating.py
           python3 scripts/test_install_impeccable.py
+          python3 -B deploy/blue-green/test_release.py
       - name: 분리 MySQL·전체 백엔드·Chromium 검증
         run: python3 scripts/test_auth_integration.py --e2e
       - name: 격리 UGC 운영 전환과 복구 스모크
@@ -71,6 +72,12 @@ jobs:
           python3 -B scripts/test_ugc_operational.py --seconds 2 3 2
       - name: Linux Docker 이미지 빌드와 기동
         run: python3 scripts/test_public_containers.py
+      - name: 격리 Blue/Green 전환 및 공유 인증 검증
+        run: |
+          docker pull nginx:alpine
+          (cd backend && bash ./gradlew --no-daemon bootJar)
+          python3 -B deploy/blue-green/test_nginx_slots.py
+          python3 -B deploy/blue-green/test_auth_slots.py
       - name: 실패한 테스트의 안전한 보고서 보관
         if: failure()
         uses: actions/upload-artifact@v4
