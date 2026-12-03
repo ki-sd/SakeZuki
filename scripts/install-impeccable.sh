@@ -81,6 +81,7 @@ verify_distribution() {
 
 materialize_skill() {
     python3 - "$1" "$2" <<'PY'
+import os
 import stat
 import sys
 import zipfile
@@ -89,6 +90,9 @@ from pathlib import Path, PurePosixPath
 base = Path(sys.argv[1])
 mode = sys.argv[2]
 prefix = ".agents/skills/impeccable/"
+skill_root = base / "skill"
+expected_files = set()
+expected_dirs = {skill_root}
 with zipfile.ZipFile(base / "universal.zip") as release:
     for entry in release.infolist():
         if entry.is_dir() or not entry.filename.startswith(prefix):
@@ -98,13 +102,43 @@ with zipfile.ZipFile(base / "universal.zip") as release:
             raise SystemExit(f"Invalid skill archive path: {entry.filename}")
         if stat.S_ISLNK(entry.external_attr >> 16):
             raise SystemExit(f"Unexpected symlink in skill archive: {entry.filename}")
-        path = base.joinpath("skill", *relative.parts)
+        path = skill_root.joinpath(*relative.parts)
         data = release.read(entry)
         if mode == "extract":
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        elif path.resolve() != path.absolute() or not path.is_file() or path.read_bytes() != data:
-            raise SystemExit(f"Installed skill file differs from the verified release: {relative}")
+        else:
+            expected_files.add(path)
+            parent = path.parent
+            while parent != skill_root:
+                expected_dirs.add(parent)
+                parent = parent.parent
+            if path.resolve() != path.absolute() or not path.is_file() or path.read_bytes() != data:
+                raise SystemExit(f"Installed skill file differs from the verified release: {relative}")
+
+if mode == "verify":
+    if skill_root.is_symlink() or not skill_root.is_dir():
+        raise SystemExit("Installed skill directory is missing or is a symlink.")
+    expected_top = {"universal.zip", "engine", "run", "skill", "state"}
+    for entry in base.iterdir():
+        if entry.is_symlink():
+            raise SystemExit(f"Unexpected symlink in cached installation: {entry.name}")
+        if entry.name not in expected_top:
+            raise SystemExit(f"Unexpected entry in cached installation: {entry.name}")
+    for root, dirs, files in os.walk(skill_root, followlinks=False):
+        root_path = Path(root)
+        for name in dirs:
+            dir_path = root_path / name
+            if dir_path.is_symlink():
+                raise SystemExit(f"Unexpected symlink in installed skill directory: {dir_path.relative_to(skill_root)}")
+            if dir_path not in expected_dirs:
+                raise SystemExit(f"Unexpected directory in installed skill directory: {dir_path.relative_to(skill_root)}")
+        for name in files:
+            file_path = root_path / name
+            if file_path.is_symlink():
+                raise SystemExit(f"Unexpected symlink in installed skill directory: {file_path.relative_to(skill_root)}")
+            if file_path not in expected_files:
+                raise SystemExit(f"Unexpected file in installed skill directory: {file_path.relative_to(skill_root)}")
 PY
 }
 
@@ -158,7 +192,7 @@ PY
 fi
 
 phase="cached installation integrity"
-[[ ! -L "$target" && ! -L "$target/engine" && ! -L "$target/run" ]]
+[[ ! -L "$target" && -d "$target" && ! -L "$target/engine" && ! -L "$target/run" && ! -L "$target/state" && -d "$target/state" ]]
 verify_distribution "$target"
 materialize_skill "$target" verify
 write_runner | cmp -s - "$target/run"
