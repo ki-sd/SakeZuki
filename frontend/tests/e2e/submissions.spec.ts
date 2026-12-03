@@ -180,7 +180,7 @@ test("delayed backend denials never carry protected writes across browser sessio
         await expect(page).toHaveURL(/\/account\/submissions\/new$/);
         release();
         for (const tab of [uploadTab,reviseTab,cancelTab]) await expect(tab).toHaveURL(/\/login\?returnTo=/);
-        await expect(paidTab.getByRole("link",{ name: "로그인",exact: true })).toBeVisible();
+        await expect(paidTab.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "로그인", exact: true })).toBeVisible();
         await expect(page.getByLabel("사케 한국어 이름 (필수)")).toHaveValue("");
         await page.getByRole("link",{ name: "내 제보 목록" }).click();
         await expect(page.getByText("표시할 제보가 없습니다.")).toBeVisible();
