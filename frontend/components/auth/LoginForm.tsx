@@ -78,7 +78,7 @@ export default function LoginForm({ returnTo, oauthError, signupClosed }: { retu
             <div className="my-6 border-t border-stone-200" />
             <button type="button" onClick={google} disabled={busy} className="ui-button-secondary w-full">Google로 계속하기</button>
             {policy.data?.emailEnabled && <Link href="/signup" className="ui-button-secondary mt-3 w-full justify-center">일반 회원가입</Link>}
-            {signupNotice ? <p role={signupClosed ? "alert" : "status"} className="mt-4 text-sm leading-6 text-stone-600">
+            {signupNotice ? <p role={signupClosed ? "alert" : "status"} className="mt-4 break-keep text-sm leading-6 text-stone-600">
                 현재 신규 가입을 받지 않습니다. 기존 이메일 및 Google 계정은 로그인할 수 있습니다.
             </p> : policy.data?.socialEnabled && <p className="mt-4 text-sm leading-6 text-stone-600">
                 처음이라면 Google로 가입할 수 있습니다.

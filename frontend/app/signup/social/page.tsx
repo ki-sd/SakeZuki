@@ -45,7 +45,7 @@ export default function SocialSignup() {
             {info.isPending ? <p className="mt-8" role="status">가입 정보를 확인하고 있습니다…</p> : info.isError ?
                 <div className="mt-8"><p role="alert">{errorMessage(info.error)}</p><Link href="/login" className="mt-5 inline-block underline">Google 로그인 다시 시작</Link></div> :
                 policy.isPending ? <p className="mt-8" role="status">가입 정책을 확인하고 있습니다.</p> : policy.isError || !policy.data?.socialEnabled ?
-                    <div className="mt-8"><p role="alert">현재 신규 가입을 받지 않습니다. 기존 계정으로 로그인하거나 사케를 둘러볼 수 있습니다.</p><Link href="/login" className="mt-5 inline-block underline">로그인으로 돌아가기</Link></div> :
+                    <div className="mt-8"><p className="break-keep" role="alert">현재 신규 가입을 받지 않습니다. 기존 계정으로 로그인하거나 사케를 둘러볼 수 있습니다.</p><Link href="/login" className="mt-5 inline-block underline">로그인으로 돌아가기</Link></div> :
                 <form method="post" onSubmit={submit} className="mt-8 flex flex-col gap-5">
                     {policy.data.initialCreditOnSignup && <p className="text-sm text-stone-600">가입하면 첫 추천에 쓸 수 있는 무료 크레딧을 받습니다.</p>}
                     <label className="flex flex-col gap-2 text-sm">이메일<input className="ui-input" value={info.data.email} readOnly autoComplete="email" /></label>

@@ -50,7 +50,7 @@ export default function SignupPage() {
         <section className="ui-panel mx-auto max-w-lg p-6 sm:p-9">
             <h1 className="text-3xl font-semibold">이메일 회원가입</h1>
             {policy.isPending ? <p className="mt-5" role="status">가입 정책을 확인하고 있습니다.</p> : !policy.data?.emailEnabled ?
-                <p className="mt-5" role="alert">현재 이메일 신규 가입을 받지 않습니다. 기존 계정은 로그인할 수 있습니다.</p> :
+                <p className="mt-5 break-keep" role="alert">현재 이메일 신규 가입을 받지 않습니다. 기존 계정은 로그인할 수 있습니다.</p> :
                 <form method="post" onSubmit={submit} className="mt-6">
                     {/* Credential controls have no native form names. */}
                     <fieldset disabled={busy} className="flex flex-col gap-4">
