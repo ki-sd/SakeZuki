@@ -21,6 +21,7 @@ public class AuthController {
     private final AuthService aService;
     private final AuthProperties properties;
     private final com.sakezuki.backend.identity.IdentityProperties identityPolicy;
+    private final com.sakezuki.backend.auth.SignupPolicy signupPolicy;
     private static final String REFRESH_COOKIE = "sakezuki_refresh";
 
     @GetMapping("/signup-policy")
@@ -28,7 +29,8 @@ public class AuthController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of(
                 "termsVersion", identityPolicy.getTermsVersion(), "privacyVersion", identityPolicy.getPrivacyVersion(),
                 "termsUrl", identityPolicy.getTermsUrl(), "privacyUrl", identityPolicy.getPrivacyUrl(),
-                "enabled", identityPolicy.signupEnabled(), "demoEnabled", properties.isDemoLoginEnabled()));
+                "enabled", signupPolicy.emailEnabled(), "emailEnabled", signupPolicy.emailEnabled(), "socialEnabled", signupPolicy.socialEnabled("GOOGLE"),
+                "initialCreditOnSignup", signupPolicy.emailEnabled(), "demoEnabled", properties.isDemoLoginEnabled()));
     }
 
     @GetMapping("/csrf")
@@ -72,6 +74,7 @@ public class AuthController {
     public ResponseEntity<SocialSignupResponseDTO> signupInfo(HttpServletRequest request) {
         var info = SocialLoginState.read(request, false).signup();
         if (info == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "가입 정보가 없습니다.");
+        signupPolicy.requireSocial(info.getProvider());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new SocialSignupResponseDTO(info.getProvider(), info.getEmail(), info.getName()));
     }

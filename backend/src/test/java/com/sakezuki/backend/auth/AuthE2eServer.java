@@ -60,6 +60,7 @@ public class AuthE2eServer {
                 Map.entry("IMG03C_PRIVATE_IMAGES_ENABLED", Boolean.toString(!ops))
         ).forEach(System::setProperty);
         if (!ops) Map.of(
+                "auth.signup-mode", "LEGACY",
                 "identity.terms-version", "browser-terms",
                 "identity.privacy-version", "browser-privacy",
                 "identity.terms-url", "/terms",

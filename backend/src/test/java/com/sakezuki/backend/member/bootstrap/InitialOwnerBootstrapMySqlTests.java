@@ -101,7 +101,8 @@ class InitialOwnerBootstrapMySqlTests {
 
         try (var browser = HttpClient.newBuilder().cookieHandler(new CookieManager()).build()) {
             var policy = browser.send(request("/api/auth/signup-policy").GET().build(), HttpResponse.BodyHandlers.ofString());
-            assertFalse(json.readTree(policy.body()).path("enabled").asBoolean());
+            assertFalse(json.readTree(policy.body()).path("emailEnabled").asBoolean());
+            assertFalse(json.readTree(policy.body()).path("socialEnabled").asBoolean());
             var csrf = browser.send(request("/api/auth/csrf").GET().build(), HttpResponse.BodyHandlers.ofString());
             var token = json.readTree(csrf.body());
             var login = browser.send(request("/api/auth/login").header("Content-Type", "application/json")

@@ -42,7 +42,7 @@ test("missing social session and callback cancellation show recovery links", asy
 test("phone input accepts only digits and inserts 3-4-4 hyphens", async ({ page }) => {
     // Only the one-time signup-info response is stubbed for this input-only test.
     await page.route("**/api/auth/social/signup-info", route => route.fulfill({ json: { provider: "GOOGLE", email: "form@example.invalid", name: "입력 테스트" } }));
-    await page.route("**/api/auth/signup-policy", route => route.fulfill({ json: { enabled: true, termsVersion: "test", privacyVersion: "test", termsUrl: "/terms", privacyUrl: "/privacy" } }));
+    await page.route("**/api/auth/signup-policy", route => route.fulfill({ json: { socialEnabled: true, emailEnabled: true, termsVersion: "test", privacyVersion: "test", termsUrl: "/terms", privacyUrl: "/privacy" } }));
     await page.goto("/signup/social");
     const phone = page.getByRole("textbox", { name: "전화번호", exact: true });
     await phone.fill("010abc"); await expect(phone).toHaveValue("010");
@@ -58,9 +58,10 @@ test("mobile Google signup requires both consents and can omit phone and address
         json: { provider: "GOOGLE", email: "form@example.invalid", name: "Google 이름" },
     }));
     await page.route("**/api/auth/signup-policy", route => route.fulfill({
-        json: { enabled: true, termsVersion: "terms-test", privacyVersion: "privacy-test", termsUrl: "/terms", privacyUrl: "/privacy" },
+        json: { socialEnabled: true, emailEnabled: true, termsVersion: "terms-test", privacyVersion: "privacy-test", termsUrl: "/terms", privacyUrl: "/privacy" },
     }));
     // Capture the browser contract without an actual Google session.
+    await page.route("**/api/auth/csrf", route => route.fulfill({ json: { token: "fixture", headerName: "X-CSRF-TOKEN" } }));
     await page.route("**/api/auth/social/signup", route => route.fulfill({ status: 422 }));
     await page.goto("/signup/social");
 
@@ -98,10 +99,10 @@ test("public legal drafts are available while signup policy is disabled", async 
         json: { provider: "GOOGLE", email: "form@example.invalid", name: "Google 이름" },
     }));
     await page.route("**/api/auth/signup-policy", route => route.fulfill({
-        json: { enabled: false, termsVersion: "", privacyVersion: "", termsUrl: "", privacyUrl: "" },
+        json: { socialEnabled: false, emailEnabled: false, termsVersion: "", privacyVersion: "", termsUrl: "", privacyUrl: "" },
     }));
     await page.goto("/signup/social");
-    await expect(page.getByRole("alert").filter({ hasText: "회원가입 약관을 준비 중입니다" })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "현재 신규 가입을 받지 않습니다" })).toBeVisible();
     await expect(page.getByRole("button", { name: "가입 완료" })).toHaveCount(0);
 
     await page.goto("/login");
@@ -149,7 +150,7 @@ test("one-click demo login reaches recommendations without showing paid balance"
 
 test("disabled demo policy hides the login control", async ({ page }) => {
     await page.route("**/api/auth/signup-policy", route => route.fulfill({
-        json: { enabled: false, demoEnabled: false, termsVersion: "", privacyVersion: "", termsUrl: "", privacyUrl: "" },
+        json: { socialEnabled: false, emailEnabled: false, demoEnabled: false, termsVersion: "", privacyVersion: "", termsUrl: "", privacyUrl: "" },
     }));
     await page.goto("/login");
     await expect(page.getByRole("button", { name: "이메일로 로그인" })).toBeEnabled();
@@ -297,3 +298,32 @@ test("email login, reload restoration, rotation, 403 and logout in Chromium", as
     await expect(page).toHaveURL(/\/login\?returnTo=/);
     expect((await csrfPost(context.request, "/api/auth/refresh")).status()).toBe(401);
 });
+
+
+for (const width of [320, 1440]) {
+    test(`closed signup leaves both sign-in methods available at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 800 });
+        await page.route("**/api/auth/signup-policy", route => route.fulfill({ json: {
+            emailEnabled: false, socialEnabled: false, demoEnabled: false, initialCreditOnSignup: false,
+            termsVersion: "", privacyVersion: "", termsUrl: "", privacyUrl: "",
+        } }));
+        await page.goto("/login?error=signup-closed");
+        await expect(page.getByRole("alert")).toContainText("기존 이메일 및 Google 계정은 로그인할 수 있습니다.");
+        await expect(page.getByRole("button", { name: "이메일로 로그인" })).toBeEnabled();
+        const google = page.getByRole("button", { name: "Google로 계속하기" });
+        await expect(google).toBeEnabled();
+        await expect(page.getByRole("link", { name: "일반 회원가입" })).toHaveCount(0);
+        await page.getByLabel("비밀번호", { exact: true }).focus();
+        await page.keyboard.press("Tab");
+        await expect(page.getByRole("button", { name: "이메일로 로그인" })).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(google).toBeFocused();
+        expect(await page.locator("body").evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(width);
+
+        await page.goto("/signup");
+        await expect(page.getByRole("main").getByRole("alert")).toContainText("현재 이메일 신규 가입을 받지 않습니다.");
+        await expect(page.getByRole("button", { name: "가입 완료" })).toHaveCount(0);
+        await page.getByRole("link", { name: "로그인으로 돌아가기" }).click();
+        await expect(page).toHaveURL(/\/login$/);
+    });
+}

@@ -194,7 +194,7 @@ export async function signupInfo() {
     return data;
 }
 export async function signupPolicy() {
-    return (await transport.get<{ termsVersion: string; privacyVersion: string; termsUrl: string; privacyUrl: string; enabled: boolean; demoEnabled: boolean }>("/signup-policy")).data;
+    return (await transport.get<{ termsVersion: string; privacyVersion: string; termsUrl: string; privacyUrl: string; emailEnabled: boolean; socialEnabled: boolean; initialCreditOnSignup: boolean; demoEnabled: boolean }>("/signup-policy")).data;
 }
 
 export function errorMessage(error: unknown) {

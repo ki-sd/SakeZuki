@@ -8,9 +8,26 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 @RequiredArgsConstructor
 public class ActiveMemberFilter extends OncePerRequestFilter {
+    private static final PathPatternRequestMatcher.Builder PATHS = PathPatternRequestMatcher.withDefaults();
+    private static final RequestMatcher ONBOARDING_ACCESS = new OrRequestMatcher(
+            PATHS.matcher(HttpMethod.GET, "/api/sake/**"),
+            PATHS.matcher(HttpMethod.GET, "/api/images/sakes/*/*"),
+            PATHS.matcher(HttpMethod.GET, "/api/examples/recommendations"),
+            PATHS.matcher(HttpMethod.GET, "/api/examples/recommendations/*"),
+            PATHS.matcher(HttpMethod.GET, "/api/auth/csrf"),
+            PATHS.matcher(HttpMethod.GET, "/api/auth/signup-policy"),
+            PATHS.matcher(HttpMethod.POST, "/api/auth/refresh"),
+            PATHS.matcher(HttpMethod.POST, "/api/auth/logout"),
+            PATHS.matcher(HttpMethod.GET, "/api/user/me"),
+            PATHS.matcher(HttpMethod.GET, "/api/user/account"));
+
     private final MemberService members;
     private final com.sakezuki.backend.auth.AuthProperties auth;
     @Override
@@ -26,6 +43,13 @@ public class ActiveMemberFilter extends OncePerRequestFilter {
                 response.setContentType("application/json;charset=UTF-8");
                 response.setHeader("Cache-Control", "no-store");
                 response.getWriter().write("{\"message\":\"사용할 수 없는 계정입니다.\"}");
+                return;
+            }
+            if (member.isOnboardingSignup() && !ONBOARDING_ACCESS.matches(request)) {
+                response.setStatus(403);
+                response.setContentType("application/json;charset=UTF-8");
+                response.setHeader("Cache-Control", "no-store");
+                response.getWriter().write("{\"message\":\"온보딩 완료 후 이용할 수 있습니다.\"}");
                 return;
             }
         }

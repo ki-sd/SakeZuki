@@ -269,6 +269,25 @@ class CatalogMigrationTests {
         assertEquals(counts, CATALOG.stream().collect(Collectors.toMap(table -> table, this::count)));
     }
 
+    @Test
+    void v19KeepsLegacyMembershipAndCreditData() {
+        flyway("18").migrate();
+        db.update("INSERT INTO MEMBER(email,name) VALUES('v19-legacy@example.invalid','기존 회원')");
+        var member = db.queryForObject("SELECT no FROM MEMBER WHERE email='v19-legacy@example.invalid'", Long.class);
+        db.update("INSERT INTO CREDIT_ACCOUNT(member_no,balance) VALUES(?,7)", member);
+        db.update("""
+                INSERT INTO CREDIT_LEDGER(member_no,reference_id,kind,delta,balance_after,created_at_epoch)
+                VALUES(?,'INITIAL','GRANT',10,10,100)
+                """, member);
+        var ledger = db.queryForList("SELECT * FROM CREDIT_LEDGER WHERE member_no=?", member);
+
+        assertEquals(1, flyway("19").migrate().migrationsExecuted);
+        flyway("19").validate();
+        assertFalse(db.queryForObject("SELECT onboarding_signup FROM MEMBER WHERE no=?", Boolean.class, member));
+        assertEquals(7L, db.queryForObject("SELECT balance FROM CREDIT_ACCOUNT WHERE member_no=?", Long.class, member));
+        assertEquals(ledger, db.queryForList("SELECT * FROM CREDIT_LEDGER WHERE member_no=?", member));
+    }
+
     private Flyway flyway(String target) {
         return Flyway.configure().dataSource(ds).cleanDisabled(false).target(target).load();
     }

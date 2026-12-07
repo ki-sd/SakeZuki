@@ -22,6 +22,8 @@ public class CreditTransactions {
         // 회원→잔액→요청 순서로 잠가 같은 회원의 예약과 환불이 서로 충돌하지 않게 한다.
         // 계정 상태도 매번 DB에서 확인해 아직 유효한 JWT로 비활성 계정이 과금되는 것을 막는다.
         if (!"ACTIVE".equals(mapper.lockMember(member))) throw error(HttpStatus.UNAUTHORIZED, "사용할 수 없는 계정입니다.");
+        if (mapper.onboardingSignup(member))
+            throw error(HttpStatus.FORBIDDEN, "온보딩 완료 후 추천을 사용할 수 있습니다.");
         Long demoExpiry = mapper.demoExpiry(member);
         boolean demo = demoExpiry != null;
         if (demo && !auth.allowsDemo(demoExpiry)) throw error(HttpStatus.UNAUTHORIZED, "체험 이용 시간이 종료되었습니다.");
@@ -73,8 +75,14 @@ public class CreditTransactions {
     }
 
     @Transactional
+    public void initializeOnboardingAccount(Long member) {
+        mapper.createAccount(member, 0);
+    }
+
+    @Transactional
     public void grantInitial(Long member) {
-        if (!"ACTIVE".equals(mapper.lockMember(member)) || mapper.demoExpiry(member) != null)
+        if (!"ACTIVE".equals(mapper.lockMember(member)) || mapper.demoExpiry(member) != null
+                || mapper.onboardingSignup(member))
             throw error(HttpStatus.FORBIDDEN, "이 계정에는 최초 크레딧을 지급할 수 없습니다.");
         Long balance = mapper.lockBalance(member);
         if (mapper.hasInitialGrant(member)) return;

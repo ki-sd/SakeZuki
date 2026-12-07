@@ -10,6 +10,7 @@ public class AuthProperties implements org.springframework.beans.factory.Initial
     private String frontendUrl = "http://localhost:3000";
     private boolean secureCookies = false;
     private boolean demoLoginEnabled;
+    private String signupMode = "CLOSED";
 
     public boolean allowsDemo(Long expires) {
         return demoLoginEnabled && expires != null && expires > java.time.Instant.now().getEpochSecond();

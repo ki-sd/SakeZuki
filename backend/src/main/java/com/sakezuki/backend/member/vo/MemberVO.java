@@ -9,6 +9,7 @@ import java.util.List;
 @Data
 public class MemberVO {
     private Long no, demoExpiresAtEpoch;
+    private boolean onboardingSignup;
     private String email,password,name,address1,address2,phone,status;
     private LocalDateTime createdAt,updatedAt;
     // 등급

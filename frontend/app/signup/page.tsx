@@ -24,7 +24,7 @@ export default function SignupPage() {
 
     async function submit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (busy || !policy.data?.enabled || !termsAccepted || !privacyAccepted) return;
+        if (busy || !policy.data?.emailEnabled || !termsAccepted || !privacyAccepted) return;
         if (password !== passwordConfirmation || new TextEncoder().encode(password).length > 72) {
             setError("비밀번호 확인 및 UTF-8 72바이트 제한을 확인해 주세요.");
             return;
@@ -49,8 +49,8 @@ export default function SignupPage() {
     return <><Header /><main id="main-content" className="page-shell py-12">
         <section className="ui-panel mx-auto max-w-lg p-6 sm:p-9">
             <h1 className="text-3xl font-semibold">이메일 회원가입</h1>
-            {policy.isPending ? <p className="mt-5" role="status">가입 정책을 확인하고 있습니다.</p> : !policy.data?.enabled ?
-                <p className="mt-5" role="alert">회원가입을 준비 중입니다. 기존 계정은 로그인할 수 있습니다.</p> :
+            {policy.isPending ? <p className="mt-5" role="status">가입 정책을 확인하고 있습니다.</p> : !policy.data?.emailEnabled ?
+                <p className="mt-5" role="alert">현재 이메일 신규 가입을 받지 않습니다. 기존 계정은 로그인할 수 있습니다.</p> :
                 <form method="post" onSubmit={submit} className="mt-6">
                     {/* Credential controls have no native form names. */}
                     <fieldset disabled={busy} className="flex flex-col gap-4">

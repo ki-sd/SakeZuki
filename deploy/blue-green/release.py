@@ -167,14 +167,24 @@ class Deployment:
         self.wait(lambda: self.slot_ready(release), "Candidate slot readiness failed", 120)
         self.copy_assets(release)
 
-    def slot_ready(self, release):
+    def slot_probe(self, release, kind, port, path):
         slot = release["slot"]
+        return self.nginx("wget", "-Y", "off", "-q", "-T", "4", "-O", "-",
+                          f"http://sakezuki-{kind}-{slot}:{port}{path}", capture=True, quiet=True)
+
+    def slot_policy(self, release):
+        ready = json.loads(self.slot_probe(release, "backend", 8080, "/api/health/ready"))
+        policy = ready.get("signupPolicy")
+        require(ready.get("status") == "UP" and isinstance(policy, str)
+                and re.fullmatch(r"auth-next-02:(?:CLOSED|LEGACY):(?:true|false):[0-9a-f-]{36}", policy),
+                "Slot signup policy is incompatible")
+        return policy
+
+    def slot_ready(self, release):
+        self.slot_policy(release)
         def direct(kind, port, path):
-            # Use Docker DNS inside the existing gateway network. No application port is published.
-            return self.nginx("wget", "-Y", "off", "-q", "-T", "4", "-O", "-",
-                              f"http://sakezuki-{kind}-{slot}:{port}{path}", capture=True, quiet=True)
-        require(json.loads(direct("backend", 8080, "/api/health/ready")).get("status") == "UP",
-                "Candidate backend is not ready")
+            return self.slot_probe(release, kind, port, path)
+
         require(isinstance(json.loads(direct("backend", 8080, "/api/sake/list?page=1")).get("list"), list),
                 "Candidate catalog API failed")
         require("<html" in direct("frontend", 3000, "/").lower(), "Candidate frontend failed")
@@ -266,6 +276,7 @@ class Deployment:
         self.save()
         try:
             self.stage(candidate, pull=advance)
+            require(self.slot_policy(old) == self.slot_policy(candidate), "Slot signup policies differ")
             workers = self.workers()
             require(workers, "Unable to identify active Nginx workers")
             self.state["pending"].update(phase="switching", workers=workers)

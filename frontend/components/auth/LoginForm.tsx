@@ -13,7 +13,7 @@ const subscribeHydration = () => () => {};
 const clientReady = () => true;
 const serverReady = () => false;
 
-export default function LoginForm({ returnTo, oauthError }: { returnTo: string | null; oauthError: boolean }) {
+export default function LoginForm({ returnTo, oauthError, signupClosed }: { returnTo: string | null; oauthError: boolean; signupClosed: boolean }) {
     const guard = useSessionGuard();
     const router = useRouter();
     const email = useRef<HTMLInputElement>(null);
@@ -23,6 +23,7 @@ export default function LoginForm({ returnTo, oauthError }: { returnTo: string |
     const policy = useQuery({ queryKey: ["signup-policy"], queryFn: signupPolicy, retry: false });
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(oauthError ? "Google 로그인이 취소되었거나 실패했습니다. 다시 시도해 주세요." : "");
+    const signupNotice = signupClosed || (policy.isSuccess && !policy.data.socialEnabled && !policy.data.emailEnabled);
     async function submit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
         if (!ready || pending.current || !email.current || !password.current) return;
@@ -76,8 +77,12 @@ export default function LoginForm({ returnTo, oauthError }: { returnTo: string |
             </form>
             <div className="my-6 border-t border-stone-200" />
             <button type="button" onClick={google} disabled={busy} className="ui-button-secondary w-full">Google로 계속하기</button>
-            <Link href="/signup" className="ui-button-secondary mt-3 w-full justify-center">일반 회원가입</Link>
-            <p className="mt-4 text-xs leading-6 text-stone-500">처음이라면 Google로 가입할 수 있습니다. 기존 이메일 계정은 따로 로그인해 주세요.</p>
+            {policy.data?.emailEnabled && <Link href="/signup" className="ui-button-secondary mt-3 w-full justify-center">일반 회원가입</Link>}
+            {signupNotice ? <p role={signupClosed ? "alert" : "status"} className="mt-4 text-sm leading-6 text-stone-600">
+                현재 신규 가입을 받지 않습니다. 기존 이메일 및 Google 계정은 로그인할 수 있습니다.
+            </p> : policy.data?.socialEnabled && <p className="mt-4 text-sm leading-6 text-stone-600">
+                처음이라면 Google로 가입할 수 있습니다.
+            </p>}
             {policy.data?.demoEnabled && <section className="mt-6 space-y-3 border-t border-stone-200 pt-5" aria-labelledby="demo-title">
                 <h2 id="demo-title" className="text-lg font-semibold">서비스 체험하기</h2>
                 <p className="text-sm text-stone-600">가입 없이 24시간 동안 추천을 받아볼 수 있습니다.</p>

@@ -21,7 +21,7 @@ export default function SocialSignup() {
     const [phone, setPhone] = useState("");
     async function submit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (busy || error || !termsAccepted || !privacyAccepted || !policy.data?.enabled) return;
+        if (busy || error || !termsAccepted || !privacyAccepted || !policy.data?.socialEnabled) return;
         const data = new FormData(event.currentTarget);
         setBusy(true);
         const operation = socialSignup({
@@ -42,12 +42,12 @@ export default function SocialSignup() {
     return <><Header /><main id="main-content" className="page-shell py-12">
         <section className="ui-panel mx-auto max-w-lg p-6 sm:p-9">
             <h1 className="text-3xl font-semibold">Google 회원가입</h1>
-            <p className="mt-3 text-sm text-stone-500">가입하면 첫 추천에 쓸 수 있는 무료 크레딧을 받습니다.</p>
             {info.isPending ? <p className="mt-8" role="status">가입 정보를 확인하고 있습니다…</p> : info.isError ?
                 <div className="mt-8"><p role="alert">{errorMessage(info.error)}</p><Link href="/login" className="mt-5 inline-block underline">Google 로그인 다시 시작</Link></div> :
-                policy.isPending ? <p className="mt-8" role="status">가입 정책을 확인하고 있습니다.</p> : policy.isError || !policy.data?.enabled ?
-                    <p className="mt-8" role="alert">회원가입 약관을 준비 중입니다. 기존 계정 로그인과 사케 탐색은 이용할 수 있습니다.</p> :
+                policy.isPending ? <p className="mt-8" role="status">가입 정책을 확인하고 있습니다.</p> : policy.isError || !policy.data?.socialEnabled ?
+                    <div className="mt-8"><p role="alert">현재 신규 가입을 받지 않습니다. 기존 계정으로 로그인하거나 사케를 둘러볼 수 있습니다.</p><Link href="/login" className="mt-5 inline-block underline">로그인으로 돌아가기</Link></div> :
                 <form method="post" onSubmit={submit} className="mt-8 flex flex-col gap-5">
+                    {policy.data.initialCreditOnSignup && <p className="text-sm text-stone-600">가입하면 첫 추천에 쓸 수 있는 무료 크레딧을 받습니다.</p>}
                     <label className="flex flex-col gap-2 text-sm">이메일<input className="ui-input" value={info.data.email} readOnly autoComplete="email" /></label>
                     <label className="flex flex-col gap-2 text-sm">이름<input className="ui-input" name="name" defaultValue={info.data.name} required maxLength={50} autoComplete="name" disabled={busy || !!error} /></label>
                     <div className="space-y-2">

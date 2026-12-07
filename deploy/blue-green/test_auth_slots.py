@@ -206,6 +206,58 @@ def auth_checks(blue, green, codes, exchanges, issuer):
     print("PASS: simulated Google OIDC Blue→Green and Green→Blue, forged state and callback replay rejected")
 
 
+def policy_checks(legacy, closed, codes, mysql):
+    jar = http.cookiejar.CookieJar()
+    browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), Redirects())
+
+    def post(slot, path, document):
+        csrf = json.loads(request(browser, slot, "/api/auth/csrf")[2])
+        return request(browser, slot, path, headers={
+            csrf["headerName"]: csrf["token"], "Content-Type": "application/json",
+        }, data=json.dumps(document).encode())
+
+    def google(start, target, code):
+        status, headers, _ = request(browser, start, "/oauth2/authorization/google")
+        assert status == 302
+        params = urllib.parse.parse_qs(urllib.parse.urlsplit(headers["Location"]).query)
+        codes[code] = params["nonce"][0]
+        return request(browser, target, "/login/oauth2/code/google?" +
+                       urllib.parse.urlencode({"state": params["state"][0], "code": code}))[1]["Location"]
+
+    def policy(slot):
+        return json.loads(request(browser, slot, "/api/health/ready")[2])["signupPolicy"]
+
+    assert ":LEGACY:" in policy(legacy)
+    assert ":CLOSED:" in policy(closed)
+    assert policy(legacy) != policy(closed)
+    assert google(legacy, closed, "closed-new").endswith("/login?error=signup-closed")
+    assert google(closed, legacy, "legacy-pending").endswith("/signup/social")
+    form = {"name": "Fixture", "termsVersion": "test-v1", "privacyVersion": "test-v1",
+            "termsAccepted": True, "privacyAccepted": True}
+    assert post(closed, "/api/auth/social/signup", form)[0] == 403
+    assert post(closed, "/api/auth/signup", {})[0] == 403
+    assert google(closed, legacy, "legacy-register").endswith("/signup/social")
+    assert post(legacy, "/api/auth/social/signup", form)[0] == 200
+    assert google(legacy, closed, "closed-known").endswith("/oauth/callback")
+    assert post(closed, "/api/auth/social/token", {})[0] == 200
+
+    # Synthetic previously created cohort is recognized from the shared DB by both JVMs.
+    run(*mysql, input="UPDATE MEMBER SET onboarding_signup=TRUE WHERE email='fixture@example.test';")
+    try:
+        assert google(closed, legacy, "limited-known").endswith("/oauth/callback")
+        status, _, body = post(legacy, "/api/auth/social/token", {})
+        assert status == 200
+        headers = {"Authorization": "Bearer " + json.loads(body)["accessToken"], "Content-Type": "application/json"}
+        for slot in (legacy, closed):
+            assert request(browser, slot, "/api/user/account", headers=headers)[0] == 200
+            assert request(browser, slot, "/api/recommend/food", headers=headers, data=b"{}")[0] == 403
+            assert request(browser, slot, "/api/user/sake-submissions", headers=headers, data=b"{}")[0] == 403
+        assert post(closed, "/api/auth/logout", {})[0] == 204
+    finally:
+        run(*mysql, input="UPDATE MEMBER SET onboarding_signup=FALSE WHERE email='fixture@example.test';")
+    print("PASS: cross-slot policy distinction, stale signup denial, known OAuth login and cohort write gates")
+
+
 def schema_checks(mysql, limited):
     def sql(command):
         return run(*mysql, input=command, capture_output=True).strip()
@@ -308,7 +360,7 @@ def main():
                    GEMINI_API_KEY="isolated-no-external-calls", GOOGLE_CLIENT_ID="isolated-client",
                    GOOGLE_CLIENT_SECRET="isolated-secret", GOOGLE_REDIRECT_URI="http://localhost/login/oauth2/code/google",
                    SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_GOOGLE_ISSUER_URI=issuer, DEMO_LOGIN_ENABLED="true",
-                   AUTH_FRONTEND_URL="http://localhost", AUTH_SECURE_COOKIES="false",
+                   AUTH_FRONTEND_URL="http://localhost", AUTH_SECURE_COOKIES="false", AUTH_SIGNUP_MODE="LEGACY",
                    IDENTITY_TERMS_VERSION="test-v1", IDENTITY_PRIVACY_VERSION="test-v1",
                    IDENTITY_TERMS_URL="/terms", IDENTITY_PRIVACY_URL="/privacy")
         try:
@@ -318,12 +370,20 @@ def main():
             stop(bootstrap)
             check_or_apply(mysql)
             check_or_apply(mysql)
+            processes = []
             for slot in slots:
                 process = start_backend(jar, slot, env, temp / f"backend-{slot}.log", shared=True)
                 cleanup.callback(stop, process)
                 until_ready(slot, process)
+                processes.append(process)
             check_readiness(*slots, mysql)
             auth_checks(*slots, codes, exchanges, issuer)
+            stop(processes[1])
+            closed_env = {**env, "AUTH_SIGNUP_MODE": "SOCIAL_PREVIEW"}
+            closed = start_backend(jar, slots[1], closed_env, temp / "backend-closed.log", shared=True)
+            cleanup.callback(stop, closed)
+            until_ready(slots[1], closed)
+            policy_checks(*slots, codes, mysql)
         except Exception:
             for log in temp.glob("*.log"):
                 print(log.name, "\n".join(log.read_text().splitlines()[-30:]), flush=True)

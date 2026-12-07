@@ -34,6 +34,7 @@ public class AuthServiceImpl implements AuthService {
     private final com.sakezuki.backend.credit.CreditTransactions credits;
     private final org.springframework.security.crypto.password.PasswordEncoder passwords;
     private final com.sakezuki.backend.auth.AuthProperties auth;
+    private final com.sakezuki.backend.auth.SignupPolicy signupPolicy;
     private static final String DEMO_DOMAIN = "@demo.sakezuki.invalid";
 
     @Override
@@ -54,7 +55,8 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public LoginResponseDTO socialSignup(SocialSignupDTO signupInfo, SocialSignupRequestDTO dto) {
-        if (!"GOOGLE".equals(signupInfo.getProvider()) || signupInfo.getProviderUserId() == null
+        signupPolicy.requireSocial(signupInfo.getProvider());
+        if (signupInfo.getProviderUserId() == null
                 || signupInfo.getEmail() == null || signupInfo.getEmail().isBlank() || signupInfo.getEmail().length() > 255)
             throw new IllegalArgumentException("Google 회원 정보를 확인할 수 없습니다.");
         MemberVO member = registration(signupInfo.getEmail(), dto);
@@ -64,6 +66,7 @@ public class AuthServiceImpl implements AuthService {
         newSocialAccount.setProvider(signupInfo.getProvider());
         newSocialAccount.setProviderUserId(signupInfo.getProviderUserId());
 
+        member.setOnboardingSignup(signupPolicy.onboardingSignup());
         mService.createSocialMember(member,newSocialAccount);
         return finishSignup(member, dto);
     }
@@ -71,6 +74,7 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public LoginResponseDTO emailSignup(com.sakezuki.backend.auth.dto.EmailSignupRequestDTO dto) {
+        signupPolicy.requireEmail();
         String email = dto.getEmail() == null ? "" : dto.getEmail().strip().toLowerCase(java.util.Locale.ROOT);
         if (email.length() > 255 || !email.matches("[^@\\s\\p{Cc}]+@[^@\\s\\p{Cc}]+\\.[^@\\s\\p{Cc}]+")
                 || email.endsWith(DEMO_DOMAIN))
@@ -113,9 +117,6 @@ public class AuthServiceImpl implements AuthService {
         } else {
             phone = null;
         }
-        // 개인정보를 추가 저장하기 전에 현재 승인된 약관 동의를 확인한다. 빈 설정은 가입을 허용하지 않는다.
-        if (!identityPolicy.signupEnabled())
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "회원가입 약관을 준비 중입니다.");
         if (!dto.isTermsAccepted() || !dto.isPrivacyAccepted()
                 || !identityPolicy.getTermsVersion().equals(dto.getTermsVersion())
                 || !identityPolicy.getPrivacyVersion().equals(dto.getPrivacyVersion()))
@@ -131,7 +132,8 @@ public class AuthServiceImpl implements AuthService {
 
     private LoginResponseDTO finishSignup(MemberVO member, SocialSignupRequestDTO dto) {
         verification.consent(member.getNo(), dto.getTermsVersion(), dto.getPrivacyVersion());
-        credits.grantInitial(member.getNo());
+        if (member.isOnboardingSignup()) credits.initializeOnboardingAccount(member.getNo());
+        else credits.grantInitial(member.getNo());
         return issue((CustomUserDetails) userDetailsService.loadUserByUsername(member.getEmail()));
     }
 

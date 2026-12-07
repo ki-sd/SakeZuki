@@ -18,6 +18,8 @@ public interface CreditMapper {
 
     @Select("SELECT status FROM MEMBER WHERE no=#{member} FOR UPDATE")
     String lockMember(Long member);
+    @Select("SELECT onboarding_signup FROM MEMBER WHERE no=#{member}")
+    boolean onboardingSignup(Long member);
     @Select("SELECT demo_expires_at_epoch FROM MEMBER WHERE no=#{member}")
     Long demoExpiry(Long member);
     @Select("SELECT EXISTS(SELECT 1 FROM CREDIT_LEDGER WHERE member_no=#{member} AND reference_id='INITIAL' AND kind='GRANT')")
