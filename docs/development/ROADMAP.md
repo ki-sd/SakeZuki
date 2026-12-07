@@ -16,6 +16,7 @@
 | AUTH-01 / P0 | Google 가입 최소화 · IN_REVIEW | V17, 가입 약관 검증 및 운영자의 문서 승인 | [가입·배포 안내](AUTH-01_SIGNUP_POLICY.md) |
 | AUTH-01B / P0 | 첫 운영자 일반 계정 · IN_REVIEW | V17과 운영자 실행 승인, IMG-03D 소유자 확인 | [운영 절차](AUTH-01B_INITIAL_OWNER.md) |
 | AUTH-02 / P1 | 이메일 가입과 방문자별 체험 · IN_REVIEW | 운영 약관 확정, V18 배포, 필요 시 체험 활성화 | [가입·배포 런북](AUTH-02_SIGNUP_AND_DEMO.md) |
+| AUTH-NEXT-01 / P1 | 정책·상세 설계 · 문서 검토 | AUTH-NEXT-02 신규 가입 게이트부터 분리 구현. 신규 공개 가입은 02–06 공동 검증과 승인 후 활성화 | [승인 정책](AUTH-NEXT-01_POLICY.md) · [구현 순서](AUTH-NEXT-01_DELIVERY.md) |
 | IMG-03D / P1 | 운영 카탈로그 개인 이미지 병렬 이관 · IN_REVIEW | PR #32 병합, 운영 CA·권한 및 복구 검증, 별도 실행 승인 | [운영 런북](IMG-03D_OPERATING_IMAGE_MIGRATION.md) |
 | IMG-04 / P0 | 기존 검증 이미지 공개 제공 · IN_REVIEW | 공개 승인 증빙, 기존 PRIVATE_DELIVERY 읽기 연결, 운영 승인 | [공개 전환 런북](IMG-04_PUBLIC_CATALOG_IMAGES.md) |
 | UGC-01 / P1 | 사용자 제보 스키마 및 Backend API · DONE | IMG-03B-3. 제출, 리비전, 첨부, 소유자 API 및 제한 | [제보 API](UGC-01_SUBMISSIONS.md) · 미적용 |

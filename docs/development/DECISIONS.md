@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | DEC-001 | Accepted | Java 21/Spring Boot, MyBatis/MySQL, Flyway를 현행 기준으로 사용한다. 이관 단계에서 다른 ORM·DB를 도입할 필요가 없다. | backend·DB. [PR #2](https://github.com/ki-sd/SakeZuki/pull/2). 스키마 추가는 새 Flyway 버전으로 검토 |
 | DEC-002 | Accepted | DB 후보 → LLM 재랭킹 및 공용 캐시를 유지한다. 개인 기록은 조회 시점마다 다시 생성하는 대신 당시 결과를 스냅샷으로 보관한다. | 추천·기록. [공개 UI 검증](../public-ui-validation-2026-11-19.md). 추천 품질이나 캐시 계약 변경 시 검토 |
-| DEC-003 | Accepted | 본인·성인확인 후 최초 10크레딧. 새 추천은 캐시 여부와 무관하게 1크레딧, 같은 멱등성 키 재시도 및 30일 기록 재열람은 추가 차감 없음. 실패 예약은 복구. | 인증·원장. [PR #2](https://github.com/ki-sd/SakeZuki/pull/2). 정책 변경은 사용자 결정과 별도 검증 필요 |
+| DEC-003 | 최초 지급 범위 Superseded · 과금/복구 유지 | 본인·성인확인 후 최초 10크레딧. 새 추천은 캐시 여부와 무관하게 1크레딧, 같은 멱등성 키 재시도 및 30일 기록 재열람은 추가 차감 없음. 실패 예약은 복구. | 인증·원장. [PR #2](https://github.com/ki-sd/SakeZuki/pull/2). 최초 지급 범위는 DEC-014의 승인된 신규 정책 활성화 시 대체. 기존 회원 지급분과 과금·복구·열람 계약을 유지 |
 | DEC-004 | Accepted | 기존 OCI ARM64를 운영 대상으로 유지하고 공개 도메인·HTTPS·OAuth는 별도 단계로 진행한다. | 인프라. [운영 상태](PROJECT_STATE.md). 공개 전 ARM64/운영 확인 |
 | DEC-005 | Proposed | 원본 외부 URL 장애 해소를 위해 R2와 안정적인 상품 매핑을 검토한다. 원본 URL 교체만 하는 대안과 권리·비용·누락/재실행 대응을 비교한다. | 저장·마이그레이션. [IMG 계획](ROADMAP.md). 출처·재배포 권한과 업로드 승인 후 실제 데이터 처리 |
 | DEC-006 | Accepted | 기존 사케 목록 UI를 메인에 복원한다. `/`와 `/sake`에서 검색 화면을 공유해 북마크, 로그인 복귀, 상세 경로를 보존한다. 공개 예시와 추천은 전용 경로에서 제공한다. | [UI-01 라우팅과 URL 계약](UI-01_SEARCH_HOME.md) |
@@ -17,6 +17,7 @@
 | DEC-011 | Proposed | 내부 PK를 유지하고 대상별 실제 FK 출처 테이블로 전환한다. 백필 검증 이후 레거시 ID에 NULL을 허용하며 신규 Guide 쓰기는 같은 트랜잭션에서 두 표현을 기록한다. | [IMG-03B-1 전환](IMG-03B-1_CATALOG_SOURCES.md) · 구버전 쓰기 작업을 중지한 뒤 전환 |
 | DEC-012 | Accepted | `backend/image-core`를 독립 Java 21 라이브러리로 두고 Backend·Tools의 Gradle composite build로 공유한다. 외부 다운로드·권리 정책은 Tools에서 유지한다. | [공통 모듈](IMG-03B-2_IMAGE_CORE.md) · 기존 Docker 컨텍스트 및 Wrapper 보존 |
 | DEC-013 | Proposed | 이미지 승인에 기본 비활성 MySQL 작업 큐를 사용한다. 작업 세대 아래 객체 attempt를 연결하고 외부 복사와 최종 공개를 나눈다. | [UGC-02C 승인 계약](UGC-02C_IMAGE_APPROVAL.md) · 독립 QA와 운영 검토 후 활성화 |
+| DEC-014 | Accepted · 구현 대기 | 신규 가입 Google·NAVER 전용. 기존 계정 로그인 유지. 잔액 0으로 시작하고 온보딩 및 서버 검증을 마치면 회원당 최초 10크레딧, 14일, 하루 무료 3회. | DEC-003의 최초 지급 및 AUTH-02의 가입 즉시 지급을 새 회원 정책에서 대체. [승인 정책](AUTH-NEXT-01_POLICY.md) · [출시 조건](AUTH-NEXT-01_DELIVERY.md) |
 
 - UGC-02B는 승인 입력과 반려·보완 결정을 별도 API 및 원장으로 관리한다. V9 잠금 아래 기존 카탈로그까지 검사하고, 양조장과 정규화한 일본어 이름의 충돌은 현재 검수 단계로 반환한다. [승인 식별·원장 계약](UGC-02B_CATALOG_APPROVAL.md)
 
