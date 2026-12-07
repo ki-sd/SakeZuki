@@ -51,7 +51,7 @@ import static org.junit.jupiter.api.Assertions.*;
         "spring.security.oauth2.client.registration.google.client-id=test",
         "spring.security.oauth2.client.registration.google.client-secret=test",
         "jwt.secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "identity.terms-version=test-v1", "identity.privacy-version=test-v1",
+        "auth.signup-mode=LEGACY", "identity.terms-version=test-v1", "identity.privacy-version=test-v1",
         "identity.terms-url=/terms", "identity.privacy-url=/privacy",
         "IMG03C_PRIVATE_IMAGES_ENABLED=true", "ugc.open-submissions=2", "ugc.uploads-per-day=2",
         "ugc.image-approval.enabled=true", "ugc.image-approval.poll-ms=3600000",

@@ -47,11 +47,13 @@ public class SignupPolicy {
     }
 
     public void requireEmail() {
-        if (!emailEnabled()) throw closed();
+        if (mode != Mode.LEGACY) throw closed();
+        requireTerms();
     }
 
     public void requireSocial(String provider) {
-        if (!socialEnabled(provider)) throw closed();
+        if (mode == Mode.CLOSED || !"GOOGLE".equals(provider)) throw closed();
+        requireTerms();
     }
 
     public String contract() {
@@ -76,6 +78,10 @@ public class SignupPolicy {
         } catch (IllegalArgumentException invalid) {
             return false;
         }
+    }
+
+    private void requireTerms() {
+        if (!termsReady()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "회원가입 약관을 준비 중입니다.");
     }
 
     private static ResponseStatusException closed() {
