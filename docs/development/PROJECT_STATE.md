@@ -54,6 +54,10 @@ AUTH-01이 PR #34로 병합됐다. 사용자는 정식 약관·PASS·SMS·이메
 
 사용자 제공 운영 기록 기준 PR #35 배포, V17, 운영 회원 1번, MySQL TLS·이관 역할 준비 및 IMG-03D 전체 실행이 완료됐다. 검증 객체 4,036건의 공개 전환은 [IMG-04](IMG-04_PUBLIC_CATALOG_IMAGES.md)에서 다룬다.
 
+## AUTH-NEXT-01 승인 정책과 현재 동작
+
+Google·NAVER 소셜 신규 가입과 온보딩 지급을 승인 정책으로 기록했다. 현재 main 동작과 후속 구현을 구분한다. 최신 운영 가입 플래그·회원 수·배포 SHA는 UNKNOWN이다. Oracle Support 회신을 기다리는 동안 운영 CI/CD와 배포는 보류한다. [승인 정책](AUTH-NEXT-01_POLICY.md)
+
 ## AUTH-02 일반 가입과 체험
 
 이메일·Google 가입과 최초 크레딧 지급, 방문자별 24시간 체험을 준비했다. V18은 체험 만료 시각만 추가한다. 공개 가입은 운영자가 승인된 약관·개인정보 처리방침을 설정한 뒤 활성화하고 체험은 별도 설정으로 제어한다. 기존 운영자의 최초 지급 및 HTTPS Compose 배포는 [AUTH-02 런북](AUTH-02_SIGNUP_AND_DEMO.md)을 따른다.
