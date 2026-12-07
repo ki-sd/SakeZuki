@@ -308,7 +308,7 @@ for (const width of [320, 1440]) {
             termsVersion: "", privacyVersion: "", termsUrl: "", privacyUrl: "",
         } }));
         await page.goto("/login?error=signup-closed");
-        await expect(page.getByRole("alert")).toContainText("기존 이메일 및 Google 계정은 로그인할 수 있습니다.");
+        await expect(page.getByRole("main").getByRole("alert")).toContainText("기존 이메일 및 Google 계정은 로그인할 수 있습니다.");
         await expect(page.getByRole("button", { name: "이메일로 로그인" })).toBeEnabled();
         const google = page.getByRole("button", { name: "Google로 계속하기" });
         await expect(google).toBeEnabled();
