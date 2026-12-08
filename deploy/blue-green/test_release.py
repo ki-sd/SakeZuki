@@ -31,12 +31,17 @@ class Fixture(Deployment):
         self.public_failure = False
         self.drain_failure = False
         self.stopped = []
+        self.policies = {}
         self.save()
         replace(self.routes, self.rendered(self.live))
 
     def stage(self, release, pull=True):
         if self.stage_failure:
             raise DeployError(self.stage_failure)
+
+    def slot_probe(self, release, kind, port, path):
+        return json.dumps({"status": "UP", "signupPolicy": self.policies.get(
+            release["generation"], "auth-next-02:CLOSED:false:00000000-0000-0000-0000-000000000000")})
 
     def https(self, path, local, marker=None):
         value = self.marker(self.live)
@@ -109,6 +114,21 @@ class ReleaseTests(unittest.TestCase):
             self.d.active_matches(self.d.state["active"])
             self.assertEqual(1, self.d.state["active"]["generation"])
             self.assertEqual("green", self.d.stopped[-1])
+
+    def test_mismatched_policy_preserves_routes_and_blocks_rollback(self):
+        self.deploy(2)
+        self.d.policies[1] = "auth-next-02:LEGACY:false:00000000-0000-0000-0000-000000000000"
+        with self.assertRaisesRegex(DeployError, "policies differ"):
+            self.d.run("rollback")
+        self.d.active_matches(self.d.state["active"])
+        self.assertEqual(2, self.d.state["active"]["generation"])
+
+    def test_old_slot_readiness_without_policy_cannot_switch(self):
+        self.d.policies[1] = None
+        with self.assertRaisesRegex(DeployError, "policy is incompatible"):
+            self.deploy(2)
+        self.d.active_matches(self.d.state["active"])
+        self.assertEqual(1, self.d.state["active"]["generation"])
 
     def test_bad_nginx_test_restores_previous(self):
         self.d.reload_failure = True

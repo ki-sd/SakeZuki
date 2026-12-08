@@ -57,7 +57,7 @@ def build_fixture(temp, deployment, number):
         conf.write_text(f"""
 server {{
     listen {port};
-    location = /api/health/ready {{ default_type application/json; return 200 '{{"status":"UP"}}'; }}
+    location = /api/health/ready {{ default_type application/json; return 200 '{{"status":"UP","signupPolicy":"auth-next-02:CLOSED:false:00000000-0000-0000-0000-000000000000"}}'; }}
     location = /api/sake/list {{ default_type application/json; return 200 '{{"list":[],"version":{number}}}'; }}
     location / {{ default_type text/html; return 200 '<html><body>frontend-{number}</body></html>'; }}
 }}

@@ -41,7 +41,7 @@ import static org.junit.jupiter.api.Assertions.*;
         "spring.security.oauth2.client.registration.google.client-secret=integration-test",
         "spring.ai.google.genai.api-key=integration-test", "logging.level.com.zaxxer.hikari=INFO",
         "jwt.secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-        ,"identity.terms-version=test-v1", "identity.privacy-version=test-v1", "identity.terms-url=/terms", "identity.privacy-url=/privacy"
+        ,"auth.signup-mode=LEGACY", "identity.terms-version=test-v1", "identity.privacy-version=test-v1", "identity.terms-url=/terms", "identity.privacy-url=/privacy"
 })
 class AuthMySqlIntegrationTests {
     @DynamicPropertySource static void database(DynamicPropertyRegistry properties) {
@@ -193,7 +193,7 @@ class AuthMySqlIntegrationTests {
     }
 
     @Test void flywayV4AndActualTablesAreValid() {
-        assertEquals(18, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1", Integer.class));
+        assertEquals(19, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='4' AND success=1", Integer.class));
         assertNotNull(db.queryForList("SELECT token_hash,family_id,used FROM AUTH_REFRESH_TOKEN LIMIT 1"));
     }

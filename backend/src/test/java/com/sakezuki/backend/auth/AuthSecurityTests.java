@@ -62,7 +62,12 @@ class AuthSecurityTests {
         @Bean com.sakezuki.backend.identity.IdentityProperties identityPolicy() { return new com.sakezuki.backend.identity.IdentityProperties(); }
         @Bean MemberService memberService() { return mock(MemberService.class); }
         @Bean CustomOidcUserService oidcUserService() { return mock(CustomOidcUserService.class); }
-        @Bean OAuth2LoginSuccessHandler success(MemberService members, AuthProperties p) { return new OAuth2LoginSuccessHandler(members, p); }
+        @Bean com.sakezuki.backend.auth.SignupPolicy signupPolicy(AuthProperties auth, com.sakezuki.backend.identity.IdentityProperties terms) {
+            return new com.sakezuki.backend.auth.SignupPolicy(auth, terms);
+        }
+        @Bean OAuth2LoginSuccessHandler success(MemberService members, AuthProperties p, com.sakezuki.backend.auth.SignupPolicy signup) {
+            return new OAuth2LoginSuccessHandler(members, p, signup);
+        }
         @Bean UserDetailsService users() { return email -> User.withUsername(email).password("unused").roles("USER").build(); }
         @Bean ClientRegistrationRepository clients() {
             return new InMemoryClientRegistrationRepository(CommonOAuth2Provider.GOOGLE.getBuilder("google")
@@ -187,7 +192,23 @@ class AuthSecurityTests {
         var auth = new OAuth2AuthenticationToken(user, user.getAuthorities(), "google");
         var request = new MockHttpServletRequest(); var response = new MockHttpServletResponse();
         var old = (MockHttpSession) request.getSession(); old.setAttribute("SPRING_SECURITY_CONTEXT", "oauth");
-        var handler = context.getBean(OAuth2LoginSuccessHandler.class);
+        var closed = context.getBean(OAuth2LoginSuccessHandler.class);
+        closed.onAuthenticationSuccess(request, response, auth);
+        assertEquals("http://localhost:3000/login?error=signup-closed", response.getRedirectedUrl());
+        assertTrue(old.isInvalid());
+        assertNull(request.getSession(false));
+
+        var legacy = new AuthProperties();
+        legacy.setSignupMode("LEGACY");
+        var terms = new com.sakezuki.backend.identity.IdentityProperties();
+        terms.setTermsVersion("test");
+        terms.setPrivacyVersion("test");
+        terms.setTermsUrl("/terms");
+        terms.setPrivacyUrl("/privacy");
+        var handler = new OAuth2LoginSuccessHandler(context.getBean(MemberService.class), legacy,
+                new com.sakezuki.backend.auth.SignupPolicy(legacy, terms));
+        request.getSession();
+        response = new MockHttpServletResponse();
         handler.onAuthenticationSuccess(request, response, auth);
         assertEquals("http://localhost:3000/signup/social", response.getRedirectedUrl());
         assertTrue(old.isInvalid());
@@ -195,7 +216,7 @@ class AuthSecurityTests {
         assertEquals("google-sub", SocialLoginState.read(request, false).signup().getProviderUserId());
         var social = new SocialAccountVO(); social.setMemberNo(7L);
         when(context.getBean(MemberService.class).findSocialAccount("GOOGLE", "google-sub")).thenReturn(social);
-        response = new MockHttpServletResponse(); handler.onAuthenticationSuccess(request, response, auth);
+        response = new MockHttpServletResponse(); closed.onAuthenticationSuccess(request, response, auth);
         assertEquals("http://localhost:3000/oauth/callback", response.getRedirectedUrl());
         assertEquals(7L, SocialLoginState.read(request, true).memberNo());
     }

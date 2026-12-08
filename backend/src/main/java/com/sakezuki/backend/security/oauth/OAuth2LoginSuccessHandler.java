@@ -22,18 +22,24 @@ import java.io.IOException;
 public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
     private final MemberService mService;
     private final AuthProperties properties;
+    private final com.sakezuki.backend.auth.SignupPolicy signupPolicy;
 
     @Override
     public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response, Authentication authentication) throws IOException, ServletException {
         OAuth2AuthenticationToken oauthToken=(OAuth2AuthenticationToken) authentication;
         OidcUser oidcUser=(OidcUser) oauthToken.getPrincipal();
 
-        String provider=oauthToken.getAuthorizedClientRegistrationId().toUpperCase();
+        String provider=oauthToken.getAuthorizedClientRegistrationId().toUpperCase(java.util.Locale.ROOT);
         String providerUserId=oidcUser.getSubject();
 
         SocialAccountVO socialAccount=mService.findSocialAccount(provider,providerUserId);
-        request.getSession().invalidate();
+        var previous = request.getSession(false);
+        if (previous != null) previous.invalidate();
         SecurityContextHolder.clearContext();
+        if (socialAccount == null && !signupPolicy.socialEnabled(provider)) {
+            response.sendRedirect(properties.getFrontendUrl() + "/login?error=signup-closed");
+            return;
+        }
         var session = request.getSession(true);
         session.setMaxInactiveInterval((int) properties.getSocialExpiration().getSeconds());
         Instant expiry = Instant.now().plus(properties.getSocialExpiration());

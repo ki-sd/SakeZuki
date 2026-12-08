@@ -58,6 +58,10 @@ PR #34는 병합됐으며 사용자 제공 운영은 PR #33/V16 기준이다. �
 
 운영자 제공 IMG-03D 결과는 검증 4,036건과 원본 404 1건이다. 기존 객체를 재사용하는 [공개 전환 명령](IMG-04_PUBLIC_CATALOG_IMAGES.md)을 적용한다. 운영 전환은 승인 대기다.
 
+## AUTH-NEXT-02 신규 가입 게이트
+
+[구현 및 독립 QA 안내](AUTH-NEXT-02_SIGNUP_GATE.md)는 기본 닫힘 설정, V19 이행, 기존 로그인과 신규 cohort 인가 및 두 슬롯의 동등성 검증을 설명한다. 이후 NAVER 연동은 이 가입 경계를 공유하며 신규 공개 가입은 AUTH-NEXT-03~06의 검증과 승인을 기다린다.
+
 ## AUTH-NEXT-01 인수인계
 
 인증 후속 작업은 [승인 정책](AUTH-NEXT-01_POLICY.md) → [상세 설계와 UI/UX](AUTH-NEXT-01_DESIGN.md) → [구현·QA 순서](AUTH-NEXT-01_DELIVERY.md)를 읽는다. 첫 구현은 AUTH-NEXT-02의 신규 가입 게이트다. 가입·온보딩·지급·Turnstile이 함께 검증되기 전 신규 공개 가입을 열지 않는다.
