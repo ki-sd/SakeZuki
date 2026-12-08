@@ -75,7 +75,7 @@ jobs:
       - name: 격리 Blue/Green 전환 및 공유 인증 검증
         run: |
           docker pull nginx:alpine
-          (cd backend && bash ./gradlew --no-daemon bootJar)
+          (cd backend && bash ./gradlew --no-daemon bootJar authE2eClasspath)
           python3 -B deploy/blue-green/test_nginx_slots.py
           python3 -B deploy/blue-green/test_auth_slots.py
       - name: 실패한 테스트의 안전한 보고서 보관

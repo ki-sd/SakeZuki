@@ -22,15 +22,23 @@ public class AuthController {
     private final AuthProperties properties;
     private final com.sakezuki.backend.identity.IdentityProperties identityPolicy;
     private final com.sakezuki.backend.auth.SignupPolicy signupPolicy;
+    private final com.sakezuki.backend.security.oauth.NaverOAuth naver;
     private static final String REFRESH_COOKIE = "sakezuki_refresh";
 
     @GetMapping("/signup-policy")
     public ResponseEntity<?> signupPolicy() {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of(
-                "termsVersion", identityPolicy.getTermsVersion(), "privacyVersion", identityPolicy.getPrivacyVersion(),
-                "termsUrl", identityPolicy.getTermsUrl(), "privacyUrl", identityPolicy.getPrivacyUrl(),
-                "enabled", signupPolicy.emailEnabled(), "emailEnabled", signupPolicy.emailEnabled(), "socialEnabled", signupPolicy.socialEnabled("GOOGLE"),
-                "initialCreditOnSignup", signupPolicy.emailEnabled(), "demoEnabled", properties.isDemoLoginEnabled()));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.ofEntries(
+                Map.entry("termsVersion", identityPolicy.getTermsVersion()),
+                Map.entry("privacyVersion", identityPolicy.getPrivacyVersion()),
+                Map.entry("termsUrl", identityPolicy.getTermsUrl()),
+                Map.entry("privacyUrl", identityPolicy.getPrivacyUrl()),
+                Map.entry("enabled", signupPolicy.emailEnabled()),
+                Map.entry("emailEnabled", signupPolicy.emailEnabled()),
+                Map.entry("socialEnabled", signupPolicy.socialEnabled("GOOGLE")),
+                Map.entry("initialCreditOnSignup", signupPolicy.emailEnabled()),
+                Map.entry("demoEnabled", properties.isDemoLoginEnabled()),
+                Map.entry("naverLoginEnabled", naver.isAvailable()),
+                Map.entry("naverSignupEnabled", naver.isAvailable() && signupPolicy.socialEnabled("NAVER"))));
     }
 
     @GetMapping("/csrf")
@@ -74,7 +82,7 @@ public class AuthController {
     public ResponseEntity<SocialSignupResponseDTO> signupInfo(HttpServletRequest request) {
         var info = SocialLoginState.read(request, false).signup();
         if (info == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "가입 정보가 없습니다.");
-        signupPolicy.requireSocial(info.getProvider());
+        requireSocial(info.getProvider());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new SocialSignupResponseDTO(info.getProvider(), info.getEmail(), info.getName()));
     }
@@ -83,7 +91,15 @@ public class AuthController {
     public ResponseEntity<LoginResponseDTO> signup(@RequestBody SocialSignupRequestDTO dto, HttpServletRequest request) {
         var info = SocialLoginState.read(request, true).signup();
         if (info == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "가입 정보가 없습니다.");
+        requireSocial(info.getProvider());
         return completeSignup(() -> aService.socialSignup(info, dto), request);
+    }
+
+    private void requireSocial(String provider) {
+        signupPolicy.requireSocial(provider);
+        if ("NAVER".equals(provider) && !naver.isAvailable())
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,
+                    "현재 네이버 회원가입을 받지 않습니다.");
     }
 
     @PostMapping("/social/token")

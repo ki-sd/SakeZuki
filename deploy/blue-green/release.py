@@ -178,7 +178,10 @@ class Deployment:
         require(ready.get("status") == "UP" and isinstance(policy, str)
                 and re.fullmatch(r"auth-next-02:(?:CLOSED|LEGACY):(?:true|false):[0-9a-f-]{36}", policy),
                 "Slot signup policy is incompatible")
-        return policy
+        oauth = ready.get("oauthProviderContract")
+        require(isinstance(oauth, str) and re.fullmatch(r"auth-next-03:(?:off|[0-9a-f-]{36})", oauth),
+                "Slot OAuth provider contract is incompatible")
+        return policy, oauth
 
     def slot_ready(self, release):
         self.slot_policy(release)
@@ -276,7 +279,7 @@ class Deployment:
         self.save()
         try:
             self.stage(candidate, pull=advance)
-            require(self.slot_policy(old) == self.slot_policy(candidate), "Slot signup policies differ")
+            require(self.slot_policy(old) == self.slot_policy(candidate), "Slot signup policies or OAuth provider contracts differ")
             workers = self.workers()
             require(workers, "Unable to identify active Nginx workers")
             self.state["pending"].update(phase="switching", workers=workers)

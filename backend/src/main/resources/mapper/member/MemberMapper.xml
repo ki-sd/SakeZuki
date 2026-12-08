@@ -35,6 +35,10 @@
         FROM SOCIAL_ACCOUNT
         WHERE provider=#{provider}
         AND provider_user_id=#{providerUserId}
+        <if test='provider == "NAVER"'>
+            AND CAST(provider AS BINARY)=CAST(#{provider} AS BINARY)
+            AND CAST(provider_user_id AS BINARY)=CAST(#{providerUserId} AS BINARY)
+        </if>
     </select>
 
     <insert id="insertMember" parameterType="com.sakezuki.backend.member.vo.MemberVO"

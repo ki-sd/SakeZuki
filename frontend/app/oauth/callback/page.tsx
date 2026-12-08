@@ -19,6 +19,6 @@ export default function OAuthCallback() {
         return () => { active = false; };
     }, [router]);
     return <><Header /><main id="main-content" className="page-shell py-16"><div className="ui-state" role="status">
-        {error ? <><p role="alert">{error}</p><Link href="/login" className="mt-5 inline-block underline">다시 로그인</Link></> : "Google 로그인 중…"}
+        {error ? <><p role="alert">{error}</p><Link href="/login" className="mt-5 inline-block underline">다시 로그인</Link></> : "소셜 로그인 중…"}
     </div></main></>;
 }

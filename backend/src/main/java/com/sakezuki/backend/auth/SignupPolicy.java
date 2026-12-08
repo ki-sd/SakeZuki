@@ -39,7 +39,7 @@ public class SignupPolicy {
     }
 
     public boolean socialEnabled(String provider) {
-        return "GOOGLE".equals(provider) && mode != Mode.CLOSED && termsReady();
+        return allowsSocial(provider) && termsReady();
     }
 
     public boolean onboardingSignup() {
@@ -52,8 +52,13 @@ public class SignupPolicy {
     }
 
     public void requireSocial(String provider) {
-        if (mode == Mode.CLOSED || !"GOOGLE".equals(provider)) throw closed();
+        if (!allowsSocial(provider)) throw closed();
         requireTerms();
+    }
+
+    private boolean allowsSocial(String provider) {
+        return ("GOOGLE".equals(provider) && mode != Mode.CLOSED)
+                || ("NAVER".equals(provider) && mode == Mode.SOCIAL_PREVIEW);
     }
 
     public String contract() {

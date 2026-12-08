@@ -189,12 +189,12 @@ export function logout() {
 
 export async function signupInfo() {
     const session = captureSession();
-    const { data } = await transport.get<{ provider: string; email: string; name: string }>("/social/signup-info");
+    const { data } = await transport.get<{ provider: "GOOGLE" | "NAVER"; email: string; name: string | null }>("/social/signup-info");
     requireSession(session);
     return data;
 }
 export async function signupPolicy() {
-    return (await transport.get<{ termsVersion: string; privacyVersion: string; termsUrl: string; privacyUrl: string; emailEnabled: boolean; socialEnabled: boolean; initialCreditOnSignup: boolean; demoEnabled: boolean }>("/signup-policy")).data;
+    return (await transport.get<{ termsVersion: string; privacyVersion: string; termsUrl: string; privacyUrl: string; emailEnabled: boolean; socialEnabled: boolean; initialCreditOnSignup: boolean; demoEnabled: boolean; naverLoginEnabled?: boolean; naverSignupEnabled?: boolean }>("/signup-policy")).data;
 }
 
 export function errorMessage(error: unknown) {

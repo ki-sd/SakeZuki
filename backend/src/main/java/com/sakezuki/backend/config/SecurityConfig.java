@@ -2,6 +2,16 @@ package com.sakezuki.backend.config;
 
 import com.sakezuki.backend.auth.AuthProperties;
 import com.sakezuki.backend.security.oauth.CustomOidcUserService;
+import com.sakezuki.backend.security.oauth.DiscardOAuthAuthorizedClients;
+import com.sakezuki.backend.security.oauth.NaverOAuth;
+import com.sakezuki.backend.security.oauth.ProviderBoundOAuthRequests;
+import org.springframework.security.oauth2.client.web.HttpSessionOAuth2AuthorizationRequestRepository;
+import org.springframework.boot.security.oauth2.client.autoconfigure.OAuth2ClientProperties;
+import org.springframework.boot.security.oauth2.client.autoconfigure.OAuth2ClientPropertiesMapper;
+import org.springframework.security.oauth2.client.endpoint.RestClientAuthorizationCodeTokenResponseClient;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import com.sakezuki.backend.security.oauth.OAuth2LoginSuccessHandler;
 import com.sakezuki.backend.security.oauth.SharedOAuthRequests;
 import org.springframework.beans.factory.ObjectProvider;
@@ -27,7 +37,7 @@ import org.springframework.security.web.savedrequest.NullRequestCache;
 @Configuration
 @EnableWebSecurity
 @EnableScheduling
-@EnableConfigurationProperties(AuthProperties.class)
+@EnableConfigurationProperties({AuthProperties.class, OAuth2ClientProperties.class, NaverOAuth.class})
 public class SecurityConfig {
     @Bean
     public AuthenticationManager authenticationManager(AuthenticationConfiguration config) throws Exception {
@@ -35,19 +45,41 @@ public class SecurityConfig {
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(ClientRegistrationRepository.class)
+    ClientRegistrationRepository registrations(OAuth2ClientProperties properties, NaverOAuth naver) {
+        var registrations = new OAuth2ClientPropertiesMapper(properties).asClientRegistrations();
+        if (naver.isAvailable()) registrations.put(NaverOAuth.REGISTRATION_ID, naver.registration());
+        return new InMemoryClientRegistrationRepository(registrations.values().stream().toList());
+    }
+
+    @Bean
     @Order(1)
     public SecurityFilterChain oauthChain(HttpSecurity http, CustomOidcUserService users,
                                           OAuth2LoginSuccessHandler success, AuthProperties properties,
                                           ObjectProvider<SharedOAuthRequests> sharedRequests) throws Exception {
+        var naverTokens = NaverOAuth.tokenClient();
+        var googleTokens = new RestClientAuthorizationCodeTokenResponseClient();
+        var naverUsers = NaverOAuth.userService();
         http.securityMatcher("/oauth2/**", "/login/oauth2/**")
+                .securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED)
                         .sessionFixation(fixation -> fixation.changeSessionId()))
                 .requestCache(cache -> cache.requestCache(new NullRequestCache()))
                 .oauth2Login(oauth -> {
-                    sharedRequests.ifAvailable(shared -> oauth.authorizationEndpoint(
-                            authorization -> authorization.authorizationRequestRepository(shared)));
-                    oauth.userInfoEndpoint(info -> info.oidcUserService(users))
+                    var shared = sharedRequests.getIfAvailable();
+                    var requests = new ProviderBoundOAuthRequests(shared != null ? shared
+                            : new HttpSessionOAuth2AuthorizationRequestRepository());
+                    oauth.authorizationEndpoint(authorization -> authorization.authorizationRequestRepository(requests));
+                    oauth.authorizedClientRepository(new DiscardOAuthAuthorizedClients())
+                            .tokenEndpoint(endpoint -> endpoint.accessTokenResponseClient(request ->
+                                    NaverOAuth.REGISTRATION_ID.equals(request.getClientRegistration().getRegistrationId())
+                                            ? naverTokens.getTokenResponse(request) : googleTokens.getTokenResponse(request)))
+                            .userInfoEndpoint(info -> info.oidcUserService(users).userService(request -> {
+                                if (!NaverOAuth.REGISTRATION_ID.equals(request.getClientRegistration().getRegistrationId()))
+                                    throw new OAuth2AuthenticationException("invalid_provider");
+                                return naverUsers.loadUser(request);
+                            }))
                             .successHandler(success)
                             .failureHandler((request, response, error) -> {
                                 var session = request.getSession(false);

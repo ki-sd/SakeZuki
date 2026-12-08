@@ -32,7 +32,7 @@ test("Google start and failed callback preserve routing through Next.js", async 
 
 test("missing social session and callback cancellation show recovery links", async ({ page }) => {
     await page.goto("/signup/social");
-    await expect(page.getByRole("link", { name: "Google 로그인 다시 시작", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "소셜 로그인 다시 시작", exact: true })).toBeVisible();
     await page.goto("/login?error=oauth");
     await expect(page.getByRole("alert").filter({ hasText: "취소되었거나 실패" })).toBeVisible();
     await page.goto("/account");
@@ -92,6 +92,61 @@ test("mobile Google signup requires both consents and can omit phone and address
         termsAccepted: true, privacyAccepted: true,
     });
 });
+
+for (const width of [320, 768, 1440]) {
+    test(`NAVER login and both signup headings at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 800 });
+        let enabled = false;
+        let preview = false;
+        let provider: "GOOGLE" | "NAVER" = "GOOGLE";
+        await page.route("**/api/auth/signup-policy", route => route.fulfill({ json: {
+            socialEnabled: preview, emailEnabled: false, initialCreditOnSignup: false,
+            naverLoginEnabled: enabled, naverSignupEnabled: enabled && preview,
+            termsVersion: "fixture", privacyVersion: "fixture", termsUrl: "/terms", privacyUrl: "/privacy",
+        } }));
+        await page.route("**/api/auth/social/signup-info", route => route.fulfill({ json: {
+            provider, email: "fixture@example.test", name: null,
+        } }));
+        await page.route("**/oauth2/authorization/naver", route => route.fulfill({ status: 200, body: "isolated" }));
+        await page.goto("/login");
+        await expect(page.getByRole("status").filter({ hasText: "기존 이메일 및 Google" })).toBeVisible();
+        const naver = page.getByRole("button", { name: "네이버 로그인", exact: true });
+        await expect(naver).toHaveCount(0);
+        enabled = true;
+        await page.reload();
+        const google = page.getByRole("button", { name: "Google로 계속하기" });
+        await expect(naver).toBeVisible();
+        await expect(page.getByRole("button", { name: "이메일로 로그인" })).toBeEnabled();
+        await google.focus();
+        await page.keyboard.press("Tab");
+        await expect(naver).toBeFocused();
+        expect(await naver.evaluate(button => {
+            const style = getComputedStyle(button);
+            return { outline: style.outlineStyle, color: style.color, background: style.backgroundColor };
+        })).toEqual({ outline: "solid", color: "rgb(255, 255, 255)", background: "rgb(3, 169, 77)" });
+        await page.keyboard.press("Enter");
+        await expect(page).toHaveURL(/oauth2\/authorization\/naver$/);
+        preview = true;
+        for (const name of ["Google", "네이버"]) {
+            provider = name === "Google" ? "GOOGLE" : "NAVER";
+            await page.goto("/signup/social");
+            const heading = page.getByRole("heading", { name: name + " 회원가입" });
+            await expect(heading).toBeVisible();
+            await expect(page.getByRole("textbox", { name: "이메일", exact: true })).toHaveValue("fixture@example.test");
+            await expect(page.getByRole("button", { name: "가입 완료" })).toBeDisabled();
+            expect(await heading.evaluate(node => {
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                return new Set(Array.from(range.getClientRects(), rect => rect.top)).size;
+            })).toBe(1);
+            expect(await page.locator("body").evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(width);
+        }
+        await page.goto("/login?error=naver-email");
+        await expect(page.getByRole("alert")).toContainText("이메일을 받지 못했습니다");
+        await page.goto("/login?error=account-conflict");
+        await expect(page.getByRole("alert")).toContainText("기존 계정으로 로그인");
+    });
+}
 
 test("public legal drafts are available while signup policy is disabled", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 720 });
