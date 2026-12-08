@@ -142,9 +142,9 @@ for (const width of [320, 768, 1440]) {
             expect(await page.locator("body").evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(width);
         }
         await page.goto("/login?error=naver-email");
-        await expect(page.getByRole("alert")).toContainText("이메일을 받지 못했습니다");
+        await expect(page.getByRole("main").getByRole("alert")).toContainText("이메일을 받지 못했습니다");
         await page.goto("/login?error=account-conflict");
-        await expect(page.getByRole("alert")).toContainText("기존 계정으로 로그인");
+        await expect(page.getByRole("main").getByRole("alert")).toContainText("기존 계정으로 로그인");
     });
 }
 
