@@ -17,6 +17,7 @@ export type Onboarding = {
     taste: keyof typeof tastes | null;
     purpose: keyof typeof purposes | null;
     personalization: boolean;
+    experienceRefreshRequired?: boolean;
     experience: { id: string; version: string; example: PublicExample } | null;
 };
 

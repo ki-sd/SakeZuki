@@ -54,7 +54,8 @@ function OnboardingForm({ memberNo }: { memberNo: number }) {
     const state = query.data;
     const optional = state?.stage === "OPTIONAL";
     const resumeStep = state?.stage === "OPTIONAL" ? "PROFILE" :
-        state?.stage === "COMPLETE" ? "VERIFICATION_PENDING" : state?.stage;
+        state?.experienceRefreshRequired ? "EXPERIENCE" :
+        state?.stage === "COMPLETE" ? "PROFILE" : state?.stage;
     const step = editing ?? resumeStep;
 
     useEffect(() => { heading.current?.focus(); }, [step]);
@@ -149,6 +150,7 @@ function OnboardingForm({ memberNo }: { memberNo: number }) {
             </div>
         </form>}
         {step === "EXPERIENCE" && <div className="space-y-5">
+            {state.experienceRefreshRequired && <p role="status">추천 예시가 변경되었습니다. 새 예시를 확인해 주세요.</p>}
             <p className="break-keep text-sm text-stone-700">두 방향 중 하나를 선택하세요. 체험용 예시에는 크레딧이 들지 않습니다.</p>
             {choices.isPending ? <p role="status">예시를 불러오는 중입니다.</p> : choices.isError ?
                 <button className="ui-button-secondary" onClick={() => choices.refetch()}>예시 다시 불러오기</button> :

@@ -35,6 +35,7 @@ test("public examples share the live recommendation product layout at 390px and 
             await page.goto(direction === "sake" ? "/recommend?food=격리%20비교%20생선구이" : "/recommend?sakeNo=4");
             await expect(page.getByText(/잔여 크레딧 \d+개/)).toBeVisible();
             await page.getByRole("button", { name: "추천받기", exact: true }).click();
+            await page.getByRole("button", { name: "차감하고 추천받기", exact: true }).click();
             const actualResult = page.getByRole("region", { name: "추천 결과" });
             await expect(actualResult.getByText(direction === "sake" ? "비교용 사케 추천 이유" : "비교용 음식 추천 이유").first()).toBeVisible();
 

@@ -4,12 +4,15 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import CreditApprovalDialog from "@/components/credit/CreditApprovalDialog";
+import CreditBalances from "@/components/credit/CreditBalances";
+import { changedCreditApproval } from "@/app/api/recommend";
 import Header from "@/components/layout/Header";
 import PairingResult, { ProductFacts } from "@/components/recommend/PairingResult";
 import SakeImage from "@/components/sake/SakeImage";
 import { useAuth, useSessionGuard } from "@/components/auth/AuthProvider";
 import { errorMessage } from "@/app/api/auth";
-import { getAccount, type History } from "@/app/api/account";
+import { getAccount, type Account, type CreditApproval, type CreditSummary, type History } from "@/app/api/account";
 import { prepareRecommendation, requestNewRecommendation } from "@/app/api/recommendation-flow";
 import { getSakeDetail, searchSake } from "@/app/api/sake";
 import { snapshotView, type RecommendationInput, type Snapshot } from "@/types/pairing";
@@ -34,7 +37,9 @@ function RecommendContent() {
     const [error, setError] = useState("");
     const [completed, setCompleted] = useState<{ owner: number | undefined; result: Snapshot } | null>(null);
     const [duplicate, setDuplicate] = useState<{ previous: History; condition: RecommendationInput; owner: number | undefined } | null>(null);
+    const [confirmation, setConfirmation] = useState<{ input: RecommendationInput; credits: CreditSummary; message?: string } | null>(null);
     const notice = useRef<HTMLElement>(null);
+    const failure = useRef<HTMLDivElement>(null);
     const account = useQuery({ queryKey: ["account", auth.member?.memberNo], queryFn: getAccount, enabled: auth.status === "authenticated", retry: false });
     const initial = useQuery({ queryKey: ["sakeDetail", initialNo], queryFn: () => getSakeDetail(initialNo), enabled: validNo, retry: false });
     const initialSake: SakeSearchItem | null = initial.data ? { no: initial.data.no, nameKo: initial.data.nameKo, nameJa: initial.data.nameJa, imageUrl: initial.data.imageUrl } : null;
@@ -46,25 +51,37 @@ function RecommendContent() {
     const currentDuplicate = duplicate?.owner === auth.member?.memberNo ? duplicate : null;
     const result = completed?.owner === auth.member?.memberNo ? completed?.result : null;
     useEffect(() => { if (currentDuplicate) notice.current?.focus(); }, [currentDuplicate]);
-    function clearResult() { setDuplicate(null); setCompleted(null); setError(""); }
-    async function execute(input: RecommendationInput, confirmed: boolean) {
+    useEffect(() => { if (error) failure.current?.focus(); }, [error]);
+    function clearResult() { setDuplicate(null); setCompleted(null); setConfirmation(null); setError(""); }
+    async function execute(input: RecommendationInput, confirmed: boolean, approval?: CreditApproval) {
         // React의 상태 반영 전 연속 클릭도 막는다. 실제 차감·인증 검증은 서버가 매번 수행한다.
         if (busyRef.current || !allowed) return;
-        busyRef.current = true; setBusy(true); setError(""); setCompleted(null); setDuplicate(null);
+        busyRef.current = true; setBusy(true); setError(""); setCompleted(null); setDuplicate(null); setConfirmation(null);
         const owner = auth.member?.memberNo;
         const valid = guard();
         try {
             if (confirmed) {
-                const result = await requestNewRecommendation(input);
+                const result = await requestNewRecommendation(input, approval);
                 if (valid()) setCompleted({ owner, result });
             } else {
-                const decision = await prepareRecommendation(input);
+                const decision = await prepareRecommendation(input, !demo && !!account.data?.credits);
                 if (valid()) {
                     if (decision.type === "duplicate") setDuplicate({ ...decision, owner });
-                    else setCompleted({ owner, result: decision.result });
+                    else if (decision.type === "approval" && account.data?.credits)
+                        setConfirmation({ input, credits: account.data.credits });
+                    else if (decision.type === "completed") setCompleted({ owner, result: decision.result });
                 }
             }
-        } catch (error) { if (valid()) setError(errorMessage(error)); }
+        } catch (error) {
+            if (valid()) {
+                const changed = changedCreditApproval(error);
+                if (changed) {
+                    queryClient.setQueryData<Account>(["account", owner], previous =>
+                        previous ? { ...previous, balance: changed.credits.balance, credits: changed.credits } : previous);
+                    setConfirmation({ input, credits: changed.credits, message: changed.message });
+                } else setError(errorMessage(error));
+            }
+        }
         finally {
             if (valid()) {
                 busyRef.current = false; setBusy(false);
@@ -83,7 +100,7 @@ function RecommendContent() {
         <aside className="ui-panel p-5 text-sm leading-7" aria-label="추천 이용 상태">
             {auth.status === "loading" || (auth.status === "authenticated" && account.isPending) ? <p role="status">이용 가능 여부를 확인하는 중…</p> :
                 account.isError && auth.status === "authenticated" ? <p role="alert">회원 정보를 확인하지 못했습니다. {errorMessage(account.error)}</p> :
-                demo && allowed ? <p className="font-semibold">무료 체험 계정</p> : allowed ? <><p className="font-semibold">잔여 크레딧 {account.data?.balance}개</p>{account.data?.balance === 0 && <p>크레딧이 부족합니다. 이전 추천은 무료로 볼 수 있습니다.</p>}</> :
+                demo && allowed ? <p className="font-semibold">무료 체험 계정</p> : account.data?.credits && (allowed || account.data.credits.grantPending) ? <CreditBalances credits={account.data.credits} /> : allowed ? <><p className="font-semibold">잔여 크레딧 {account.data?.balance}개</p>{account.data?.balance === 0 && <p>크레딧이 부족합니다. 이전 추천은 무료로 볼 수 있습니다.</p>}</> :
                     auth.status === "anonymous" ? <p>추천을 받으려면 <Link href={loginHref} className="underline underline-offset-4">로그인</Link>해 주세요.</p> :
                     <p>이 계정은 아직 추천을 이용할 수 없습니다.</p>}
             <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2"><Link className="underline underline-offset-4" href="/examples">추천 예시</Link><Link className="underline underline-offset-4" href="/account">마이페이지</Link></div>
@@ -113,16 +130,21 @@ function RecommendContent() {
             </form>
         </section>
         {busy && <p role="status" className="ui-state">추천을 불러오는 중…</p>}
-        {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-5 text-sm leading-7 text-red-800"><p>{error}</p><p className="mt-2">이전 기록을 확인하지 못하면 크레딧을 차감하지 않습니다. 응답이 끊겼다면 같은 조건으로 다시 확인해 주세요.</p></div>}
+        {error && <div ref={failure} tabIndex={-1} role="alert" className="rounded-lg border border-red-200 bg-red-50 p-5 text-sm leading-7 text-red-800"><p>{error}</p><p className="mt-2">이전 기록을 확인하지 못하면 크레딧을 차감하지 않습니다. 응답이 끊겼다면 같은 조건으로 다시 확인해 주세요.</p></div>}
         {currentDuplicate && <section ref={notice} tabIndex={-1} role="region" aria-labelledby="duplicate-title" className="rounded-lg border border-amber-300 bg-amber-50 p-6 focus-visible:outline-2 focus-visible:outline-stone-700">
             <h2 id="duplicate-title" className="text-lg font-semibold">같은 조건의 추천 기록이 있습니다</h2>
             <p className="mt-3 text-sm leading-7 text-stone-600">추천일 {new Date(currentDuplicate.previous.completedAtEpoch * 1000).toLocaleString("ko-KR")} · 열람 만료 {new Date(currentDuplicate.previous.expiresAtEpoch * 1000).toLocaleString("ko-KR")}</p>
             <p className="mt-2 text-sm leading-7">새로 추천받아도 이전과 같은 결과가 나올 수 있습니다.</p>
             <div className="mt-5 flex flex-wrap gap-3"><Link className="ui-button" href={`/account/recommendations/${currentDuplicate.previous.id}`}>이전 결과 보기 (무료)</Link>
-                <button type="button" className="ui-button-secondary" disabled={busy || (!demo && !account.data?.balance)} onClick={() => execute(currentDuplicate.condition, true)}>{demo ? "새로 추천받기 (무료)" : "새로 추천받기 (1크레딧)"}</button>
+                <button type="button" className="ui-button-secondary" disabled={busy || (!demo && !(account.data?.credits?.availableBalance ?? account.data?.balance))} onClick={() => {
+                        if (!demo && account.data?.credits) setConfirmation({ input: currentDuplicate.condition, credits: account.data.credits });
+                        else void execute(currentDuplicate.condition, true);
+                    }}>{demo ? "새로 추천받기 (무료)" : "새로 추천받기 (1크레딧)"}</button>
                 <button type="button" className="min-h-11 px-3 text-sm underline" onClick={() => setDuplicate(null)}>취소</button></div>
-            {!demo && !account.data?.balance && <p className="mt-3 text-sm">크레딧이 부족합니다.</p>}
+            {!demo && !(account.data?.credits?.availableBalance ?? account.data?.balance) && <p className="mt-3 text-sm">크레딧이 부족합니다.</p>}
         </section>}
+        {confirmation && <CreditApprovalDialog credits={confirmation.credits} message={confirmation.message}
+            close={() => setConfirmation(null)} confirm={approval => void execute(confirmation.input, true, approval)} />}
         {result && <PairingResult result={snapshotView(result)} />}
     </main></>;
 }

@@ -1,8 +1,16 @@
 import api from "./axios";
+export type CreditCategory = "ONBOARDING_FREE" | "LEGACY";
+export type CreditApproval = { category: CreditCategory; cost: number };
+export type CreditSummary = {
+    balance: number; availableBalance: number; legacyBalance: number; onboardingFreeBalance: number;
+    freeUsedToday: number; freeDailyLimit: number; freeRemainingToday: number;
+    freeExpiresAtEpoch: number | null; resetsAtEpoch: number; eligibleCategories: CreditCategory[];
+    grantPending: boolean; hasExpiredGrant: boolean; recommendationCost: number;
+};
 export type Account = {
     name?: string; demo?: boolean; recommendationEnabled?: boolean; verified: boolean; balance: number; verificationAvailable: boolean;
     termsVersion: string; privacyVersion: string; termsUrl: string; privacyUrl: string;
-    historyDays: number; initialGrant: number;
+    historyDays: number; initialGrant: number; credits?: CreditSummary;
 };
 export type History = { id: string; kind: "SAKE" | "FOOD"; inputValue: string; inputLabel: string; completedAtEpoch: number; expiresAtEpoch: number };
 export type Ledger = { id: number; referenceId: string; kind: string; delta: number; balanceAfter: number; createdAtEpoch: number };
