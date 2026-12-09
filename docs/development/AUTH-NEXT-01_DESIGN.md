@@ -1,6 +1,6 @@
 # AUTH-NEXT-01 상세 설계
 
-[승인 정책과 미결 사항](AUTH-NEXT-01_POLICY.md) · [후속 작업과 검증](AUTH-NEXT-01_DELIVERY.md). 아래 상태명·API·필드·잠금 순서는 설계안이다. 운영 DB 조사와 실제 스키마 결정은 후속 단계에 속한다.
+[승인 정책과 미결 사항](AUTH-NEXT-01_POLICY.md) · [후속 작업과 검증](AUTH-NEXT-01_DELIVERY.md). 아래 상태명·API·필드·잠금 순서는 설계안이다. 실제 크레딧 스키마, DATE 키, 초기화·만료 경계 및 차감 승인 계약은 [AUTH-NEXT-05](AUTH-NEXT-05_CREDIT_LIFECYCLE.md)를 따른다.
 
 이 문서의 초기 DB·이메일 설계에 대한 후속 구현 결정은 [AUTH-NEXT-03A 회원 식별 구조](AUTH-NEXT-03A_MEMBER_IDENTITY.md)를 따른다.
 
