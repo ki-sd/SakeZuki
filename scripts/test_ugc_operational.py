@@ -33,7 +33,7 @@ VIEWS = ("IMAGE_CURRENT_PUBLIC_GRANT", "IMAGE_DELIVERY_CANDIDATE", "PUBLIC_SAKE_
 USER = "/api/user/sake-submissions"
 ADMIN = "/api/admin/sake-submissions"
 BASE = "http://127.0.0.1:8314"
-RUNTIME_SCHEMA_VERSION = 20
+RUNTIME_SCHEMA_VERSION = 21
 
 
 def report(label, **fields):

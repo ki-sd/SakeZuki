@@ -11,6 +11,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -107,6 +108,70 @@ class OnboardingSignupMySqlTests {
         assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM CREDIT_LEDGER WHERE member_no=?", Long.class, member));
         assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM RECOMMEND_REQUEST WHERE member_no=?", Long.class, member));
         assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM CATALOG_SUBMISSION WHERE owner_no=?", Long.class, member));
+    }
+
+    @Test void onboardingResumesPerMemberAndExperienceNeverSpendsCredits() throws Exception {
+        var subject = UUID.randomUUID().toString();
+        var token = auth.socialSignup(new SocialSignupDTO("NAVER", subject, null, "원래 이름"), agreement()).getAccessToken();
+        var other = auth.socialSignup(new SocialSignupDTO("NAVER", subject + "-other", null, "다른 회원"), agreement()).getAccessToken();
+        var json = new tools.jackson.databind.ObjectMapper();
+        var balance = db.queryForObject("SELECT SUM(balance) FROM CREDIT_ACCOUNT", Long.class);
+        var ledger = db.queryForObject("SELECT COUNT(*) FROM CREDIT_LEDGER", Long.class);
+        var history = db.queryForObject("SELECT COUNT(*) FROM RECOMMEND_REQUEST", Long.class);
+        try (var client = HttpClient.newHttpClient(); var second = HttpClient.newHttpClient()) {
+            var base = "/api/user/onboarding";
+            assertEquals("PROFILE", json.readTree(onboard(client, token, "GET", "", null, 200)).path("stage").asText());
+            onboard(client, token, "PUT", "/preferences", Map.of("version", 0, "taste", "NONE", "purpose", "PAIRING", "personalization", false), 409);
+            onboard(client, token, "PUT", "/profile", Map.of("version", 0, "displayName", "  "), 400);
+            var profile = Map.of("version", 0, "displayName", "사케 日本", "memberNo", 999);
+            assertEquals("PREFERENCES",
+                json.readTree(onboard(client, token, "PUT", "/profile", profile, 200)).path("stage").asText());
+            assertEquals(1, json.readTree(onboard(second, token, "PUT", "/profile", profile, 200)).path("version").asInt());
+            onboard(second, token, "PUT", "/profile", Map.of("version", 0, "displayName", "오래된 입력"), 409);
+            onboard(second, token, "PUT", "/preferences", Map.of("version", 1, "taste", "BAD", "purpose", "PAIRING", "personalization", false), 400);
+            onboard(second, token, "PUT", "/preferences", Map.of("version", 1, "taste", "NONE", "purpose", "UNSURE", "personalization", false), 200);
+            onboard(client, token, "POST", "/experience", Map.of("version", 2, "exampleSlug", "missing"), 404);
+            var first = json.readTree(onboard(client, token, "POST", "/experience",
+                    Map.of("version", 2, "exampleSlug", "grilled-fish"), 200));
+            assertEquals("SAKE", first.path("experience").path("example").path("kind").asText());
+            var response = onboard(second, token, "POST", "/experience", Map.of("version", 3, "exampleSlug", "junmai-food"), 200);
+            var resumed = json.readTree(onboard(client, token, "GET", "", null, 200));
+            assertEquals(json.readTree(response), resumed);
+            var experience = resumed.path("experience");
+            assertEquals("FOOD", experience.path("example").path("kind").asText());
+            var proof = Map.of("version", 4, "experienceId", experience.path("id").asText(),
+                    "exampleVersion", experience.path("version").asText());
+            onboard(client, other, "POST", "/experience/confirm", proof, 409);
+            onboard(client, token, "POST", "/experience/confirm", Map.of("version", 4, "experienceId", experience.path("id").asText(),
+                    "exampleVersion", "wrong"), 409);
+            var waiting = onboard(second, token, "POST", "/experience/confirm", proof, 200);
+            assertEquals("VERIFICATION_PENDING", json.readTree(waiting).path("stage").asText());
+            assertEquals(waiting, onboard(client, token, "POST", "/experience/confirm", proof, 200));
+            onboard(second, token, "PUT", "/preferences", Map.of("version", 5, "taste", "DRY", "purpose", "EXPLORING",
+                    "personalization", true, "stage", "COMPLETE"), 200);
+            assertEquals("VERIFICATION_PENDING", json.readTree(onboard(client, token, "GET", "", null, 200)).path("stage").asText());
+            assertEquals(403, request(client, "/api/recommend/food", token, true));
+            assertEquals(403, request(client, "/api/user/sake-submissions/uploads/intent", token, true));
+            assertEquals("PROFILE", json.readTree(onboard(client, other, "GET", "", null, 200)).path("stage").asText());
+        }
+        assertEquals(balance, db.queryForObject("SELECT SUM(balance) FROM CREDIT_ACCOUNT", Long.class));
+        assertEquals(ledger, db.queryForObject("SELECT COUNT(*) FROM CREDIT_LEDGER", Long.class));
+        assertEquals(history, db.queryForObject("SELECT COUNT(*) FROM RECOMMEND_REQUEST", Long.class));
+        assertEquals("가입 정책 검증", db.queryForObject("""
+                SELECT m.name FROM MEMBER m JOIN SOCIAL_ACCOUNT s ON m.no=s.member_no
+                WHERE s.provider='NAVER' AND s.provider_user_id=?
+                """, String.class, subject));
+    }
+
+    private String onboard(HttpClient client, String token, String method, String suffix,
+                           java.util.Map<String, ?> payload, int expected) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/user/onboarding" + suffix))
+                .header("Authorization", "Bearer " + token);
+        if (payload != null) request.header("Content-Type", "application/json").method(method,
+                HttpRequest.BodyPublishers.ofString(new tools.jackson.databind.ObjectMapper().writeValueAsString(payload)));
+        var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(expected, response.statusCode(), method + " " + suffix + " " + response.body());
+        return response.body();
     }
 
     private int request(HttpClient client, String path, String token, boolean post) throws Exception {

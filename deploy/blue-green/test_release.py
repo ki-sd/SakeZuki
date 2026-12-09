@@ -34,6 +34,7 @@ class Fixture(Deployment):
         self.policies = {}
         self.oauth_contracts = {}
         self.identity_contracts = {}
+        self.onboarding_contracts = {}
         self.save()
         replace(self.routes, self.rendered(self.live))
 
@@ -43,6 +44,7 @@ class Fixture(Deployment):
 
     def slot_probe(self, release, kind, port, path):
         return json.dumps({"status": "UP", "oauthProviderContract": self.oauth_contracts.get(release["generation"], "auth-next-03:off"),
+                           "onboardingContract": self.onboarding_contracts.get(release["generation"], "auth-next-04:v21:" + "0" * 64),
                            "memberIdentityContract": self.identity_contracts.get(release["generation"], "auth-next-03a:v20"),
                            "signupPolicy": self.policies.get(
             release["generation"], "auth-next-02:CLOSED:false:00000000-0000-0000-0000-000000000000")})
@@ -147,6 +149,16 @@ class ReleaseTests(unittest.TestCase):
         self.deploy(3)
         self.d.identity_contracts[1] = None
         with self.assertRaisesRegex(DeployError, "member identity contract is incompatible"):
+            self.d.run("rollback")
+
+    def test_old_or_different_onboarding_contract_blocks_switch_and_rollback(self):
+        self.d.onboarding_contracts[1] = None
+        with self.assertRaisesRegex(DeployError, "onboarding contract is incompatible"):
+            self.deploy(2)
+        self.d.onboarding_contracts[1] = "auth-next-04:v21:" + "0" * 64
+        self.deploy(3)
+        self.d.onboarding_contracts[1] = "auth-next-04:v21:" + "1" * 64
+        with self.assertRaisesRegex(DeployError, "contracts differ"):
             self.d.run("rollback")
 
     def test_old_slot_readiness_without_policy_cannot_switch(self):

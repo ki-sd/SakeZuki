@@ -25,7 +25,7 @@ export default function ExampleBrowser() {
     </div>;
 }
 
-function ExampleResult({ example }: { example: PublicExample }) {
+export function ExampleResult({ example }: { example: PublicExample }) {
     const products = example.selectedSake ? [example.selectedSake, ...example.sakes] : example.sakes;
     const ids = [...new Set(products.map(product => product.no))];
     const details = useQueries({

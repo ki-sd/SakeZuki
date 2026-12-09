@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useSessionGuard } from "@/components/auth/AuthProvider";
 import Header from "@/components/layout/Header";
-import { errorMessage, signupInfo, signupPolicy, socialSignup } from "@/app/api/auth";
+import { errorMessage, onboardingDestination, signupInfo, signupPolicy, socialSignup } from "@/app/api/auth";
 import { formatPhone } from "@/commons/phone";
 
 export default function SocialSignup() {
@@ -38,7 +38,7 @@ export default function SocialSignup() {
         const valid = guard();
         try {
             await operation;
-            if (valid()) router.replace("/account");
+            if (valid()) router.replace(onboardingDestination("/account"));
         } catch (error) { if (valid()) setError(errorMessage(error)); }
         finally { if (valid()) setBusy(false); }
     }

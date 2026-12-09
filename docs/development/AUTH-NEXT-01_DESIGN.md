@@ -29,6 +29,8 @@ Spring Security의 OIDC와 OAuth2 UserService를 활용해 검증된 내부 프�
 
 ## 3. 회원·온보딩·추천 체험
 
+V21의 실제 진행·체험 증적·권한 계약은 [AUTH-NEXT-04 온보딩](AUTH-NEXT-04_ONBOARDING.md)를 따른다.
+
 ```mermaid
 flowchart LR
     S["검증된 소셜 인증"] --> A{"등록 계정"}

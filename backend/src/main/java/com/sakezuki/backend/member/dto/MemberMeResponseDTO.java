@@ -11,4 +11,5 @@ public class MemberMeResponseDTO {
     private Long memberNo;
     private String email;
     private List<String> roles;
+    private boolean onboardingRequired;
 }

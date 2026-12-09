@@ -7,7 +7,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useSessionGuard } from "./AuthProvider";
 import Header from "@/components/layout/Header";
-import { demoLogin, errorMessage, login, safeReturnTo, signupPolicy } from "@/app/api/auth";
+import { demoLogin, errorMessage, login, onboardingDestination, safeReturnTo, signupPolicy } from "@/app/api/auth";
 
 // The server and the first hydration render both leave the credential controls disabled.
 const subscribeHydration = () => () => {};
@@ -38,7 +38,7 @@ export default function LoginForm({ returnTo, oauthError, signupClosed }: { retu
         const valid = guard();
         try {
             await operation;
-            if (valid()) router.replace(safeReturnTo(returnTo));
+            if (valid()) router.replace(onboardingDestination(safeReturnTo(returnTo)));
         } catch (error) {
             if (valid()) setError(errorMessage(error));
         } finally {

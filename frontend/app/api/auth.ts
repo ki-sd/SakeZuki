@@ -1,7 +1,7 @@
 import axios from "axios";
 import api from "./axios";
 
-export type Member = { memberNo: number; email: string | null; roles: string[] };
+export type Member = { memberNo: number; email: string | null; roles: string[]; onboardingRequired?: boolean };
 type Tokens = { accessToken: string; tokenType: string; expiresIn: number };
 export type AuthState = { status: "loading" | "authenticated" | "anonymous"; member: Member | null; generation: number };
 type Session = { generation: number; memberNo: number | null };
@@ -216,6 +216,10 @@ export function safeReturnTo(value: string | null) {
         if (url.origin !== "https://sakezuki.invalid" || ["/login", "/oauth/callback", "/signup/social"].includes(path)) return "/sake";
         return url.pathname + url.search + url.hash;
     } catch { return "/sake"; }
+}
+
+export function onboardingDestination(destination: string) {
+    return authStore.snapshot().member?.onboardingRequired ? "/onboarding" : destination;
 }
 
 export function finishDestination() {

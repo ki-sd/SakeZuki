@@ -2,6 +2,7 @@
 """Use two real JVMs, an isolated MySQL container and local Google OIDC and NAVER OAuth fixtures."""
 import base64
 import contextlib
+import concurrent.futures
 import http.cookiejar
 import json
 import os
@@ -41,8 +42,8 @@ class Redirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def request(browser, slot, path, *, headers=None, data=None):
-    call = urllib.request.Request(f"http://127.0.0.1:{slot}{path}", headers=headers or {}, data=data)
+def request(browser, slot, path, *, headers=None, data=None, method=None):
+    call = urllib.request.Request(f"http://127.0.0.1:{slot}{path}", headers=headers or {}, data=data, method=method)
     try:
         response = browser.open(call, timeout=12)
     except urllib.error.HTTPError as error:
@@ -390,10 +391,36 @@ def policy_checks(legacy, closed, codes, mysql):
             assert request(browser, slot, "/api/user/account", headers=headers)[0] == 200
             assert request(browser, slot, "/api/recommend/food", headers=headers, data=b"{}")[0] == 403
             assert request(browser, slot, "/api/user/sake-submissions", headers=headers, data=b"{}")[0] == 403
+        def onboard(slot, suffix="", payload=None, method=None):
+            data = None if payload is None else json.dumps(payload).encode()
+            code, _, body = request(browser, slot, "/api/user/onboarding" + suffix,
+                                    headers=headers, data=data, method=method)
+            return code, json.loads(body) if code == 200 else None
+
+        budget = run(*mysql, input="SELECT COALESCE(SUM(attempts),0) FROM SAKEZUKI_GENERATION_BUDGET;",
+                     capture_output=True)
+        assert onboard(legacy)[1]["stage"] == "PROFILE"
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(onboard, slot, "/profile", {"version": 0, "displayName": f"Slot {slot}"}, "PUT")
+                       for slot in (legacy, closed)]
+            assert sorted(f.result(timeout=20)[0] for f in futures) == [200, 409]
+        assert onboard(closed)[1]["stage"] == "PREFERENCES"
+        assert onboard(closed, "/preferences", {"version": 1, "taste": "NONE", "purpose": "PAIRING",
+                                                 "personalization": False}, "PUT")[0] == 200
+        state = onboard(legacy, "/experience", {"version": 2, "exampleSlug": "grilled-fish"})[1]
+        assert onboard(closed)[1] == state
+        proof = state["experience"]
+        assert onboard(closed, "/experience/confirm", {"version": 3, "experienceId": proof["id"],
+                                                        "exampleVersion": proof["version"]})[0] == 200
+        assert onboard(legacy)[1]["stage"] == "VERIFICATION_PENDING"
+        assert run(*mysql, input="SELECT COALESCE(SUM(attempts),0) FROM SAKEZUKI_GENERATION_BUDGET;",
+                   capture_output=True) == budget
+        assert request(browser, legacy, "/api/recommend/food", headers=headers, data=b"{}")[0] == 403
+        assert request(browser, closed, "/api/user/sake-submissions/uploads/intent", headers=headers, data=b"{}")[0] == 403
         assert post(closed, "/api/auth/logout", {})[0] == 204
     finally:
         run(*mysql, input="UPDATE MEMBER SET onboarding_signup=FALSE WHERE email='fixture@example.test';")
-    print("PASS: cross-slot policy distinction, stale signup denial, known OAuth login and cohort write gates")
+    print("PASS: cross-slot policy distinction, stale signup denial, known OAuth login, cross-slot onboarding writes and cohort write gates")
 
 
 def schema_checks(mysql, limited):
@@ -503,14 +530,14 @@ def main():
                    IDENTITY_TERMS_VERSION="test-v1", IDENTITY_PRIVACY_VERSION="test-v1",
                    IDENTITY_TERMS_URL="/terms", IDENTITY_PRIVACY_URL="/privacy")
         try:
-            pre_v20 = start_backend(jar, slots[0], {**env, "SPRING_FLYWAY_TARGET": "19"},
-                                    temp / "bootstrap-v19.log", shared=False)
-            cleanup.callback(stop, pre_v20)
-            until_ready(slots[0], pre_v20, expected=503)
-            stop(pre_v20)
+            pre_v21 = start_backend(jar, slots[0], {**env, "SPRING_FLYWAY_TARGET": "20"},
+                                    temp / "bootstrap-v20.log", shared=False)
+            cleanup.callback(stop, pre_v21)
+            until_ready(slots[0], pre_v21, expected=503)
+            stop(pre_v21)
             run(*mysql, input="""
                 INSERT INTO MEMBER(no,email,password,name,onboarding_signup)
-                VALUES (98001,'migration@example.test','synthetic-password-record','V19 persisted',TRUE);
+                VALUES (98001,'migration@example.test','synthetic-password-record','V20 persisted',TRUE);
                 INSERT INTO SOCIAL_ACCOUNT(member_no,provider,provider_user_id)
                 VALUES (98001,'GOOGLE','MigrationAbC'),(98001,'NAVER','MigrationXyZ');
                 INSERT INTO CREDIT_ACCOUNT(member_no,balance) VALUES (98001,10);
@@ -534,9 +561,9 @@ def main():
             until_ready(slots[0], bootstrap)
             stop(bootstrap)
             assert run(*mysql, input=snapshot, capture_output=True) == before
-            assert run(*mysql, input="SELECT success FROM flyway_schema_history WHERE version='20';",
+            assert run(*mysql, input="SELECT success FROM flyway_schema_history WHERE version='21';",
                        capture_output=True).strip() == "1"
-            print("PASS: V19 readiness rejects old identity schema; V20 preserves existing credentials, links and credit/history")
+            print("PASS: V20 readiness rejects the missing onboarding schema; V21 preserves credentials, links and credit/history")
             check_or_apply(mysql)
             check_or_apply(mysql)
             processes = []

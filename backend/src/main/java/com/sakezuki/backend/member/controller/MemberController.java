@@ -20,6 +20,6 @@ public class MemberController {
     public MemberMeResponseDTO me(@AuthenticationPrincipal Jwt jwt,
                                   @RequestAttribute(ActiveMemberFilter.CURRENT_MEMBER) MemberVO member) {
         List<String> roles = jwt.getClaimAsStringList("roles");
-        return new MemberMeResponseDTO(Long.valueOf(jwt.getSubject()), member.getEmail(), roles);
+        return new MemberMeResponseDTO(Long.valueOf(jwt.getSubject()), member.getEmail(), roles, member.isOnboardingSignup());
     }
 }
