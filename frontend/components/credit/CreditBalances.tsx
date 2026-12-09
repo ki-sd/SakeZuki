@@ -12,7 +12,7 @@ const koreanTime = new Intl.DateTimeFormat("ko-KR", {
 
 function CreditTime({ epoch }: { epoch: number }) {
     const time = new Date(epoch * 1000);
-    return <time dateTime={time.toISOString()}>{koreanTime.format(time)} (한국 시간)</time>;
+    return <time dateTime={time.toISOString()}>{koreanTime.format(time)} <span className="whitespace-nowrap">(한국 시간)</span></time>;
 }
 
 export default function CreditBalances({ credits }: { credits: CreditSummary }) {
@@ -24,7 +24,7 @@ export default function CreditBalances({ credits }: { credits: CreditSummary }) 
             <dt>{creditCategoryNames.LEGACY}</dt><dd className="text-right">{credits.legacyBalance}개</dd>
         </dl>
         {credits.grantPending && <p>지급 대기 중입니다. 최종 검증을 마치면 추천을 이용할 수 있습니다.</p>}
-        {credits.freeExpiresAtEpoch != null && <div className="space-y-1 text-stone-600">
+        {credits.freeExpiresAtEpoch != null && <div className="space-y-1 break-keep text-stone-600">
             <p>오늘 무료 사용 {credits.freeUsedToday}/{credits.freeDailyLimit}회 · 남은 추천 {credits.freeRemainingToday}회</p>
             {credits.onboardingFreeBalance > 0 && credits.freeRemainingToday === 0 && <p>오늘의 무료 사용 한도를 모두 사용했습니다.</p>}
             <p>가장 가까운 무료 만료 <CreditTime epoch={credits.freeExpiresAtEpoch} /></p>
