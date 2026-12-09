@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -40,6 +40,13 @@ function RecommendContent() {
     const [confirmation, setConfirmation] = useState<{ input: RecommendationInput; credits: CreditSummary; message?: string } | null>(null);
     const notice = useRef<HTMLElement>(null);
     const failure = useRef<HTMLDivElement>(null);
+    const submitButton = useRef<HTMLButtonElement>(null);
+    const confirmationTrigger = useRef<HTMLElement | null>(null);
+    const restoreFocus = useCallback(() => {
+        const trigger = confirmationTrigger.current;
+        if (trigger?.isConnected && !trigger.matches(":disabled")) trigger.focus();
+        else submitButton.current?.focus();
+    }, []);
     const account = useQuery({ queryKey: ["account", auth.member?.memberNo], queryFn: getAccount, enabled: auth.status === "authenticated", retry: false });
     const initial = useQuery({ queryKey: ["sakeDetail", initialNo], queryFn: () => getSakeDetail(initialNo), enabled: validNo, retry: false });
     const initialSake: SakeSearchItem | null = initial.data ? { no: initial.data.no, nameKo: initial.data.nameKo, nameJa: initial.data.nameJa, imageUrl: initial.data.imageUrl } : null;
@@ -92,6 +99,7 @@ function RecommendContent() {
     }
     function submit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        confirmationTrigger.current = submitButton.current;
         if (mode === "SAKE" && food.trim()) void execute({ kind: "SAKE", food: food.trim() }, false);
         else if (mode === "FOOD" && current) void execute({ kind: "FOOD", sakeNo: current.no }, false);
     }
@@ -125,7 +133,7 @@ function RecommendContent() {
                         {current && <div className="flex gap-4 rounded-md bg-stone-50 p-4"><div className="relative h-24 w-16 shrink-0"><SakeImage src={current.imageUrl} alt={current.nameKo || current.nameJa} /></div><div className="min-w-0 flex-1 space-y-3"><p className="break-words text-sm text-stone-600">선택한 제품: <Link className="underline" href={`/sake/${current.no}`}>{current.nameKo || current.nameJa}</Link></p>
                             {selectedDetail.data && <ProductFacts product={selectedDetail.data} />}</div></div>}
                     </div>}
-                <button className="ui-button" disabled={!allowed || busy || (mode === "SAKE" ? !food.trim() : !current)}>{busy ? "추천받는 중…" : "추천받기"}</button>
+                <button ref={submitButton} className="ui-button" disabled={!allowed || busy || (mode === "SAKE" ? !food.trim() : !current)}>{busy ? "추천받는 중…" : "추천받기"}</button>
                 {allowed && !demo && <p className="text-sm text-stone-600">새 추천은 1크레딧이 필요합니다.</p>}
             </form>
         </section>
@@ -136,14 +144,15 @@ function RecommendContent() {
             <p className="mt-3 text-sm leading-7 text-stone-600">추천일 {new Date(currentDuplicate.previous.completedAtEpoch * 1000).toLocaleString("ko-KR")} · 열람 만료 {new Date(currentDuplicate.previous.expiresAtEpoch * 1000).toLocaleString("ko-KR")}</p>
             <p className="mt-2 text-sm leading-7">새로 추천받아도 이전과 같은 결과가 나올 수 있습니다.</p>
             <div className="mt-5 flex flex-wrap gap-3"><Link className="ui-button" href={`/account/recommendations/${currentDuplicate.previous.id}`}>이전 결과 보기 (무료)</Link>
-                <button type="button" className="ui-button-secondary" disabled={busy || (!demo && !(account.data?.credits?.availableBalance ?? account.data?.balance))} onClick={() => {
+                <button type="button" className="ui-button-secondary" disabled={busy || (!demo && !(account.data?.credits?.availableBalance ?? account.data?.balance))} onClick={event => {
+                        confirmationTrigger.current = event.currentTarget;
                         if (!demo && account.data?.credits) setConfirmation({ input: currentDuplicate.condition, credits: account.data.credits });
                         else void execute(currentDuplicate.condition, true);
                     }}>{demo ? "새로 추천받기 (무료)" : "새로 추천받기 (1크레딧)"}</button>
                 <button type="button" className="min-h-11 px-3 text-sm underline" onClick={() => setDuplicate(null)}>취소</button></div>
             {!demo && !(account.data?.credits?.availableBalance ?? account.data?.balance) && <p className="mt-3 text-sm">크레딧이 부족합니다.</p>}
         </section>}
-        {confirmation && <CreditApprovalDialog credits={confirmation.credits} message={confirmation.message}
+        {confirmation && <CreditApprovalDialog credits={confirmation.credits} message={confirmation.message} restoreFocus={restoreFocus}
             close={() => setConfirmation(null)} confirm={approval => void execute(confirmation.input, true, approval)} />}
         {result && <PairingResult result={snapshotView(result)} />}
     </main></>;
