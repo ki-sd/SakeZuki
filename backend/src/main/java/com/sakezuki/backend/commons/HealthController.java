@@ -21,8 +21,18 @@ public class HealthController {
             database.queryForObject("SELECT 1", Integer.class);
             sharedSchema.ifAvailable(SharedSchema::verify);
             database.queryForList("SELECT onboarding_signup FROM MEMBER LIMIT 1", Boolean.class);
+            var identityColumns = database.queryForObject("""
+                    SELECT COUNT(*) FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE() AND (
+                        (TABLE_NAME = 'MEMBER' AND COLUMN_NAME = 'email' AND IS_NULLABLE = 'YES')
+                        OR (TABLE_NAME = 'SOCIAL_ACCOUNT' AND COLUMN_NAME IN ('provider', 'provider_user_id')
+                            AND COLLATION_NAME = 'utf8mb4_0900_bin' AND IS_NULLABLE = 'NO')
+                    )
+                    """, Integer.class);
+            if (!Integer.valueOf(3).equals(identityColumns)) throw new IllegalStateException("Member identity schema is incompatible");
             return ResponseEntity.ok().header("Cache-Control", "no-store").body(Map.of("status", "UP", "signupPolicy", signupPolicy.contract(),
-                    "oauthProviderContract", "auth-next-03:" + naver.contract()));
+                    "oauthProviderContract", "auth-next-03:" + naver.contract(),
+                    "memberIdentityContract", "auth-next-03a:v20"));
         } catch (RuntimeException error) {
             return ResponseEntity.status(503).header("Cache-Control", "no-store").body(Map.of("status", "DOWN"));
         }

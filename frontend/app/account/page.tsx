@@ -38,8 +38,8 @@ export default function AccountPage() {
         {!enabled ? <p role="status" className="ui-state">로그인 상태를 확인하고 있습니다.</p> : <>
             <section className="ui-panel p-6 sm:p-8" aria-labelledby="account-title">
                 <h2 id="account-title" className="text-xl font-semibold">회원 정보</h2>
-                {account.data && !account.data.demo && <><p className="mt-4 break-all">{member?.email}</p>
-                    <p className="mt-2 break-words text-sm">{account.data.name}</p>
+                {account.data && !account.data.demo && <><p className="mt-4 break-words">{account.data.name || "회원"}</p>
+                    {member?.email && <p className="mt-2 break-all text-sm">{member.email}</p>}
                     <p className="mt-2 text-sm text-stone-500">{member?.roles.includes("ROLE_ADMIN") ? "관리자" : "일반 회원"}</p></>}
                 {account.isPending ? <p role="status" className="mt-5">회원 정보를 불러오는 중…</p> : account.isError ?
                     <div role="alert" className="mt-5"><p>{errorMessage(account.error)}</p><button className="ui-button-secondary mt-3" onClick={() => account.refetch()}>회원 정보 다시 불러오기</button></div> : account.data && (account.data.demo ?

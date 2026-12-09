@@ -16,16 +16,15 @@ public class JwtTokenProvider {
 
     public String createAccessToken(CustomUserDetails userDetails){
         Instant now=Instant.now();
-        JwtClaimsSet claimSet=JwtClaimsSet.builder()
+        var claims = JwtClaimsSet.builder()
                 .issuer(jwtProperties.getIssuer())
                 .subject(userDetails.getMemberNo().toString())
                 .issuedAt(now)
                 .expiresAt(now.plus(jwtProperties.getAccessTokenExpiration()))
-                .claim("email",userDetails.getUsername())
                 .claim("roles",userDetails.getAuthorities().stream()
                                                                 .map(GrantedAuthority::getAuthority)
-                                                                .toList())
-                .build();
-        return jwtEncoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claimSet)).getTokenValue();
+                                                                .toList());
+        if (userDetails.getEmail() != null) claims.claim("email", userDetails.getEmail());
+        return jwtEncoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims.build())).getTokenValue();
     }
 }

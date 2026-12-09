@@ -16,8 +16,6 @@ const serverReady = () => false;
 
 const oauthMessages = new Map([
     ["oauth", "소셜 로그인이 취소되었거나 실패했습니다. 다시 시도해 주세요."],
-    ["naver-email", "네이버에서 이메일을 받지 못했습니다. 정보 제공 동의를 확인한 뒤 다시 시도해 주세요."],
-    ["account-conflict", "이미 사용 중인 이메일입니다. 기존 계정으로 로그인해 주세요."],
 ]);
 
 export default function LoginForm({ returnTo, oauthError, signupClosed }: { returnTo: string | null; oauthError?: string; signupClosed: boolean }) {

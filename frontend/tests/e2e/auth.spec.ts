@@ -105,7 +105,7 @@ for (const width of [320, 768, 1440]) {
             termsVersion: "fixture", privacyVersion: "fixture", termsUrl: "/terms", privacyUrl: "/privacy",
         } }));
         await page.route("**/api/auth/social/signup-info", route => route.fulfill({ json: {
-            provider, email: "fixture@example.test", name: null,
+            provider, email: provider === "GOOGLE" ? "fixture@example.test" : null, name: null,
         } }));
         await page.route("**/oauth2/authorization/naver", route => route.fulfill({ status: 200, body: "isolated" }));
         await page.goto("/login");
@@ -132,7 +132,12 @@ for (const width of [320, 768, 1440]) {
             await page.goto("/signup/social");
             const heading = page.getByRole("heading", { name: name + " 회원가입" });
             await expect(heading).toBeVisible();
-            await expect(page.getByRole("textbox", { name: "이메일", exact: true })).toHaveValue("fixture@example.test");
+            const email = page.getByRole("textbox", { name: "이메일", exact: true });
+            if (provider === "GOOGLE") await expect(email).toHaveValue("fixture@example.test");
+            else {
+                await expect(email).toHaveCount(0);
+                await expect(page.getByText("이메일 없이 가입할 수 있습니다.")).toBeVisible();
+            }
             await expect(page.getByRole("button", { name: "가입 완료" })).toBeDisabled();
             expect(await heading.evaluate(node => {
                 const range = document.createRange();
@@ -141,12 +146,29 @@ for (const width of [320, 768, 1440]) {
             })).toBe(1);
             expect(await page.locator("body").evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(width);
         }
-        await page.goto("/login?error=naver-email");
-        await expect(page.getByRole("main").getByRole("alert")).toContainText("이메일을 받지 못했습니다");
-        await page.goto("/login?error=account-conflict");
-        await expect(page.getByRole("main").getByRole("alert")).toContainText("기존 계정으로 로그인");
     });
 }
+
+test("account and header support an authenticated member without email", async ({ page }) => {
+    let email: string | null = null;
+    await page.route("**/api/auth/csrf", route => route.fulfill({ json: {token: "fixture", headerName: "X-CSRF-TOKEN"} }));
+    await page.route("**/api/auth/refresh", route => route.fulfill({ json: { accessToken: "fixture" } }));
+    await page.route("**/api/user/me", route => route.fulfill({ json: { memberNo: 41, email, roles: ["ROLE_USER"] } }));
+    await page.route("**/api/user/account", route => route.fulfill({ json: { name: "소셜 회원", balance: 0 } }));
+    await page.route(/\/api\/user\/(recommendations|credits\/ledger)/, route => route.fulfill({ json: [] }));
+    for (const width of [320, 768, 1440]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto("/account");
+        const profile = page.getByRole("region", { name: "회원 정보" });
+        await expect(profile.getByText("소셜 회원")).toBeVisible();
+        await expect(profile).not.toContainText(/null|undefined|@/);
+        await expect(page.getByRole("navigation", { name: "주 메뉴" }).getByRole("button", { name: "로그아웃" })).toBeVisible();
+        expect(await page.locator("body").evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+    email = "fixture@example.test";
+    await page.reload();
+    await expect(page.getByRole("region", { name: "회원 정보" }).getByText(email)).toBeVisible();
+});
 
 test("public legal drafts are available while signup policy is disabled", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 720 });

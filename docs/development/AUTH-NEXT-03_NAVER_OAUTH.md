@@ -2,6 +2,8 @@
 
 기준 main은 `7c5a50e4a1d07123715fe6626d8a20bba71832af`이며 PR #45의 병합 커밋이다. 신규 공개 가입은 AUTH-NEXT-02~06의 검증 및 승인까지 닫는다. [DEC-014](DECISIONS.md) · [신규 가입 게이트](AUTH-NEXT-02_SIGNUP_GATE.md)
 
+이 문서는 AUTH-NEXT-03 당시 계약을 기록한다. V20 이메일 및 외부 ID 계약과 Secret 운영 절차는 [AUTH-NEXT-03A 회원 식별 구조](AUTH-NEXT-03A_MEMBER_IDENTITY.md)를 따른다.
+
 ## 제공자 계약
 
 - Google은 Spring OIDC의 기존 state·nonce·서명·issuer·audience·만료 검증을 유지한다. 검증된 이메일과 ID 토큰의 `sub`를 읽는다.

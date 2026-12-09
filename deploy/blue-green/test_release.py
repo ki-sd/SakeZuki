@@ -33,6 +33,7 @@ class Fixture(Deployment):
         self.stopped = []
         self.policies = {}
         self.oauth_contracts = {}
+        self.identity_contracts = {}
         self.save()
         replace(self.routes, self.rendered(self.live))
 
@@ -42,6 +43,7 @@ class Fixture(Deployment):
 
     def slot_probe(self, release, kind, port, path):
         return json.dumps({"status": "UP", "oauthProviderContract": self.oauth_contracts.get(release["generation"], "auth-next-03:off"),
+                           "memberIdentityContract": self.identity_contracts.get(release["generation"], "auth-next-03a:v20"),
                            "signupPolicy": self.policies.get(
             release["generation"], "auth-next-02:CLOSED:false:00000000-0000-0000-0000-000000000000")})
 
@@ -134,6 +136,17 @@ class ReleaseTests(unittest.TestCase):
         self.deploy(3)
         self.d.oauth_contracts[1] = None
         with self.assertRaisesRegex(DeployError, "contract is incompatible"):
+            self.d.run("rollback")
+
+    def test_old_member_identity_contract_blocks_switch_and_rollback(self):
+        self.d.identity_contracts[1] = None
+        with self.assertRaisesRegex(DeployError, "member identity contract is incompatible"):
+            self.deploy(2)
+        self.assertEqual(1, self.d.state["active"]["generation"])
+        self.d.identity_contracts[1] = "auth-next-03a:v20"
+        self.deploy(3)
+        self.d.identity_contracts[1] = None
+        with self.assertRaisesRegex(DeployError, "member identity contract is incompatible"):
             self.d.run("rollback")
 
     def test_old_slot_readiness_without_policy_cannot_switch(self):

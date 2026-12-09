@@ -84,7 +84,7 @@ public class AuthController {
         if (info == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "가입 정보가 없습니다.");
         requireSocial(info.getProvider());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new SocialSignupResponseDTO(info.getProvider(), info.getEmail(), info.getName()));
+                .body(new SocialSignupResponseDTO(info.getProvider(), "NAVER".equals(info.getProvider()) ? null : info.getEmail(), info.getName()));
     }
 
     @PostMapping("/social/signup")

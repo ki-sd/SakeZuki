@@ -127,6 +127,26 @@ class AuthSecurityTests {
         assertThrows(JwtException.class, () -> context.getBean(JwtDecoder.class).decode(token));
     }
 
+    @Test void jwtWithoutEmailAndLegacyEmailClaimsUseCurrentMemberData() throws Exception {
+        var jwtProvider = context.getBean(JwtTokenProvider.class);
+        var decoder = context.getBean(JwtDecoder.class);
+        var roles = List.<org.springframework.security.core.GrantedAuthority>of(new SimpleGrantedAuthority("ROLE_USER"));
+        var noEmail = new CustomUserDetails(1L, null, null, roles);
+        assertEquals("1", noEmail.getUsername());
+        var token = jwtProvider.createAccessToken(noEmail);
+        assertFalse(decoder.decode(token).hasClaim("email"));
+        var previous = jwt("ROLE_USER");
+        assertEquals("user@example.com", decoder.decode(previous).getClaimAsString("email"));
+        mvc.perform(get("/api/user/me").header("Authorization", "Bearer " + previous))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.email").value(org.hamcrest.Matchers.nullValue()));
+        var current = new com.sakezuki.backend.member.vo.MemberVO();
+        current.setStatus("ACTIVE");
+        current.setEmail("current@example.test");
+        when(context.getBean(MemberService.class).getLoginData(1L)).thenReturn(current);
+        mvc.perform(get("/api/user/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.email").value("current@example.test"));
+    }
+
     @Test void oauthOrCookieSessionCannotAuthenticateProtectedApi() throws Exception {
         var session = new MockHttpSession();
         var auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
@@ -219,6 +239,44 @@ class AuthSecurityTests {
         response = new MockHttpServletResponse(); closed.onAuthenticationSuccess(request, response, auth);
         assertEquals("http://localhost:3000/oauth/callback", response.getRedirectedUrl());
         assertEquals(7L, SocialLoginState.read(request, true).memberNo());
+    }
+
+    @Test void googleEmailIsOptionalForKnownAndPreviewMembersButRequiredForLegacySignup() throws Exception {
+        var members = context.getBean(MemberService.class);
+        var config = new AuthProperties();
+        var terms = new com.sakezuki.backend.identity.IdentityProperties();
+        terms.setTermsVersion("test");
+        terms.setPrivacyVersion("test");
+        terms.setTermsUrl("/terms");
+        terms.setPrivacyUrl("/privacy");
+        config.setSignupMode("LEGACY");
+        var legacy = new OAuth2LoginSuccessHandler(members, config, new SignupPolicy(config, terms));
+        config.setSignupMode("SOCIAL_PREVIEW");
+        var preview = new OAuth2LoginSuccessHandler(members, config, new SignupPolicy(config, terms, true));
+
+        for (var claims : List.of(Map.<String, Object>of("sub", "google-subject"),
+                Map.<String, Object>of("sub", "google-subject", "email", "unverified@example.test", "email_verified", false))) {
+            var id = new OidcIdToken("id", Instant.now(), Instant.now().plusSeconds(60), claims);
+            var user = new DefaultOidcUser(List.of(new SimpleGrantedAuthority("OIDC_USER")), id);
+            var authentication = new OAuth2AuthenticationToken(user, user.getAuthorities(), "google");
+            var request = new MockHttpServletRequest();
+            var response = new MockHttpServletResponse();
+            when(members.findSocialAccount("GOOGLE", "google-subject")).thenReturn(null);
+            legacy.onAuthenticationSuccess(request, response, authentication);
+            assertEquals("http://localhost:3000/login?error=oauth", response.getRedirectedUrl());
+            assertNull(request.getSession(false));
+            response = new MockHttpServletResponse();
+            preview.onAuthenticationSuccess(request, response, authentication);
+            assertEquals("http://localhost:3000/signup/social", response.getRedirectedUrl());
+            assertNull(SocialLoginState.read(request, true).signup().getEmail());
+            var linked = new SocialAccountVO();
+            linked.setMemberNo(7L);
+            when(members.findSocialAccount("GOOGLE", "google-subject")).thenReturn(linked);
+            response = new MockHttpServletResponse();
+            legacy.onAuthenticationSuccess(request, response, authentication);
+            assertEquals("http://localhost:3000/oauth/callback", response.getRedirectedUrl());
+            assertEquals(7L, SocialLoginState.read(request, true).memberNo());
+        }
     }
 
     @Test void oauthFailureInvalidatesSessionAndRedirectsWithoutTokens() throws Exception {

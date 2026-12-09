@@ -2,6 +2,8 @@
 
 [승인 정책과 미결 사항](AUTH-NEXT-01_POLICY.md) · [후속 작업과 검증](AUTH-NEXT-01_DELIVERY.md). 아래 상태명·API·필드·잠금 순서는 설계안이다. 운영 DB 조사와 실제 스키마 결정은 후속 단계에 속한다.
 
+이 문서의 초기 DB·이메일 설계에 대한 후속 구현 결정은 [AUTH-NEXT-03A 회원 식별 구조](AUTH-NEXT-03A_MEMBER_IDENTITY.md)를 따른다.
+
 ## 1. 기준 구현과 변경 경계
 
 | 현행 소스 | 후속 적용 |

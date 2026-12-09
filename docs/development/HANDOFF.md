@@ -58,6 +58,10 @@ PR #34는 병합됐으며 사용자 제공 운영은 PR #33/V16 기준이다. �
 
 운영자 제공 IMG-03D 결과는 검증 4,036건과 원본 404 1건이다. 기존 객체를 재사용하는 [공개 전환 명령](IMG-04_PUBLIC_CATALOG_IMAGES.md)을 적용한다. 운영 전환은 승인 대기다.
 
+## AUTH-NEXT-03A 회원 식별
+
+V20, 이메일 없는 회원, 배포 계약과 독립 QA 재현은 [AUTH-NEXT-03A 회원 식별 구조](AUTH-NEXT-03A_MEMBER_IDENTITY.md)를 따른다.
+
 ## AUTH-NEXT-03 네이버 OAuth
 
 [구현 및 독립 QA](AUTH-NEXT-03_NAVER_OAUTH.md)에서 제공자 식별, 격리 가입, 등록·콜백 설정, Blue/Green 전환 및 AUTH-NEXT-04 인수인계 계약을 확인한다. 공개 가입은 계속 닫는다.

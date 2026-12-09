@@ -57,7 +57,7 @@ def build_fixture(temp, deployment, number):
         conf.write_text(f"""
 server {{
     listen {port};
-    location = /api/health/ready {{ default_type application/json; return 200 '{{"status":"UP","oauthProviderContract":"auth-next-03:off","signupPolicy":"auth-next-02:CLOSED:false:00000000-0000-0000-0000-000000000000"}}'; }}
+    location = /api/health/ready {{ default_type application/json; return 200 '{{"status":"UP","oauthProviderContract":"auth-next-03:off","memberIdentityContract":"auth-next-03a:v20","signupPolicy":"auth-next-02:CLOSED:false:00000000-0000-0000-0000-000000000000"}}'; }}
     location = /api/sake/list {{ default_type application/json; return 200 '{{"list":[],"version":{number}}}'; }}
     location / {{ default_type text/html; return 200 '<html><body>frontend-{number}</body></html>'; }}
 }}
@@ -102,7 +102,7 @@ def pause_after_switch(root):
 def main():
     with tempfile.TemporaryDirectory(dir=REPO.parent, prefix="sz-bg-") as directory, contextlib.ExitStack() as cleanup:
         root = Path(directory)
-        name = root.name.lower()
+        name = root.name.lower().replace("_", "-").rstrip("-")
         with socket.socket() as server:
             server.bind(("127.0.0.1", 0))
             port = server.getsockname()[1]
