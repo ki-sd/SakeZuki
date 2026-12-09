@@ -102,7 +102,7 @@ def pause_after_switch(root):
 def main():
     with tempfile.TemporaryDirectory(dir=REPO.parent, prefix="sz-bg-") as directory, contextlib.ExitStack() as cleanup:
         root = Path(directory)
-        name = root.name.lower()
+        name = root.name.lower().replace("_", "-").rstrip("-")
         with socket.socket() as server:
             server.bind(("127.0.0.1", 0))
             port = server.getsockname()[1]
