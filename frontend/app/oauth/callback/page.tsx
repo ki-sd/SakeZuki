@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Header from "@/components/layout/Header";
-import { authStore, completeOAuth, errorMessage, finishDestination } from "@/app/api/auth";
+import { authStore, completeOAuth, errorMessage, finishDestination, onboardingDestination } from "@/app/api/auth";
 
 export default function OAuthCallback() {
     const router = useRouter();
@@ -14,7 +14,7 @@ export default function OAuthCallback() {
         const operation = completeOAuth();
         const generation = authStore.snapshot().generation;
         const valid = () => active && generation === authStore.snapshot().generation;
-        operation.then(() => { if (valid()) router.replace(finishDestination()); })
+        operation.then(() => { if (valid()) router.replace(onboardingDestination(finishDestination())); })
             .catch(error => { if (valid()) setError(errorMessage(error)); });
         return () => { active = false; };
     }, [router]);

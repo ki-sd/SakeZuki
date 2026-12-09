@@ -1,0 +1,19 @@
+CREATE TABLE MEMBER_ONBOARDING (
+    member_no BIGINT PRIMARY KEY,
+    display_name VARCHAR(32),
+    taste VARCHAR(24),
+    purpose VARCHAR(24),
+    personalization BOOLEAN NOT NULL DEFAULT FALSE,
+    stage VARCHAR(24) NOT NULL,
+    version BIGINT NOT NULL DEFAULT 0,
+    experience_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+    example_slug VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin,
+    example_kind VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin,
+    example_version CHAR(64) CHARACTER SET ascii COLLATE ascii_bin,
+    started_epoch BIGINT,
+    completed_epoch BIGINT,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    FOREIGN KEY (member_no) REFERENCES MEMBER(no),
+    CHECK (stage IN ('OPTIONAL','PROFILE','PREFERENCES','EXPERIENCE','VERIFICATION_PENDING','COMPLETE'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -15,6 +15,8 @@ public class HealthController {
     private final com.sakezuki.backend.auth.SignupPolicy signupPolicy;
     private final com.sakezuki.backend.security.oauth.NaverOAuth naver;
 
+    private final com.sakezuki.backend.recommend.examples.PublicRecommendationExamples examples;
+
     @GetMapping("/api/health/ready")
     public ResponseEntity<?> ready() {
         try {
@@ -30,9 +32,11 @@ public class HealthController {
                     )
                     """, Integer.class);
             if (!Integer.valueOf(3).equals(identityColumns)) throw new IllegalStateException("Member identity schema is incompatible");
+            database.queryForList("SELECT stage,version,experience_id,example_version,completed_epoch FROM MEMBER_ONBOARDING LIMIT 0");
             return ResponseEntity.ok().header("Cache-Control", "no-store").body(Map.of("status", "UP", "signupPolicy", signupPolicy.contract(),
                     "oauthProviderContract", "auth-next-03:" + naver.contract(),
-                    "memberIdentityContract", "auth-next-03a:v20"));
+                    "memberIdentityContract", "auth-next-03a:v20",
+                    "onboardingContract", "auth-next-04:v21:" + examples.contract()));
         } catch (RuntimeException error) {
             return ResponseEntity.status(503).header("Cache-Control", "no-store").body(Map.of("status", "DOWN"));
         }
