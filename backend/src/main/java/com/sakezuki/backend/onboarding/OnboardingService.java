@@ -44,11 +44,7 @@ public class OnboardingService {
     @Transactional
     public State profile(long memberNo, ProfileInput input) {
         requireVersion(input.version());
-        String name = input.displayName() == null ? "" : input.displayName().strip();
-        if (name.isBlank() || name.codePointCount(0, name.length()) > 32
-                || input.displayName().codePoints().anyMatch(c -> Character.isISOControl(c)
-                        || c >= Character.MIN_SURROGATE && c <= Character.MAX_SURROGATE))
-            throw new IllegalArgumentException("표시 이름을 1~32자로 입력해 주세요.");
+        String name = OnboardingDisplayName.validate(input.displayName());
         var member = member(memberNo, true);
         var current = progress(member);
         if (name.equals(current.name)) return view(member, current);
