@@ -32,6 +32,7 @@ class Fixture(Deployment):
         self.drain_failure = False
         self.stopped = []
         self.policies = {}
+        self.oauth_contracts = {}
         self.save()
         replace(self.routes, self.rendered(self.live))
 
@@ -40,7 +41,8 @@ class Fixture(Deployment):
             raise DeployError(self.stage_failure)
 
     def slot_probe(self, release, kind, port, path):
-        return json.dumps({"status": "UP", "signupPolicy": self.policies.get(
+        return json.dumps({"status": "UP", "oauthProviderContract": self.oauth_contracts.get(release["generation"], "auth-next-03:off"),
+                           "signupPolicy": self.policies.get(
             release["generation"], "auth-next-02:CLOSED:false:00000000-0000-0000-0000-000000000000")})
 
     def https(self, path, local, marker=None):
@@ -118,10 +120,21 @@ class ReleaseTests(unittest.TestCase):
     def test_mismatched_policy_preserves_routes_and_blocks_rollback(self):
         self.deploy(2)
         self.d.policies[1] = "auth-next-02:LEGACY:false:00000000-0000-0000-0000-000000000000"
-        with self.assertRaisesRegex(DeployError, "policies differ"):
+        with self.assertRaisesRegex(DeployError, "contracts differ"):
             self.d.run("rollback")
         self.d.active_matches(self.d.state["active"])
         self.assertEqual(2, self.d.state["active"]["generation"])
+
+    def test_oauth_provider_mismatch_blocks_switch_and_rollback(self):
+        self.d.oauth_contracts[1] = "auth-next-03:12345678-1234-1234-1234-123456789abc"
+        with self.assertRaisesRegex(DeployError, "contracts differ"):
+            self.deploy(2)
+        self.assertEqual(1, self.d.state["active"]["generation"])
+        self.d.oauth_contracts[3] = self.d.oauth_contracts[1]
+        self.deploy(3)
+        self.d.oauth_contracts[1] = None
+        with self.assertRaisesRegex(DeployError, "contract is incompatible"):
+            self.d.run("rollback")
 
     def test_old_slot_readiness_without_policy_cannot_switch(self):
         self.d.policies[1] = None

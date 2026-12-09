@@ -11,6 +11,7 @@ import com.sakezuki.backend.security.CustomUserDetailsService;
 import com.sakezuki.backend.security.jwt.JwtProperties;
 import com.sakezuki.backend.security.jwt.JwtTokenProvider;
 import com.sakezuki.backend.security.oauth.SocialSignupDTO;
+import com.sakezuki.backend.security.oauth.NaverOAuth;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -56,9 +57,12 @@ public class AuthServiceImpl implements AuthService {
     @Transactional
     public LoginResponseDTO socialSignup(SocialSignupDTO signupInfo, SocialSignupRequestDTO dto) {
         signupPolicy.requireSocial(signupInfo.getProvider());
-        if (signupInfo.getProviderUserId() == null
+        if (signupInfo.getProviderUserId() == null || signupInfo.getProviderUserId().isBlank()
                 || signupInfo.getEmail() == null || signupInfo.getEmail().isBlank() || signupInfo.getEmail().length() > 255)
-            throw new IllegalArgumentException("Google 회원 정보를 확인할 수 없습니다.");
+            throw new IllegalArgumentException("소셜 회원 정보를 확인할 수 없습니다.");
+        if (NaverOAuth.PROVIDER.equals(signupInfo.getProvider())
+                && (!NaverOAuth.validId(signupInfo.getProviderUserId()) || !NaverOAuth.validPreviewEmail(signupInfo.getEmail())))
+            throw new IllegalArgumentException("네이버 회원 정보를 확인할 수 없습니다.");
         MemberVO member = registration(signupInfo.getEmail(), dto);
         if (mService.findSocialAccount(signupInfo.getProvider(), signupInfo.getProviderUserId()) != null)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 가입된 소셜 계정입니다. 다시 로그인해 주세요.");

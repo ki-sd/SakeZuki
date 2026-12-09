@@ -15,6 +15,8 @@ class SignupPolicyTests {
         var closed = new SignupPolicy(auth, terms);
         assertFalse(closed.emailEnabled());
         assertFalse(closed.socialEnabled("GOOGLE"));
+        assertFalse(closed.socialEnabled("NAVER"));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> closed.requireSocial("NAVER"));
         for (String invalid : new String[] {"", "legacy", "INVALID", "SOCIAL_PREVIEW"}) {
             auth.setSignupMode(invalid);
             var policy = new SignupPolicy(auth, terms);
@@ -22,6 +24,13 @@ class SignupPolicyTests {
             assertFalse(policy.socialEnabled("GOOGLE"));
             assertEquals(closed.contract(), policy.contract());
         }
+        auth.setSignupMode("SOCIAL_PREVIEW");
+        var preview = new SignupPolicy(auth, terms, true);
+        assertTrue(preview.socialEnabled("NAVER"));
+        assertTrue(preview.socialEnabled("GOOGLE"));
+        assertFalse(preview.emailEnabled());
+        assertFalse(preview.socialEnabled("naver"));
+
         auth.setSignupMode("LEGACY");
         var legacy = new SignupPolicy(auth, terms);
         assertTrue(legacy.emailEnabled());

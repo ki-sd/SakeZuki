@@ -18,6 +18,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -72,9 +74,11 @@ class OnboardingSignupMySqlTests {
         return agreement;
     }
 
-    @Test void cohortStartsAtZeroAndLimitedApisDoNotWrite() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"GOOGLE", "NAVER"})
+    void cohortStartsAtZeroAndLimitedApisDoNotWrite(String provider) throws Exception {
         var email = UUID.randomUUID() + "@example.invalid";
-        var token = auth.socialSignup(new SocialSignupDTO("GOOGLE", UUID.randomUUID().toString(), email, "테스트"),
+        var token = auth.socialSignup(new SocialSignupDTO(provider, UUID.randomUUID().toString(), email, "테스트"),
                 agreement()).getAccessToken();
         var member = db.queryForObject("SELECT no FROM MEMBER WHERE email=? AND onboarding_signup=TRUE", Long.class, email);
         assertEquals(403, assertThrows(ResponseStatusException.class, () -> auth.emailSignup(new EmailSignupRequestDTO()))
@@ -106,14 +110,16 @@ class OnboardingSignupMySqlTests {
         return client.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
     }
 
-    @Test void concurrentSameSubjectRollsBackLosingMemberAndCreatesOneAccount() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"GOOGLE", "NAVER"})
+    void concurrentSameSubjectRollsBackLosingMemberAndCreatesOneAccount(String provider) throws Exception {
         var subject = UUID.randomUUID().toString();
         var first = "first-" + subject + "@example.invalid";
         var second = "second-" + subject + "@example.invalid";
         var barrier = new CyclicBarrier(2);
         try (var executor = Executors.newFixedThreadPool(2)) {
-            var a = executor.submit(signupAtBarrier(barrier, subject, first));
-            var b = executor.submit(signupAtBarrier(barrier, subject, second));
+            var a = executor.submit(signupAtBarrier(barrier, provider, subject, first));
+            var b = executor.submit(signupAtBarrier(barrier, provider, subject, second));
             assertNotEquals(a.get(25, TimeUnit.SECONDS), b.get(25, TimeUnit.SECONDS));
         }
         var rows = db.queryForList("SELECT no FROM MEMBER WHERE email IN (?,?)", Long.class, first, second);
@@ -124,11 +130,33 @@ class OnboardingSignupMySqlTests {
         assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM CREDIT_LEDGER WHERE member_no=?", Long.class, member));
     }
 
-    private Callable<Boolean> signupAtBarrier(CyclicBarrier barrier, String subject, String email) {
+    @Test void naverDoesNotLinkByEmailAndScopesExternalIdByProvider() {
+        var subject = UUID.randomUUID().toString();
+        var google = subject + "@example.invalid";
+        var naver = "naver-" + google;
+        auth.socialSignup(new SocialSignupDTO("GOOGLE", subject, google, "Google"), agreement());
+        assertEquals(409, assertThrows(ResponseStatusException.class, () ->
+                auth.socialSignup(new SocialSignupDTO("NAVER", subject, google, "NAVER"), agreement()))
+                .getStatusCode().value());
+        assertThrows(IllegalArgumentException.class, () ->
+                auth.socialSignup(new SocialSignupDTO("NAVER", subject, null, "NAVER"), agreement()));
+        var existingEmail = "password-" + google;
+        db.update("INSERT INTO MEMBER (email, name) VALUES (?, 'Existing email login')", existingEmail);
+        assertEquals(409, assertThrows(ResponseStatusException.class, () ->
+                auth.socialSignup(new SocialSignupDTO("NAVER", subject, existingEmail, "NAVER"), agreement()))
+                .getStatusCode().value());
+        assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE provider='NAVER' AND provider_user_id=?",
+                Long.class, subject));
+        auth.socialSignup(new SocialSignupDTO("NAVER", subject, naver, "NAVER"), agreement());
+        assertEquals(2L, db.queryForObject("SELECT COUNT(DISTINCT member_no) FROM SOCIAL_ACCOUNT WHERE provider_user_id=?",
+                Long.class, subject));
+    }
+
+    private Callable<Boolean> signupAtBarrier(CyclicBarrier barrier, String provider, String subject, String email) {
         return () -> {
             barrier.await(10, TimeUnit.SECONDS);
             try {
-                auth.socialSignup(new SocialSignupDTO("GOOGLE", subject, email, "테스트"), agreement());
+                auth.socialSignup(new SocialSignupDTO(provider, subject, email, "테스트"), agreement());
                 return true;
             } catch (DuplicateKeyException duplicate) {
                 return false;

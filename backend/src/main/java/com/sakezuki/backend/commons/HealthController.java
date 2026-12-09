@@ -13,13 +13,16 @@ public class HealthController {
     private final JdbcTemplate database;
     private final ObjectProvider<SharedSchema> sharedSchema;
     private final com.sakezuki.backend.auth.SignupPolicy signupPolicy;
+    private final com.sakezuki.backend.security.oauth.NaverOAuth naver;
+
     @GetMapping("/api/health/ready")
     public ResponseEntity<?> ready() {
         try {
             database.queryForObject("SELECT 1", Integer.class);
             sharedSchema.ifAvailable(SharedSchema::verify);
             database.queryForList("SELECT onboarding_signup FROM MEMBER LIMIT 1", Boolean.class);
-            return ResponseEntity.ok().header("Cache-Control", "no-store").body(Map.of("status", "UP", "signupPolicy", signupPolicy.contract()));
+            return ResponseEntity.ok().header("Cache-Control", "no-store").body(Map.of("status", "UP", "signupPolicy", signupPolicy.contract(),
+                    "oauthProviderContract", "auth-next-03:" + naver.contract()));
         } catch (RuntimeException error) {
             return ResponseEntity.status(503).header("Cache-Control", "no-store").body(Map.of("status", "DOWN"));
         }

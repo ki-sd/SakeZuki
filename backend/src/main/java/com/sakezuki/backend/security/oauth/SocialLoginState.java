@@ -27,6 +27,6 @@ public record SocialLoginState(SocialSignupDTO signup, Long memberNo, Instant ex
                 } catch (IllegalStateException ignored) { /* Concurrent completion. */ }
             }
         }
-        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인 정보가 만료되었습니다. Google 로그인을 다시 시작해 주세요.");
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인 정보가 만료되었습니다. 소셜 로그인을 다시 시작해 주세요.");
     }
 }

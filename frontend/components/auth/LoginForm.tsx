@@ -4,6 +4,7 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
 import { useSessionGuard } from "./AuthProvider";
 import Header from "@/components/layout/Header";
 import { demoLogin, errorMessage, login, safeReturnTo, signupPolicy } from "@/app/api/auth";
@@ -13,7 +14,13 @@ const subscribeHydration = () => () => {};
 const clientReady = () => true;
 const serverReady = () => false;
 
-export default function LoginForm({ returnTo, oauthError, signupClosed }: { returnTo: string | null; oauthError: boolean; signupClosed: boolean }) {
+const oauthMessages = new Map([
+    ["oauth", "소셜 로그인이 취소되었거나 실패했습니다. 다시 시도해 주세요."],
+    ["naver-email", "네이버에서 이메일을 받지 못했습니다. 정보 제공 동의를 확인한 뒤 다시 시도해 주세요."],
+    ["account-conflict", "이미 사용 중인 이메일입니다. 기존 계정으로 로그인해 주세요."],
+]);
+
+export default function LoginForm({ returnTo, oauthError, signupClosed }: { returnTo: string | null; oauthError?: string; signupClosed: boolean }) {
     const guard = useSessionGuard();
     const router = useRouter();
     const email = useRef<HTMLInputElement>(null);
@@ -22,8 +29,8 @@ export default function LoginForm({ returnTo, oauthError, signupClosed }: { retu
     const ready = useSyncExternalStore(subscribeHydration, clientReady, serverReady);
     const policy = useQuery({ queryKey: ["signup-policy"], queryFn: signupPolicy, retry: false });
     const [busy, setBusy] = useState(false);
-    const [error, setError] = useState(oauthError ? "Google 로그인이 취소되었거나 실패했습니다. 다시 시도해 주세요." : "");
-    const signupNotice = signupClosed || (policy.isSuccess && !policy.data.socialEnabled && !policy.data.emailEnabled);
+    const [error, setError] = useState((oauthError && oauthMessages.get(oauthError)) || "");
+    const signupNotice = signupClosed || (policy.isSuccess && !policy.data.socialEnabled && !policy.data.naverSignupEnabled && !policy.data.emailEnabled);
     async function submit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
         if (!ready || pending.current || !email.current || !password.current) return;
@@ -57,10 +64,10 @@ export default function LoginForm({ returnTo, oauthError, signupClosed }: { retu
             setBusy(false);
         }
     }
-    function google() {
+    function social(provider: "google" | "naver") {
         sessionStorage.setItem("authReturnTo", safeReturnTo(returnTo));
         // This route belongs to Spring Security and requires a full browser navigation.
-        window.location.assign(new URL("/oauth2/authorization/google", window.location.origin).href);
+        window.location.assign(new URL(`/oauth2/authorization/${provider}`, window.location.origin).href);
     }
     return <><Header /><main id="main-content" className="page-shell py-12 sm:py-20">
         <section className="ui-panel mx-auto max-w-md p-6 sm:p-9" aria-labelledby="login-title">
@@ -76,12 +83,16 @@ export default function LoginForm({ returnTo, oauthError, signupClosed }: { retu
                 </fieldset>
             </form>
             <div className="my-6 border-t border-stone-200" />
-            <button type="button" onClick={google} disabled={busy} className="ui-button-secondary w-full">Google로 계속하기</button>
+            <button type="button" onClick={() => social("google")} disabled={busy} className="ui-button-secondary w-full">Google로 계속하기</button>
+            {policy.data?.naverLoginEnabled && <button type="button" onClick={() => social("naver")} disabled={busy}
+                className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-[#03a94d] px-3 py-2 text-xl font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-900 disabled:cursor-not-allowed disabled:opacity-60">
+                <Image src="/brands/naver-n.png" alt="" width={20} height={20} unoptimized />네이버 로그인
+            </button>}
             {policy.data?.emailEnabled && <Link href="/signup" className="ui-button-secondary mt-3 w-full justify-center">일반 회원가입</Link>}
             {signupNotice ? <p role={signupClosed ? "alert" : "status"} className="mt-4 break-keep text-sm leading-6 text-stone-600">
-                현재 신규 가입을 받지 않습니다. 기존 이메일 및 Google 계정은 로그인할 수 있습니다.
-            </p> : policy.data?.socialEnabled && <p className="mt-4 text-sm leading-6 text-stone-600">
-                처음이라면 Google로 가입할 수 있습니다.
+                현재 신규 가입을 받지 않습니다. {policy.data?.naverLoginEnabled ? "기존 이메일, Google 및 네이버 계정은 로그인할 수 있습니다." : "기존 이메일 및 Google 계정은 로그인할 수 있습니다."}
+            </p> : (policy.data?.socialEnabled || policy.data?.naverSignupEnabled) && <p className="mt-4 text-sm leading-6 text-stone-600">
+                {policy.data?.naverSignupEnabled ? "처음이라면 Google 또는 네이버로 가입할 수 있습니다." : "처음이라면 Google로 가입할 수 있습니다."}
             </p>}
             {policy.data?.demoEnabled && <section className="mt-6 space-y-3 border-t border-stone-200 pt-5" aria-labelledby="demo-title">
                 <h2 id="demo-title" className="text-lg font-semibold">서비스 체험하기</h2>

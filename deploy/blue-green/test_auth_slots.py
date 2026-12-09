@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Use two real JVMs, an isolated MySQL container and a local fake Google OIDC provider."""
+"""Use two real JVMs, an isolated MySQL container and local Google OIDC and NAVER OAuth fixtures."""
 import base64
 import contextlib
 import http.cookiejar
@@ -44,7 +44,7 @@ class Redirects(urllib.request.HTTPRedirectHandler):
 def request(browser, slot, path, *, headers=None, data=None):
     call = urllib.request.Request(f"http://127.0.0.1:{slot}{path}", headers=headers or {}, data=data)
     try:
-        response = browser.open(call, timeout=5)
+        response = browser.open(call, timeout=12)
     except urllib.error.HTTPError as error:
         response = error
     with response:
@@ -64,8 +64,10 @@ def until_ready(port, process):
     raise RuntimeError("Backend readiness deadline")
 
 
-def start_backend(jar, slot, env, log, *, shared):
-    return subprocess.Popen(["java", "-jar", str(jar), "--spring.config.import=",
+def start_backend(jar, slot, env, log, *, shared, fixture_classpath=None):
+    launch = (["-cp", fixture_classpath, "com.sakezuki.backend.auth.NaverSlotFixture"]
+              if fixture_classpath else ["-jar", str(jar)])
+    return subprocess.Popen(["java", *launch, "--spring.config.import=",
                              "--server.address=127.0.0.1", f"--server.port={slot}",
                              f"--sakezuki.blue-green.enabled={str(shared).lower()}"],
                             cwd=log.parent, env=env, stdout=log.open("w"), stderr=subprocess.STDOUT)
@@ -90,6 +92,9 @@ def oidc(server_root):
               "e": "AQAB", "n": b64(bytes.fromhex(modulus.strip()))}
     codes = {}
     exchanges = []
+    naver_codes = {}
+    naver_profiles = {}
+    naver_requests = []
 
     def claims(nonce):
         return {"sub": "subject-fixture", "email": "fixture@example.test", "email_verified": True,
@@ -104,7 +109,10 @@ def oidc(server_root):
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps(data).encode())
+            try:
+                self.wfile.write(json.dumps(data).encode())
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
         def do_GET(self):
             if self.path == "/.well-known/openid-configuration":
@@ -115,6 +123,17 @@ def oidc(server_root):
                                 "id_token_signing_alg_values_supported": ["RS256"]})
             elif self.path == "/jwks":
                 self.send_json({"keys": [public]})
+            elif self.path == "/naver/profile":
+                token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+                profile = naver_profiles.pop(token, None)
+                if profile == "timeout":
+                    time.sleep(6)
+                elif profile == "error":
+                    self.send_json({"resultcode": "024", "message": "Authentication failed"}, 401)
+                elif profile == "malformed":
+                    self.send_json({"resultcode": "00", "response": []})
+                else:
+                    self.send_json({"resultcode": "00", "response": profile})
             elif self.path == "/userinfo":
                 self.send_json(claims("unused"))
             else:
@@ -123,6 +142,27 @@ def oidc(server_root):
         def do_POST(self):
             data = urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
             code = data.get("code", [""])[0]
+            if self.path == "/naver/token":
+                naver_requests.append(code)
+                fixture = naver_codes.pop(code, None)
+                if (not fixture or data.get("state") != [fixture[0]]
+                        or data.get("grant_type") != ["authorization_code"]
+                        or data.get("client_id") != ["naver-fixture"]
+                        or data.get("client_secret") != ["naver-fixture-secret"]
+                        or self.headers.get("Authorization")):
+                    self.send_json({"error": "invalid_grant"})
+                    return
+                profile = fixture[1]
+                if profile == "token-timeout":
+                    time.sleep(6)
+                elif profile == "token-malformed":
+                    self.send_json({"token_type": "bearer", "expires_in": 300})
+                else:
+                    token = "naver-" + code
+                    naver_profiles[token] = profile
+                    self.send_json({"access_token": token, "token_type": "bearer",
+                                    "expires_in": "300", "refresh_token": "fixture-discard"})
+                return
             exchanges.append(code)
             if self.path != "/token" or code not in codes:
                 self.send_json({"error": "invalid_grant"}, 400)
@@ -138,7 +178,7 @@ def oidc(server_root):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
     issuer = f"http://127.0.0.1:{server.server_port}"
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server, issuer, codes, exchanges
+    return server, issuer, codes, exchanges, naver_codes, naver_requests
 
 
 def auth_checks(blue, green, codes, exchanges, issuer):
@@ -204,6 +244,84 @@ def auth_checks(blue, green, codes, exchanges, issuer):
     assert callback(green, begun["state"][0], "code-green-to-blue")[1]["Location"].endswith("/login?error=oauth")
     assert exchanges == ["code-blue-to-green", "code-green-to-blue"], exchanges
     print("PASS: simulated Google OIDC Blue→Green and Green→Blue, forged state and callback replay rejected")
+
+
+def naver_checks(blue, green, origin, codes, exchanges, mysql):
+    members = run(*mysql, capture_output=True, input="SELECT COUNT(*) FROM MEMBER;").strip()
+    run(*mysql, input="INSERT INTO SOCIAL_ACCOUNT (member_no, provider, provider_user_id) "
+        "SELECT no, 'NAVER', 'subject-fixture' FROM MEMBER WHERE email='member@example.test';")
+    browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), Redirects())
+
+    def begin(slot):
+        status, headers, _ = request(browser, slot, "/oauth2/authorization/naver")
+        assert status == 302 and headers["Location"].startswith(origin + "/naver/authorize?")
+        authorization = urllib.parse.parse_qs(urllib.parse.urlsplit(headers["Location"]).query)
+        assert authorization["client_id"] == ["naver-fixture"]
+        assert authorization["response_type"] == ["code"]
+        assert authorization["redirect_uri"] == ["http://localhost/login/oauth2/code/naver"]
+        assert "nonce" not in authorization and "openid" not in authorization.get("scope", [])
+        return authorization["state"][0]
+
+    def callback(slot, params, provider="naver"):
+        status, headers, _ = request(browser, slot,
+                                     "/login/oauth2/code/" + provider + "?" + urllib.parse.urlencode(params))
+        assert status == 302, (params, status)
+        return headers["Location"]
+
+    for invalid in ({"code": "missing-state"}, {"state": "wrong", "code": "forged-state"}):
+        begin(blue)
+        assert callback(green, invalid).endswith("/login?error=oauth")
+    state = begin(blue)
+    assert callback(green, {"state": state, "error": "access_denied"}).endswith("/login?error=oauth")
+    state = begin(blue)
+    assert callback(green, {"state": state, "code": "wrong-provider"}, "google").endswith("/login?error=oauth")
+    assert not exchanges
+
+    for code, profile in (("missing-id", {"email": "member@example.test"}), ("blank-id", {"id": " "}),
+                          ("token-missing", "token-malformed"), ("invalid-code", None),
+                          ("profile-error", "error"), ("bad-profile", "malformed"),
+                          ("profile-late", "timeout"), ("token-late", "token-timeout")):
+        state = begin(blue)
+        if profile is not None:
+            codes[code] = state, profile
+        assert callback(green, {"state": state, "code": code}).endswith("/login?error=oauth"), code
+        assert request(browser, blue, "/api/auth/social/signup-info")[0] == 401
+
+    for code, profile in (("no-consent", {"id": "different"}), ("same-email", {"id": "different", "email": "member@example.test"}),
+                          ("different-case", {"id": "Subject-fixture"})):
+        state = begin(blue)
+        codes[code] = state, profile
+        assert callback(green, {"state": state, "code": code}).endswith("/login?error=signup-closed")
+        assert request(browser, blue, "/api/auth/social/signup-info")[0] == 401
+
+    for start, finish, code, profile in (
+        (blue, green, "email-missing", {"id": "subject-fixture"}),
+        (green, blue, "email-changed", {"id": "subject-fixture", "email": "different@example.test"}),
+    ):
+        state = begin(start)
+        codes[code] = state, profile
+        callback_params = {"state": state, "code": code}
+        assert callback(finish, callback_params).endswith("/oauth/callback")
+        csrf = json.loads(request(browser, finish, "/api/auth/csrf")[2])
+        headers = {csrf["headerName"]: csrf["token"], "Content-Type": "application/json"}
+        status, _, body = request(browser, start, "/api/auth/social/token", headers=headers, data=b"{}")
+        assert status == 200 and "refreshToken" not in json.loads(body)
+        token = json.loads(body)["accessToken"]
+        authenticated = {"Authorization": "Bearer " + token}
+        assert json.loads(request(browser, finish, "/api/user/me", headers=authenticated)[2])["email"] == "member@example.test"
+        status, _, body = request(browser, finish, "/api/auth/csrf")
+        assert status == 200
+        csrf = json.loads(body)
+        headers = {csrf["headerName"]: csrf["token"], "Content-Type": "application/json"}
+        assert request(browser, finish, "/api/auth/social/token", headers=headers, data=b"{}")[0] == 401
+        assert callback(finish, callback_params).endswith("/login?error=oauth")
+        assert exchanges.count(code) == 1
+        state = begin(start)
+        assert callback(finish, {"state": state, "code": code}).endswith("/login?error=oauth")
+
+    assert run(*mysql, capture_output=True, input="SELECT COUNT(*) FROM MEMBER;").strip() == members
+    assert run(*mysql, capture_output=True, input="SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE provider='NAVER';").strip() == "1"
+    print("PASS: simulated NAVER cross-slot OAuth, binding, failure and replay handling, CLOSED and existing-account login")
 
 
 def policy_checks(legacy, closed, codes, mysql):
@@ -322,6 +440,7 @@ def check_readiness(blue, green, mysql):
 
 def main():
     jar, = (ROOT / "backend/build/libs").glob("backend-*.jar")
+    fixture_classpath = (ROOT / "backend/build/auth-e2e-classpath.txt").read_text().strip()
     with tempfile.TemporaryDirectory(prefix="sakezuki-bg-auth-", dir=ROOT.parent) as path, contextlib.ExitStack() as cleanup:
         temp = Path(path)
         password = secrets.token_hex(20)
@@ -350,7 +469,7 @@ def main():
                    '-h127.0.0.1 -ubg_test "$1"', 'mysql', schema_name]
         schema_checks(schema_mysql, limited)
         db_port = int(run("docker", "port", name, "3306", capture_output=True).strip().rsplit(":", 1)[1])
-        provider, issuer, codes, exchanges = oidc(temp)
+        provider, issuer, codes, exchanges, naver_codes, naver_requests = oidc(temp)
         cleanup.callback(provider.server_close)
         cleanup.callback(provider.shutdown)
         slots = free_port(), free_port()
@@ -371,8 +490,13 @@ def main():
             check_or_apply(mysql)
             check_or_apply(mysql)
             processes = []
+            naver_env = {**env, "NAVER_LOGIN_ENABLED": "true", "NAVER_CLIENT_ID": "naver-fixture",
+                         "NAVER_CLIENT_SECRET": "naver-fixture-secret",
+                         "NAVER_REDIRECT_URI": "http://localhost/login/oauth2/code/naver",
+                         "SAKEZUKI_FIXTURE_NAVER_ORIGIN": issuer}
             for slot in slots:
-                process = start_backend(jar, slot, env, temp / f"backend-{slot}.log", shared=True)
+                process = start_backend(jar, slot, naver_env, temp / f"backend-{slot}.log", shared=True,
+                                        fixture_classpath=fixture_classpath)
                 cleanup.callback(stop, process)
                 until_ready(slot, process)
                 processes.append(process)
@@ -384,6 +508,21 @@ def main():
             cleanup.callback(stop, closed)
             until_ready(slots[1], closed)
             policy_checks(*slots, codes, mysql)
+            off_contract = json.loads(request(urllib.request.build_opener(), slots[1], "/api/health/ready")[2])
+            assert off_contract["oauthProviderContract"] == "auth-next-03:off"
+            assert not json.loads(request(urllib.request.build_opener(), slots[1], "/api/auth/signup-policy")[2])["naverLoginEnabled"]
+            stop(closed)
+            closed_naver = start_backend(jar, slots[1], {**naver_env, "AUTH_SIGNUP_MODE": "CLOSED"},
+                                         temp / "backend-closed-naver.log", shared=True, fixture_classpath=fixture_classpath)
+            cleanup.callback(stop, closed_naver)
+            until_ready(slots[1], closed_naver)
+            # Both NAVER fixtures are CLOSED for symmetric eligibility checks.
+            stop(processes[0])
+            second_closed = start_backend(jar, slots[0], {**naver_env, "AUTH_SIGNUP_MODE": "CLOSED"},
+                                          temp / "backend-blue-closed-naver.log", shared=True, fixture_classpath=fixture_classpath)
+            cleanup.callback(stop, second_closed)
+            until_ready(slots[0], second_closed)
+            naver_checks(*slots, issuer, naver_codes, naver_requests, mysql)
         except Exception:
             for log in temp.glob("*.log"):
                 print(log.name, "\n".join(log.read_text().splitlines()[-30:]), flush=True)
