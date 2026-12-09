@@ -288,6 +288,60 @@ class CatalogMigrationTests {
         assertEquals(ledger, db.queryForList("SELECT * FROM CREDIT_LEDGER WHERE member_no=?", member));
     }
 
+    @Test
+    void v22PreservesCreditBaselineAndAttributesOnlyLegacyReservationsWithDebitEvidence() {
+        flyway("21").migrate();
+        db.update("""
+                INSERT INTO MEMBER(email,name,onboarding_signup) VALUES
+                    ('v22-legacy@example.invalid','기존 회원',FALSE),
+                    ('v22-zero@example.invalid','기존 소진',FALSE),
+                    ('v22-onboard@example.invalid','신규 대기',TRUE),
+                    ('v22-demo@example.invalid','체험',FALSE)
+                """);
+        Long legacy = db.queryForObject("SELECT no FROM MEMBER WHERE email='v22-legacy@example.invalid'", Long.class);
+        Long zero = db.queryForObject("SELECT no FROM MEMBER WHERE email='v22-zero@example.invalid'", Long.class);
+        Long onboarding = db.queryForObject("SELECT no FROM MEMBER WHERE email='v22-onboard@example.invalid'", Long.class);
+        Long demo = db.queryForObject("SELECT no FROM MEMBER WHERE email='v22-demo@example.invalid'", Long.class);
+        db.update("UPDATE MEMBER SET demo_expires_at_epoch=9999999999 WHERE no=?", demo);
+        db.update("INSERT INTO CREDIT_ACCOUNT VALUES (?,7),(?,0),(?,0)", legacy, zero, onboarding);
+        db.update("INSERT INTO MEMBER_ONBOARDING(member_no,stage) VALUES (?,'EXPERIENCE')", onboarding);
+        db.update("INSERT INTO SOCIAL_ACCOUNT(member_no,provider,provider_user_id) VALUES (?,'NAVER','SyntheticV22')", legacy);
+
+        String reserved = java.util.UUID.randomUUID().toString();
+        String completed = java.util.UUID.randomUUID().toString();
+        String demoRequest = java.util.UUID.randomUUID().toString();
+        for (var entry : java.util.Map.of(reserved, legacy, completed, legacy, demoRequest, demo).entrySet()) {
+            boolean done = completed.equals(entry.getKey());
+            db.update("""
+                    INSERT INTO RECOMMEND_REQUEST(id,member_no,idempotency_key,payload_hash,kind,status,result_snapshot,created_at_epoch)
+                    VALUES (?,?,?,REPEAT('a',64),'SAKE',?,?,100)
+                    """, entry.getKey(), entry.getValue(), entry.getKey(), done ? "COMPLETED" : "RESERVED", done ? "{}" : null);
+        }
+        db.update("""
+                INSERT INTO CREDIT_LEDGER(member_no,reference_id,kind,delta,balance_after,created_at_epoch)
+                VALUES (?,'INITIAL','GRANT',10,10,80),(?,'INITIAL','GRANT',10,10,80),(?,?,'RESERVE',-1,7,100)
+                """, legacy, zero, legacy, reserved);
+        String ledgerProjection = "SELECT id,member_no,reference_id,kind,delta,balance_after,created_at_epoch FROM CREDIT_LEDGER ORDER BY id";
+        var ledger = db.queryForList(ledgerProjection);
+        var membership = db.queryForList("SELECT * FROM MEMBER ORDER BY no");
+        var socials = db.queryForList("SELECT * FROM SOCIAL_ACCOUNT ORDER BY member_no,provider");
+        var requests = db.queryForList("SELECT id,member_no,status,result_snapshot FROM RECOMMEND_REQUEST ORDER BY id");
+
+        assertEquals(1, flyway("22").migrate().migrationsExecuted);
+        assertEquals(0, flyway("22").migrate().migrationsExecuted);
+        assertEquals(ledger, db.queryForList(ledgerProjection));
+        assertEquals(membership, db.queryForList("SELECT * FROM MEMBER ORDER BY no"));
+        assertEquals(socials, db.queryForList("SELECT * FROM SOCIAL_ACCOUNT ORDER BY member_no,provider"));
+        assertEquals(requests, db.queryForList("SELECT id,member_no,status,result_snapshot FROM RECOMMEND_REQUEST ORDER BY id"));
+        assertEquals(8L, db.queryForObject("SELECT issued_amount FROM CREDIT_GRANT WHERE member_no=?", Long.class, legacy));
+        assertEquals(7L, db.queryForObject("SELECT baseline_balance FROM CREDIT_RECONCILIATION WHERE member_no=?", Long.class, legacy));
+        assertEquals(7L, db.queryForObject("SELECT remaining FROM CREDIT_GRANT WHERE member_no=?", Long.class, legacy));
+        assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM CREDIT_GRANT WHERE remaining=0 AND expires_at_epoch IS NULL AND NOT daily_limited", Integer.class));
+        assertNotNull(db.queryForObject("SELECT credit_grant_id FROM RECOMMEND_REQUEST WHERE id=?", Long.class, reserved));
+        assertNull(db.queryForObject("SELECT credit_grant_id FROM RECOMMEND_REQUEST WHERE id=?", Long.class, demoRequest));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM CREDIT_DAILY_USAGE", Integer.class));
+    }
+
     private Flyway flyway(String target) {
         return Flyway.configure().dataSource(ds).cleanDisabled(false).target(target).load();
     }

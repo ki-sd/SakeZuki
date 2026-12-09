@@ -18,8 +18,9 @@ public class MemberController {
 
     @GetMapping("/me")
     public MemberMeResponseDTO me(@AuthenticationPrincipal Jwt jwt,
-                                  @RequestAttribute(ActiveMemberFilter.CURRENT_MEMBER) MemberVO member) {
+                                  @RequestAttribute(ActiveMemberFilter.CURRENT_MEMBER) MemberVO member,
+                                  @RequestAttribute(ActiveMemberFilter.ONBOARDING_REQUIRED) boolean onboardingRequired) {
         List<String> roles = jwt.getClaimAsStringList("roles");
-        return new MemberMeResponseDTO(Long.valueOf(jwt.getSubject()), member.getEmail(), roles, member.isOnboardingSignup());
+        return new MemberMeResponseDTO(Long.valueOf(jwt.getSubject()), member.getEmail(), roles, onboardingRequired);
     }
 }

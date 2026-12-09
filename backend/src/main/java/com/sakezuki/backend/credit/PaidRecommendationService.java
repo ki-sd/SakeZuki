@@ -19,11 +19,16 @@ public class PaidRecommendationService {
     private final com.sakezuki.backend.sake.service.SakeService sakes;
 
     public String recommend(Long member, String key, String kind, String food, Long sakeNo) {
+        return recommend(member, key, kind, food, sakeNo, null);
+    }
+
+    public String recommend(Long member, String key, String kind, String food, Long sakeNo,
+                            CreditTransactions.Approval approval) {
         if (key == null || !key.matches("[0-9a-fA-F-]{36}") || !UUID.fromString(key).toString().equalsIgnoreCase(key))
             throw CreditTransactions.error(HttpStatus.BAD_REQUEST, "올바른 Idempotency-Key가 필요합니다.");
         var condition = com.sakezuki.backend.recommend.RecommendationCondition.of(kind, food, sakeNo);
         String input = condition.input();
-        var reservation = transactions.reserve(member, key.toLowerCase(java.util.Locale.ROOT), condition.hash(), kind, input);
+        var reservation = transactions.reserve(member, key.toLowerCase(java.util.Locale.ROOT), condition.hash(), kind, input, approval);
         var request = reservation.request();
         if (!reservation.owner()) {
             return replay(request);

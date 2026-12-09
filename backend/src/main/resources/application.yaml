@@ -88,6 +88,9 @@ logging:
 
 credits:
   initial-grant: ${CREDITS_INITIAL_GRANT:10}
+  onboarding-grant: ${CREDITS_ONBOARDING_GRANT:10}
+  onboarding-validity: ${CREDITS_ONBOARDING_VALIDITY:14d}
+  onboarding-daily-limit: ${CREDITS_ONBOARDING_DAILY_LIMIT:3}
   history-retention: ${CREDITS_HISTORY_RETENTION:30d}
   reservation-timeout: ${CREDITS_RESERVATION_TIMEOUT:10m}
   daily-generation-limit: ${CREDITS_DAILY_GENERATION_LIMIT:100}

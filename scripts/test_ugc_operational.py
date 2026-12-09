@@ -33,7 +33,7 @@ VIEWS = ("IMAGE_CURRENT_PUBLIC_GRANT", "IMAGE_DELIVERY_CANDIDATE", "PUBLIC_SAKE_
 USER = "/api/user/sake-submissions"
 ADMIN = "/api/admin/sake-submissions"
 BASE = "http://127.0.0.1:8314"
-RUNTIME_SCHEMA_VERSION = 21
+RUNTIME_SCHEMA_VERSION = 22
 
 
 def report(label, **fields):
@@ -286,8 +286,12 @@ def snapshot(fixture,schema,version):
                    "RECOMMEND_REQUEST","flyway_schema_history"]
     if version >= 16:
         tables += ["CATALOG_IMAGE_RUN","CATALOG_IMAGE_JOB"]
-    return {table: hashlib.sha256(fixture.sql(f"SELECT * FROM `{table}` ORDER BY 1,2",schema).encode()).hexdigest()
-            for table in tables}
+    if version >= 22:
+        tables += ["CREDIT_GRANT","CREDIT_RECONCILIATION","CREDIT_DAILY_USAGE"]
+    columns = {"CREDIT_LEDGER": "id,member_no,reference_id,kind,delta,balance_after,created_at_epoch"}
+    return {table: hashlib.sha256(
+                fixture.sql(f"SELECT {columns.get(table, '*')} FROM `{table}` ORDER BY 1,2",schema)
+                .encode()).hexdigest() for table in tables}
 
 
 def transition(f):
@@ -320,7 +324,12 @@ def transition(f):
     expect(f.sql("SELECT COUNT(*) FROM flyway_schema_history WHERE success","live"),str(RUNTIME_SCHEMA_VERSION),"history")
     expect(f.sql("SELECT COUNT(*) FROM SAKE","live"),"10337","seed preservation")
     for table in ("MEMBER","CREDIT_LEDGER","CREDIT_ACCOUNT","RECOMMEND_SAKE"):
-        expect(snapshot_table(f,"live",table),snapshot_table(f,"v5",table),"upgrade "+table)
+        if table == "CREDIT_LEDGER":
+            columns = "id,member_no,reference_id,kind,delta,balance_after,created_at_epoch"
+            expect(f.sql(f"SELECT {columns} FROM CREDIT_LEDGER ORDER BY id","live"),
+                   f.sql(f"SELECT {columns} FROM CREDIT_LEDGER ORDER BY id","v5"),"upgrade "+table)
+        else:
+            expect(snapshot_table(f,"live",table),snapshot_table(f,"v5",table),"upgrade "+table)
     f.sql(f.table_grants.replace("__CATALOG_SCHEMA__",SCHEMAS["live"]))
     f.sql("ALTER USER 'catalog_it_migrator'@'%' ACCOUNT LOCK;")
     f.set_guide()
@@ -449,7 +458,11 @@ def audit(f,schema):
         "approval_profile_missing": "SELECT COUNT(*) FROM SUBMISSION_APPROVAL a LEFT JOIN SAKE_RECOMMEND_PROFILE p ON p.sake_no=a.sake_no WHERE p.sake_no IS NULL",
         "guide_brand_parent": "SELECT COUNT(*) FROM SAKE s JOIN BRAND b ON s.brand_no=b.no WHERE s.source_id>=900000 AND s.source_id<1000000 AND s.brewery_no<>b.brewery_no",
         "guide_source_missing": "SELECT COUNT(*) FROM SAKE s WHERE s.source_id BETWEEN 900000 AND 999999 AND NOT EXISTS (SELECT 1 FROM SAKE_SOURCE x WHERE x.sake_no=s.no AND x.source_system='SAKE_GUIDE' AND x.external_key=CAST(s.source_id AS CHAR))",
-        "credit_difference": "SELECT COUNT(*) FROM CREDIT_ACCOUNT a WHERE a.balance<>(SELECT COALESCE(SUM(l.delta),0) FROM CREDIT_LEDGER l WHERE l.member_no=a.member_no)",
+        "credit_difference": """SELECT COUNT(*) FROM CREDIT_ACCOUNT a
+            LEFT JOIN CREDIT_RECONCILIATION c ON c.member_no=a.member_no WHERE c.member_no IS NULL
+            OR a.balance<>(SELECT COALESCE(SUM(g.remaining),0) FROM CREDIT_GRANT g WHERE g.member_no=a.member_no)
+            OR a.balance<>c.baseline_balance+(SELECT COALESCE(SUM(l.delta),0) FROM CREDIT_LEDGER l
+                WHERE l.member_no=a.member_no AND l.id>c.baseline_ledger_id)""",
         "public_without_current_grant": "SELECT COUNT(*) FROM PUBLIC_SAKE_IMAGE p LEFT JOIN IMAGE_CURRENT_PUBLIC_GRANT g ON p.asset_id=g.asset_id WHERE g.id IS NULL",
         "duplicate_fixture_names": "SELECT COUNT(*) FROM (SELECT 1 FROM SAKE WHERE name_ja LIKE 'Ops %' GROUP BY brewery_no,name_ja HAVING COUNT(*)>1) d",
         "partial_guide_graph": "SELECT COUNT(*) FROM BRAND b WHERE b.source_id LIKE 'OpsBrand%' AND NOT EXISTS (SELECT 1 FROM SAKE s WHERE s.brand_no=b.no)",

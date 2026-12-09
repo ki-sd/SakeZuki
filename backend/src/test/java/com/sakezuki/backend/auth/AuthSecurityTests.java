@@ -60,6 +60,9 @@ class AuthSecurityTests {
         }
         @Bean AuthService authService() { return mock(AuthService.class); }
         @Bean com.sakezuki.backend.identity.IdentityProperties identityPolicy() { return new com.sakezuki.backend.identity.IdentityProperties(); }
+        @Bean com.sakezuki.backend.credit.CreditMapper credits() {
+            return mock(com.sakezuki.backend.credit.CreditMapper.class);
+        }
         @Bean MemberService memberService() { return mock(MemberService.class); }
         @Bean CustomOidcUserService oidcUserService() { return mock(CustomOidcUserService.class); }
         @Bean com.sakezuki.backend.auth.SignupPolicy signupPolicy(AuthProperties auth, com.sakezuki.backend.identity.IdentityProperties terms) {
