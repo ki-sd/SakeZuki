@@ -1,7 +1,7 @@
 import axios from "axios";
 import api from "./axios";
 
-export type Member = { memberNo: number; email: string; roles: string[] };
+export type Member = { memberNo: number; email: string | null; roles: string[] };
 type Tokens = { accessToken: string; tokenType: string; expiresIn: number };
 export type AuthState = { status: "loading" | "authenticated" | "anonymous"; member: Member | null; generation: number };
 type Session = { generation: number; memberNo: number | null };
@@ -189,7 +189,7 @@ export function logout() {
 
 export async function signupInfo() {
     const session = captureSession();
-    const { data } = await transport.get<{ provider: "GOOGLE" | "NAVER"; email: string; name: string | null }>("/social/signup-info");
+    const { data } = await transport.get<{ provider: "GOOGLE" | "NAVER"; email: string | null; name: string | null }>("/social/signup-info");
     requireSession(session);
     return data;
 }

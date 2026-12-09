@@ -109,25 +109,14 @@ public record NaverOAuth(String enabled, String clientId, String clientSecret, S
 
     static Map<String, Object> profile(Map<String, Object> attributes) {
         if (!"00".equals(attributes.get("resultcode")) || !(attributes.get("response") instanceof Map<?, ?> profile)
-                || !(profile.get("id") instanceof String id) || !validId(id)) {
+                || !(profile.get("id") instanceof String id) || !SocialSubject.isValid(id)) {
             throw new OAuth2AuthenticationException("invalid_naver_profile");
         }
         var result = new LinkedHashMap<String, Object>();
         result.put("id", id);
-        if (profile.get("email") instanceof String email && validPreviewEmail(email)) result.put("email", email);
         if (profile.get("name") instanceof String name && name.length() <= 50
                 && name.codePoints().noneMatch(Character::isISOControl)) result.put("name", name);
         return result;
-    }
-
-    public static boolean validId(String id) {
-        return id != null && !id.isBlank() && id.codePointCount(0, id.length()) <= 100
-                && id.codePoints().noneMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c));
-    }
-
-    public static boolean validPreviewEmail(String email) {
-        return email != null && email.length() <= 255
-                && email.matches("[^@\\s\\p{Cc}]+@[^@\\s\\p{Cc}]+\\.[^@\\s\\p{Cc}]+");
     }
 
     private static SimpleClientHttpRequestFactory requestFactory() {

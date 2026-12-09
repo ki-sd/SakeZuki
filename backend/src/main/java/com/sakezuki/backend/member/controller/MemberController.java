@@ -1,6 +1,9 @@
 package com.sakezuki.backend.member.controller;
 
 import com.sakezuki.backend.member.dto.MemberMeResponseDTO;
+import com.sakezuki.backend.member.vo.MemberVO;
+import com.sakezuki.backend.security.ActiveMemberFilter;
+import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,11 +17,9 @@ import java.util.List;
 public class MemberController {
 
     @GetMapping("/me")
-    public MemberMeResponseDTO me(@AuthenticationPrincipal Jwt jwt){
-        Long memberNo=Long.valueOf(jwt.getSubject());
-        String email=jwt.getClaimAsString("email");
-        List<String> roles=jwt.getClaimAsStringList("roles");
-
-        return new MemberMeResponseDTO(memberNo,email,roles);
+    public MemberMeResponseDTO me(@AuthenticationPrincipal Jwt jwt,
+                                  @RequestAttribute(ActiveMemberFilter.CURRENT_MEMBER) MemberVO member) {
+        List<String> roles = jwt.getClaimAsStringList("roles");
+        return new MemberMeResponseDTO(Long.valueOf(jwt.getSubject()), member.getEmail(), roles);
     }
 }

@@ -2,6 +2,9 @@
 
 사용자 승인 방향을 기록한다. 최초 설계 기준은 `e80842f8f350a91afb61d76f186a4379ebff68a9`이며 보안 기준선 병합 후 기준 main은 `d08ab19e8f0609c5c905bd783160bbc168bc852b`다. 아래 정책은 **후속 구현과 승인된 활성화의 기준**이다. 현재 main은 이메일·Google 가입 성공 시 최초 크레딧을 지급한다. 운영 SHA, 가입 플래그, 회원 수와 데이터 상태는 UNKNOWN이다. OCI 무료 제공량에 관한 Oracle Support 답변을 기다리는 동안 실제 CI/CD 구축과 운영 배포는 보류한다. [기존 가입·체험 런북](AUTH-02_SIGNUP_AND_DEMO.md) · [Blue/Green 런북](../operations/JENKINS_BLUE_GREEN.md)
 
+
+소셜 이메일 선택화와 외부 ID의 정확한 비교는 [AUTH-NEXT-03A 회원 식별 구조](AUTH-NEXT-03A_MEMBER_IDENTITY.md)의 후속 승인을 따른다.
+
 ## 승인된 정책
 
 | 영역 | 적용 정책 |

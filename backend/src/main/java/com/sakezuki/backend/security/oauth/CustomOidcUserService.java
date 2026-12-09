@@ -18,8 +18,7 @@ public class CustomOidcUserService implements OAuth2UserService<OidcUserRequest,
         OidcUser oidcUser=oService.loadUser(userRequest);
 
         if (!"google".equals(userRequest.getClientRegistration().getRegistrationId())
-                || !Boolean.TRUE.equals(oidcUser.getEmailVerified())
-                || oidcUser.getSubject() == null || oidcUser.getEmail() == null)
+                || !SocialSubject.isValid(oidcUser.getIdToken().getSubject()))
             throw new OAuth2AuthenticationException("invalid_google_identity");
 
         return oidcUser;

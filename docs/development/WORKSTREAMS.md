@@ -17,6 +17,7 @@
 | AUTH-01B / 초기 운영 소유자 | IN_REVIEW · 운영 미실행 | `feat/auth-01b-owner-bootstrap` | [콘솔 발급 및 이관 절차](AUTH-01B_INITIAL_OWNER.md) |
 | AUTH-02 / 일반 가입·체험 | IN_REVIEW · 운영 미실행 | `feat/auth-02-signup-demo` | [가입·배포 런북](AUTH-02_SIGNUP_AND_DEMO.md) |
 | AUTH-NEXT-01 / 인증 후속 설계 | 문서 병합 · 운영 활성화 대기 | `docs/auth-next-01-policy-design` | [정책](AUTH-NEXT-01_POLICY.md) · [설계](AUTH-NEXT-01_DESIGN.md) · [작업·검증](AUTH-NEXT-01_DELIVERY.md) |
+| AUTH-NEXT-03A / 회원 식별 | Draft 검토 · 공개 가입 닫힘 | `feat/auth-next-03a-member-identity` | [AUTH-NEXT-03A 회원 식별 구조](AUTH-NEXT-03A_MEMBER_IDENTITY.md) |
 | AUTH-NEXT-03 / 네이버 OAuth | Draft 검토 · 공개 가입 닫힘 | `feat/auth-next-03-naver-oauth` | [구현과 독립 QA](AUTH-NEXT-03_NAVER_OAUTH.md) |
 | AUTH-NEXT-02 / 신규 가입 게이트 | Draft 검토 · 공개 가입 닫힘 | `feat/auth-next-02-signup-gate` | [구현과 독립 QA](AUTH-NEXT-02_SIGNUP_GATE.md) |
 | IMG-03D / 운영 병렬 이관 | IN_REVIEW · 운영 미실행 | `feat/img-03d-parallel-migration` | [운영 예산·중단·복구](IMG-03D_OPERATING_IMAGE_MIGRATION.md) |

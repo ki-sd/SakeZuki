@@ -12,6 +12,7 @@ import com.sakezuki.backend.security.jwt.JwtProperties;
 import com.sakezuki.backend.security.jwt.JwtTokenProvider;
 import com.sakezuki.backend.security.oauth.SocialSignupDTO;
 import com.sakezuki.backend.security.oauth.NaverOAuth;
+import com.sakezuki.backend.security.oauth.SocialSubject;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -57,13 +58,15 @@ public class AuthServiceImpl implements AuthService {
     @Transactional
     public LoginResponseDTO socialSignup(SocialSignupDTO signupInfo, SocialSignupRequestDTO dto) {
         signupPolicy.requireSocial(signupInfo.getProvider());
-        if (signupInfo.getProviderUserId() == null || signupInfo.getProviderUserId().isBlank()
-                || signupInfo.getEmail() == null || signupInfo.getEmail().isBlank() || signupInfo.getEmail().length() > 255)
+        if (!SocialSubject.isValid(signupInfo.getProviderUserId()))
             throw new IllegalArgumentException("소셜 회원 정보를 확인할 수 없습니다.");
-        if (NaverOAuth.PROVIDER.equals(signupInfo.getProvider())
-                && (!NaverOAuth.validId(signupInfo.getProviderUserId()) || !NaverOAuth.validPreviewEmail(signupInfo.getEmail())))
-            throw new IllegalArgumentException("네이버 회원 정보를 확인할 수 없습니다.");
-        MemberVO member = registration(signupInfo.getEmail(), dto);
+        // Legacy Google required a verified email. Pending NAVER entries from earlier slots
+        // can carry an unverified email, so discard it here as well as in the callback.
+        String email = NaverOAuth.PROVIDER.equals(signupInfo.getProvider()) ? null : signupInfo.getEmail();
+        if ((!signupPolicy.onboardingSignup() && email == null)
+                || (email != null && (email.isBlank() || email.length() > 255)))
+            throw new IllegalArgumentException("소셜 회원 정보를 확인할 수 없습니다.");
+        MemberVO member = registration(email, dto);
         if (mService.findSocialAccount(signupInfo.getProvider(), signupInfo.getProviderUserId()) != null)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 가입된 소셜 계정입니다. 다시 로그인해 주세요.");
         SocialAccountVO newSocialAccount=new SocialAccountVO();
@@ -100,7 +103,6 @@ public class AuthServiceImpl implements AuthService {
         if (!auth.isDemoLoginEnabled()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         long expires = java.time.Instant.now().plus(java.time.Duration.ofHours(24)).getEpochSecond();
         var member = new MemberVO();
-        member.setEmail(java.util.UUID.randomUUID() + DEMO_DOMAIN);
         member.setName("체험 회원");
         member.setDemoExpiresAtEpoch(expires);
         mService.createMember(member);
@@ -125,7 +127,7 @@ public class AuthServiceImpl implements AuthService {
                 || !identityPolicy.getTermsVersion().equals(dto.getTermsVersion())
                 || !identityPolicy.getPrivacyVersion().equals(dto.getPrivacyVersion()))
             throw new IllegalArgumentException("현재 이용약관과 개인정보 처리방침에 동의해 주세요.");
-        if (email.toLowerCase(java.util.Locale.ROOT).endsWith(DEMO_DOMAIN) || mService.getLoginData(email) != null)
+        if (email != null && (email.toLowerCase(java.util.Locale.ROOT).endsWith(DEMO_DOMAIN) || mService.getLoginData(email) != null))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다. 기존 계정으로 로그인해 주세요.");
         var member = new MemberVO();
         member.setEmail(email);
@@ -138,7 +140,7 @@ public class AuthServiceImpl implements AuthService {
         verification.consent(member.getNo(), dto.getTermsVersion(), dto.getPrivacyVersion());
         if (member.isOnboardingSignup()) credits.initializeOnboardingAccount(member.getNo());
         else credits.grantInitial(member.getNo());
-        return issue((CustomUserDetails) userDetailsService.loadUserByUsername(member.getEmail()));
+        return issue(userDetailsService.loadUserByMemberNo(member.getNo()));
     }
 
     @Override

@@ -89,8 +89,11 @@ class AuthServiceTests {
 
     @Test void socialSignupCreatesMemberAndDefaultAuthorityThroughExistingService() {
         var saved = member(null);
-        when(members.createSocialMember(any(), any())).thenReturn(1L);
-        when(members.getLoginData("member@example.com")).thenReturn(null, saved);
+        when(members.createSocialMember(any(), any())).thenAnswer(call -> {
+            call.<MemberVO>getArgument(0).setNo(1L);
+            return 1L;
+        });
+        when(members.getLoginData(1L)).thenReturn(saved);
         when(refresh.issue(1L)).thenReturn(new RefreshTokenService.Issued(1L, "opaque"));
         var dto = signup(); dto.setPhone("010-1234-5678");
         assertNotNull(service().socialSignup(new SocialSignupDTO("GOOGLE", "sub", "member@example.com", "이름"), dto));
@@ -106,6 +109,16 @@ class AuthServiceTests {
         when(members.findSocialAccount("GOOGLE", "sub")).thenReturn(new SocialAccountVO());
         assertThrows(ResponseStatusException.class, () -> service().socialSignup(info, dto));
         verify(members, never()).createSocialMember(any(), any());
+    }
+
+    @Test void legacyPasswordSignupRequiresAnEmail() {
+        var request = new com.sakezuki.backend.auth.dto.EmailSignupRequestDTO();
+        request.setPassword("long-enough-password");
+        request.setPasswordConfirmation("long-enough-password");
+        assertThrows(IllegalArgumentException.class, () -> service().emailSignup(request));
+        request.setEmail("");
+        assertThrows(IllegalArgumentException.class, () -> service().emailSignup(request));
+        verify(members, never()).createMember(any());
     }
 
     @Test void validatesSignupInput() {

@@ -181,7 +181,9 @@ class Deployment:
         oauth = ready.get("oauthProviderContract")
         require(isinstance(oauth, str) and re.fullmatch(r"auth-next-03:(?:off|[0-9a-f-]{36})", oauth),
                 "Slot OAuth provider contract is incompatible")
-        return policy, oauth
+        identity = ready.get("memberIdentityContract")
+        require(identity == "auth-next-03a:v20", "Slot member identity contract is incompatible")
+        return policy, oauth, identity
 
     def slot_ready(self, release):
         self.slot_policy(release)

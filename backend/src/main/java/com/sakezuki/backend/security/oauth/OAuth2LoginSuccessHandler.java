@@ -42,15 +42,10 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
             response.sendRedirect(properties.getFrontendUrl() + "/login?error=signup-closed");
             return;
         }
-        if (socialAccount == null && NaverOAuth.PROVIDER.equals(provider)) {
-            if (!NaverOAuth.validPreviewEmail(identity.getEmail())) {
-                response.sendRedirect(properties.getFrontendUrl() + "/login?error=naver-email");
-                return;
-            }
-            if (mService.getLoginData(identity.getEmail()) != null) {
-                response.sendRedirect(properties.getFrontendUrl() + "/login?error=account-conflict");
-                return;
-            }
+        if (socialAccount == null && "GOOGLE".equals(provider) && !signupPolicy.onboardingSignup()
+                && identity.getEmail() == null) {
+            response.sendRedirect(properties.getFrontendUrl() + "/login?error=oauth");
+            return;
         }
         var session = request.getSession(true);
         session.setMaxInactiveInterval((int) properties.getSocialExpiration().getSeconds());
@@ -69,14 +64,14 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
         if (!(authentication instanceof OAuth2AuthenticationToken token) || !token.isAuthenticated()) return null;
         OAuth2User principal = token.getPrincipal();
         if ("google".equals(token.getAuthorizedClientRegistrationId()) && principal instanceof OidcUser oidc
-                && Boolean.TRUE.equals(oidc.getEmailVerified()) && oidc.getSubject() != null
-                && !oidc.getSubject().isBlank() && oidc.getEmail() != null) {
-            return new SocialSignupDTO("GOOGLE", oidc.getSubject(), oidc.getEmail(), oidc.getFullName());
+                && SocialSubject.isValid(oidc.getIdToken().getSubject())) {
+            String email = Boolean.TRUE.equals(oidc.getEmailVerified()) ? oidc.getEmail() : null;
+            return new SocialSignupDTO("GOOGLE", oidc.getIdToken().getSubject(), email, oidc.getFullName());
         }
         if (NaverOAuth.REGISTRATION_ID.equals(token.getAuthorizedClientRegistrationId())
-                && !(principal instanceof OidcUser) && NaverOAuth.validId(principal.getName())) {
+                && !(principal instanceof OidcUser) && SocialSubject.isValid(principal.getName())) {
             return new SocialSignupDTO(NaverOAuth.PROVIDER, principal.getName(),
-                    principal.getAttribute("email"), principal.getAttribute("name"));
+                    null, principal.getAttribute("name"));
         }
         return null;
     }

@@ -51,12 +51,12 @@ def request(browser, slot, path, *, headers=None, data=None):
         return response.code, response.headers, response.read()
 
 
-def until_ready(port, process):
+def until_ready(port, process, expected=200):
     for _ in range(90):
         if process.poll() is not None:
             raise RuntimeError("Backend exited before readiness")
         try:
-            if request(urllib.request.build_opener(), port, "/api/health/ready")[0] == 200:
+            if request(urllib.request.build_opener(), port, "/api/health/ready")[0] == expected:
                 return
         except OSError:
             pass
@@ -247,9 +247,14 @@ def auth_checks(blue, green, codes, exchanges, issuer):
 
 
 def naver_checks(blue, green, origin, codes, exchanges, mysql):
-    members = run(*mysql, capture_output=True, input="SELECT COUNT(*) FROM MEMBER;").strip()
     run(*mysql, input="INSERT INTO SOCIAL_ACCOUNT (member_no, provider, provider_user_id) "
-        "SELECT no, 'NAVER', 'subject-fixture' FROM MEMBER WHERE email='member@example.test';")
+        "SELECT no, 'NAVER', 'subject-fixture' FROM MEMBER WHERE email='member@example.test'; "
+        "INSERT INTO MEMBER(email,name,onboarding_signup) VALUES (NULL,'No email fixture',TRUE); "
+        "INSERT INTO MEMBER_AUTHORITY (member_no,authority) VALUES (LAST_INSERT_ID(),'ROLE_USER'); "
+        "INSERT INTO SOCIAL_ACCOUNT (member_no,provider,provider_user_id) "
+        "SELECT no,'NAVER','Subject-fixture' FROM MEMBER WHERE name='No email fixture';")
+    members = run(*mysql, capture_output=True, input="SELECT COUNT(*) FROM MEMBER;").strip()
+    naver_members = run(*mysql, capture_output=True, input="SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE provider='NAVER';").strip()
     browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), Redirects())
 
     def begin(slot):
@@ -288,15 +293,17 @@ def naver_checks(blue, green, origin, codes, exchanges, mysql):
         assert request(browser, blue, "/api/auth/social/signup-info")[0] == 401
 
     for code, profile in (("no-consent", {"id": "different"}), ("same-email", {"id": "different", "email": "member@example.test"}),
-                          ("different-case", {"id": "Subject-fixture"})):
+                          ("different-case", {"id": "SUBJECT-fixture"})):
         state = begin(blue)
         codes[code] = state, profile
         assert callback(green, {"state": state, "code": code}).endswith("/login?error=signup-closed")
         assert request(browser, blue, "/api/auth/social/signup-info")[0] == 401
 
-    for start, finish, code, profile in (
-        (blue, green, "email-missing", {"id": "subject-fixture"}),
-        (green, blue, "email-changed", {"id": "subject-fixture", "email": "different@example.test"}),
+    for start, finish, code, profile, email in (
+        (blue, green, "email-missing", {"id": "subject-fixture"}, "member@example.test"),
+        (green, blue, "email-changed", {"id": "subject-fixture", "email": "different@example.test"}, "member@example.test"),
+        (blue, green, "nullable-blue-green", {"id": "Subject-fixture"}, None),
+        (green, blue, "nullable-green-blue", {"id": "Subject-fixture", "email": "member@example.test"}, None),
     ):
         state = begin(start)
         codes[code] = state, profile
@@ -308,7 +315,20 @@ def naver_checks(blue, green, origin, codes, exchanges, mysql):
         assert status == 200 and "refreshToken" not in json.loads(body)
         token = json.loads(body)["accessToken"]
         authenticated = {"Authorization": "Bearer " + token}
-        assert json.loads(request(browser, finish, "/api/user/me", headers=authenticated)[2])["email"] == "member@example.test"
+        me = json.loads(request(browser, finish, "/api/user/me", headers=authenticated)[2])
+        assert me["email"] == email
+        if email is None:
+            claims = token.split(".")[1]
+            assert "email" not in json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))
+            csrf = json.loads(request(browser, start, "/api/auth/csrf")[2])
+            headers = {csrf["headerName"]: csrf["token"], "Content-Type": "application/json"}
+            status, _, body = request(browser, finish, "/api/auth/refresh", headers=headers, data=b"{}")
+            assert status == 200
+            renewed = {"Authorization": "Bearer " + json.loads(body)["accessToken"]}
+            assert json.loads(request(browser, start, "/api/user/me", headers=renewed)[2]) == me
+            csrf = json.loads(request(browser, finish, "/api/auth/csrf")[2])
+            headers = {csrf["headerName"]: csrf["token"], "Content-Type": "application/json"}
+            assert request(browser, start, "/api/auth/logout", headers=headers, data=b"{}")[0] == 204
         status, _, body = request(browser, finish, "/api/auth/csrf")
         assert status == 200
         csrf = json.loads(body)
@@ -320,7 +340,7 @@ def naver_checks(blue, green, origin, codes, exchanges, mysql):
         assert callback(finish, {"state": state, "code": code}).endswith("/login?error=oauth")
 
     assert run(*mysql, capture_output=True, input="SELECT COUNT(*) FROM MEMBER;").strip() == members
-    assert run(*mysql, capture_output=True, input="SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE provider='NAVER';").strip() == "1"
+    assert run(*mysql, capture_output=True, input="SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE provider='NAVER';").strip() == naver_members
     print("PASS: simulated NAVER cross-slot OAuth, binding, failure and replay handling, CLOSED and existing-account login")
 
 
@@ -483,10 +503,40 @@ def main():
                    IDENTITY_TERMS_VERSION="test-v1", IDENTITY_PRIVACY_VERSION="test-v1",
                    IDENTITY_TERMS_URL="/terms", IDENTITY_PRIVACY_URL="/privacy")
         try:
+            pre_v20 = start_backend(jar, slots[0], {**env, "SPRING_FLYWAY_TARGET": "19"},
+                                    temp / "bootstrap-v19.log", shared=False)
+            cleanup.callback(stop, pre_v20)
+            until_ready(slots[0], pre_v20, expected=503)
+            stop(pre_v20)
+            run(*mysql, input="""
+                INSERT INTO MEMBER(no,email,password,name,onboarding_signup)
+                VALUES (98001,'migration@example.test','synthetic-password-record','V19 persisted',TRUE);
+                INSERT INTO SOCIAL_ACCOUNT(member_no,provider,provider_user_id)
+                VALUES (98001,'GOOGLE','MigrationAbC'),(98001,'NAVER','MigrationXyZ');
+                INSERT INTO CREDIT_ACCOUNT(member_no,balance) VALUES (98001,10);
+                INSERT INTO CREDIT_LEDGER(member_no,reference_id,kind,delta,balance_after,created_at_epoch)
+                VALUES (98001,'INITIAL','GRANT',10,10,1);
+                INSERT INTO RECOMMEND_REQUEST(id,member_no,idempotency_key,payload_hash,kind,status,created_at_epoch)
+                VALUES ('00000000-0000-0000-0000-000000000001',98001,
+                        '00000000-0000-0000-0000-000000000002',REPEAT('0',64),'FOOD','COMPLETED',1);
+                """)
+            snapshot = """
+                SELECT m.no,m.email,m.password,m.onboarding_signup,c.balance,
+                    (SELECT GROUP_CONCAT(CONCAT(provider, ':', provider_user_id) ORDER BY provider)
+                        FROM SOCIAL_ACCOUNT WHERE member_no=m.no),
+                    (SELECT SUM(delta) FROM CREDIT_LEDGER WHERE member_no=m.no),
+                    (SELECT COUNT(*) FROM RECOMMEND_REQUEST WHERE member_no=m.no)
+                FROM MEMBER m JOIN CREDIT_ACCOUNT c ON c.member_no=m.no WHERE m.no=98001;
+                """
+            before = run(*mysql, input=snapshot, capture_output=True)
             bootstrap = start_backend(jar, slots[0], env, temp / "bootstrap.log", shared=False)
             cleanup.callback(stop, bootstrap)
             until_ready(slots[0], bootstrap)
             stop(bootstrap)
+            assert run(*mysql, input=snapshot, capture_output=True) == before
+            assert run(*mysql, input="SELECT success FROM flyway_schema_history WHERE version='20';",
+                       capture_output=True).strip() == "1"
+            print("PASS: V19 readiness rejects old identity schema; V20 preserves existing credentials, links and credit/history")
             check_or_apply(mysql)
             check_or_apply(mysql)
             processes = []
@@ -510,6 +560,7 @@ def main():
             policy_checks(*slots, codes, mysql)
             off_contract = json.loads(request(urllib.request.build_opener(), slots[1], "/api/health/ready")[2])
             assert off_contract["oauthProviderContract"] == "auth-next-03:off"
+            assert off_contract["memberIdentityContract"] == "auth-next-03a:v20"
             assert not json.loads(request(urllib.request.build_opener(), slots[1], "/api/auth/signup-policy")[2])["naverLoginEnabled"]
             stop(closed)
             closed_naver = start_backend(jar, slots[1], {**naver_env, "AUTH_SIGNUP_MODE": "CLOSED"},

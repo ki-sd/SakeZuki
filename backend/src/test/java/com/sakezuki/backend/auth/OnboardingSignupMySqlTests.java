@@ -78,9 +78,15 @@ class OnboardingSignupMySqlTests {
     @ValueSource(strings = {"GOOGLE", "NAVER"})
     void cohortStartsAtZeroAndLimitedApisDoNotWrite(String provider) throws Exception {
         var email = UUID.randomUUID() + "@example.invalid";
-        var token = auth.socialSignup(new SocialSignupDTO(provider, UUID.randomUUID().toString(), email, "테스트"),
+        var subject = UUID.randomUUID().toString();
+        var token = auth.socialSignup(new SocialSignupDTO(provider, subject, email, "테스트"),
                 agreement()).getAccessToken();
-        var member = db.queryForObject("SELECT no FROM MEMBER WHERE email=? AND onboarding_signup=TRUE", Long.class, email);
+        var member = db.queryForObject("""
+                SELECT m.no FROM MEMBER m JOIN SOCIAL_ACCOUNT s ON s.member_no=m.no
+                WHERE s.provider=? AND s.provider_user_id=? AND m.onboarding_signup=TRUE
+                """, Long.class, provider, subject);
+        assertEquals("NAVER".equals(provider) ? null : email,
+                db.queryForObject("SELECT email FROM MEMBER WHERE no=?", String.class, member));
         assertEquals(403, assertThrows(ResponseStatusException.class, () -> auth.emailSignup(new EmailSignupRequestDTO()))
                 .getStatusCode().value());
         assertEquals(403, assertThrows(ResponseStatusException.class, () -> credits.grantInitial(member))
@@ -116,40 +122,59 @@ class OnboardingSignupMySqlTests {
         var subject = UUID.randomUUID().toString();
         var first = "first-" + subject + "@example.invalid";
         var second = "second-" + subject + "@example.invalid";
+        var before = db.queryForObject("SELECT COUNT(*) FROM MEMBER", Long.class);
         var barrier = new CyclicBarrier(2);
         try (var executor = Executors.newFixedThreadPool(2)) {
             var a = executor.submit(signupAtBarrier(barrier, provider, subject, first));
             var b = executor.submit(signupAtBarrier(barrier, provider, subject, second));
             assertNotEquals(a.get(25, TimeUnit.SECONDS), b.get(25, TimeUnit.SECONDS));
         }
-        var rows = db.queryForList("SELECT no FROM MEMBER WHERE email IN (?,?)", Long.class, first, second);
-        assertEquals(1, rows.size());
-        var member = rows.getFirst();
+        assertEquals(before + 1, db.queryForObject("SELECT COUNT(*) FROM MEMBER", Long.class));
+        var member = db.queryForObject("SELECT member_no FROM SOCIAL_ACCOUNT WHERE provider=? AND provider_user_id=?",
+                Long.class, provider, subject);
         assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE provider_user_id=?", Long.class, subject));
         assertEquals(0L, db.queryForObject("SELECT balance FROM CREDIT_ACCOUNT WHERE member_no=?", Long.class, member));
         assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM CREDIT_LEDGER WHERE member_no=?", Long.class, member));
     }
 
-    @Test void naverDoesNotLinkByEmailAndScopesExternalIdByProvider() {
+    @Test void naverDiscardsEvenConflictingEmailAndScopesExternalIdByProvider() {
         var subject = UUID.randomUUID().toString();
-        var google = subject + "@example.invalid";
-        var naver = "naver-" + google;
-        auth.socialSignup(new SocialSignupDTO("GOOGLE", subject, google, "Google"), agreement());
-        assertEquals(409, assertThrows(ResponseStatusException.class, () ->
-                auth.socialSignup(new SocialSignupDTO("NAVER", subject, google, "NAVER"), agreement()))
-                .getStatusCode().value());
-        assertThrows(IllegalArgumentException.class, () ->
-                auth.socialSignup(new SocialSignupDTO("NAVER", subject, null, "NAVER"), agreement()));
-        var existingEmail = "password-" + google;
-        db.update("INSERT INTO MEMBER (email, name) VALUES (?, 'Existing email login')", existingEmail);
-        assertEquals(409, assertThrows(ResponseStatusException.class, () ->
-                auth.socialSignup(new SocialSignupDTO("NAVER", subject, existingEmail, "NAVER"), agreement()))
-                .getStatusCode().value());
-        assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE provider='NAVER' AND provider_user_id=?",
-                Long.class, subject));
-        auth.socialSignup(new SocialSignupDTO("NAVER", subject, naver, "NAVER"), agreement());
+        var email = subject + "@example.invalid";
+        auth.socialSignup(new SocialSignupDTO("GOOGLE", subject, email, "Google"), agreement());
+        auth.socialSignup(new SocialSignupDTO("NAVER", subject, email, "NAVER"), agreement());
+        auth.socialSignup(new SocialSignupDTO("NAVER", subject.toUpperCase(java.util.Locale.ROOT), null, "NAVER"), agreement());
+        auth.socialSignup(new SocialSignupDTO("GOOGLE", "no-email-" + subject, null, "Google"), agreement());
         assertEquals(2L, db.queryForObject("SELECT COUNT(DISTINCT member_no) FROM SOCIAL_ACCOUNT WHERE provider_user_id=?",
                 Long.class, subject));
+        assertEquals(email, db.queryForObject("""
+                SELECT m.email FROM MEMBER m JOIN SOCIAL_ACCOUNT s ON s.member_no=m.no
+                WHERE s.provider='GOOGLE' AND s.provider_user_id=?
+                """, String.class, subject));
+        assertEquals(2L, db.queryForObject("""
+                SELECT COUNT(*) FROM MEMBER m JOIN SOCIAL_ACCOUNT s ON s.member_no=m.no
+                WHERE s.provider='NAVER' AND s.provider_user_id IN (?,?) AND m.email IS NULL
+                """, Long.class, subject, subject.toUpperCase(java.util.Locale.ROOT)));
+    }
+
+    @Test void exactSqlIdentityUsesNoPadCollationAndCompositeIndex() {
+        assertEquals("NO PAD", db.queryForObject("""
+                SELECT PAD_ATTRIBUTE FROM information_schema.COLLATIONS WHERE COLLATION_NAME='utf8mb4_0900_bin'
+                """, String.class));
+        var member = auth.socialSignup(new SocialSignupDTO("NAVER", "AbC123", null, "NAVER"), agreement());
+        assertNotNull(member.getAccessToken());
+        long owner = db.queryForObject("SELECT member_no FROM SOCIAL_ACCOUNT WHERE provider='NAVER' AND provider_user_id='AbC123'", Long.class);
+        for (String id : List.of("aBc123", "AbC123 ", "é", "e", "e\u0301", "x".repeat(100))) {
+            db.update("INSERT INTO SOCIAL_ACCOUNT(member_no,provider,provider_user_id) VALUES (?,'NAVER',?)", owner, id);
+            assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE provider='NAVER' AND provider_user_id=?", Long.class, id));
+        }
+        assertThrows(DuplicateKeyException.class, () ->
+                db.update("INSERT INTO SOCIAL_ACCOUNT(member_no,provider,provider_user_id) VALUES (?,'NAVER','AbC123')", owner));
+        var plan = db.queryForMap("EXPLAIN SELECT member_no FROM SOCIAL_ACCOUNT WHERE provider='NAVER' AND provider_user_id='AbC123'");
+        assertEquals("sa_pro_uk", plan.get("key"));
+        assertThrows(IllegalArgumentException.class, () ->
+                auth.socialSignup(new SocialSignupDTO("NAVER", "x".repeat(101), null, "NAVER"), agreement()));
+        assertThrows(IllegalArgumentException.class, () ->
+                auth.socialSignup(new SocialSignupDTO("NAVER", "AbC123 ", null, "NAVER"), agreement()));
     }
 
     private Callable<Boolean> signupAtBarrier(CyclicBarrier barrier, String provider, String subject, String email) {
