@@ -58,10 +58,11 @@ test("credit approval preserves input and requires a new choice after a category
         resetsAtEpoch: 1893510000, eligibleCategories: ["ONBOARDING_FREE", "LEGACY"],
         grantPending: false, hasExpiredGrant: false, recommendationCost: 1,
     };
-    await page.route("**/api/user/account", async route => {
-        const response = await route.fetch();
-        await route.fulfill({ response, json: { ...await response.json(), credits } });
-    });
+    let accountCredits = credits;
+    await page.route("**/api/user/account", route => route.fulfill({ json: {
+        name: "합성 日本語 회원 𠮷", demo: false, recommendationEnabled: true, verified: true,
+        balance: accountCredits.balance, historyDays: 30, verificationAvailable: false, credits: accountCredits,
+    } }));
     await page.route("**/api/user/recommendations/match", route => route.fulfill({ json: { match: null } }));
     const charged: { key: string; category: string; cost: string }[] = [];
     await page.route("**/api/recommend/sake", route => {
@@ -110,4 +111,19 @@ test("credit approval preserves input and requires a new choice after a category
     await expect(food).toHaveValue("합성 음식 日本の長い商品名");
     expect(charged.map(({ category, cost }) => [category, cost])).toEqual([["ONBOARDING_FREE", "1"], ["LEGACY", "1"]]);
     expect(charged[0].key).not.toBe(charged[1].key);
+    await expect(page.getByRole("region", { name: "추천 결과" })).toBeVisible();
+
+    accountCredits = { ...credits, availableBalance: 2, freeUsedToday: 3, freeRemainingToday: 0,
+        eligibleCategories: ["LEGACY"], hasExpiredGrant: true };
+    await page.route("**/api/user/credits/ledger*", route => route.fulfill({ json: [{
+        id: 1, referenceId: "synthetic-expiry", kind: "EXPIRE", delta: -1, balanceAfter: 12, createdAtEpoch: 1893510000,
+    }] }));
+    await page.goto("/account");
+    for (const width of [320, 390, 768, 1440]) {
+        await page.setViewportSize({ width, height: 850 });
+        await expect(page.getByText("오늘의 무료 사용 한도를 모두 사용했습니다.")).toBeVisible();
+        await expect(page.getByText("무료 크레딧 만료", { exact: true })).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await page.screenshot({ path: info.outputPath(`credit-account-${width}.png`), fullPage: true });
+    }
 });
