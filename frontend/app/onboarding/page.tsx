@@ -181,8 +181,8 @@ function OnboardingForm({ memberNo }: { memberNo: number }) {
             <button className="ui-button-secondary" disabled={busy} onClick={() => chooseStep("PREFERENCES")}>이전</button>
         </div>}
         {step === "VERIFICATION_PENDING" && <div className="space-y-4">
-            <p className="break-keep">프로필, 취향, 추천 예시 체험을 저장했습니다. 최종 검증을 기다리고 있습니다.</p>
-            <p className="text-sm text-stone-600">현재 잔액은 0크레딧입니다. 실제 추천과 제보는 최종 검증 후 이용할 수 있습니다.</p>
+            <p className="break-keep">프로필, 취향과 추천 예시 체험을 저장했습니다.</p>
+            <p className="text-sm text-stone-600">현재 잔액은 0크레딧입니다. 최초 크레딧을 받은 뒤 실제 추천과 제보를 이용할 수 있습니다.</p>
             <VerificationStep key={state.version} memberNo={memberNo} version={state.version} />
             <button className="ui-button-secondary" onClick={() => chooseStep("PREFERENCES")}>취향 수정</button>
         </div>}

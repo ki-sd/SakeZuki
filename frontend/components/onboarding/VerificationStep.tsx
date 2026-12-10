@@ -31,16 +31,16 @@ export default function VerificationStep({ memberNo, version }: { memberNo: numb
     const [retryUntil, setRetryUntil] = useState(0);
     const pending = useRef(false);
     const expired = useCallback(() => { setToken(null); setTokenExpired(true); }, []);
-    const deadline = attempt?.state === "PROCESSING"
-        ? attempt.retryAt ?? attempt.expiresAt : attempt?.expiresAt;
+    const deadline = attempt?.expiresAt ?? 0;
+    const retryAt = attempt?.state === "PROCESSING" ? attempt.retryAt ?? 0 : 0;
 
     useEffect(() => {
-        const next = [deadline ?? 0, retryUntil].filter(value => value > time);
+        const next = [deadline, retryAt, retryUntil].filter(value => value > time);
         if (!next.length) return;
         const target = Math.min(...next);
         const timer = window.setTimeout(() => setTime(target), Math.max(0, target * 1000 - Date.now()));
         return () => window.clearTimeout(timer);
-    }, [deadline, retryUntil, time]);
+    }, [deadline, retryAt, retryUntil, time]);
 
     function store(updated: VerificationAttempt | null) {
         cache.setQueryData(queryKey, updated);
@@ -91,7 +91,7 @@ export default function VerificationStep({ memberNo, version }: { memberNo: numb
     if (!policy.data.enabled || !policy.data.siteKey || !policy.data.action)
         return <p role="status" className="break-keep">진행을 저장했습니다. 최종 검증을 이용할 수 있을 때 이어서 진행해 주세요.</p>;
 
-    return <div className="space-y-4" aria-busy={!!busy}>
+    return <div className="space-y-4">
         {current.isPending && <p role="status">저장한 검증 상태를 확인하고 있습니다.</p>}
         {current.isError && <button className="ui-button-secondary" disabled={disabled}
             onClick={() => void run("진행을 확인하고 있습니다.", async valid => {
@@ -108,7 +108,7 @@ export default function VerificationStep({ memberNo, version }: { memberNo: numb
             <TurnstileWidget key={attempt.id} siteKey={policy.data.siteKey} action={policy.data.action}
                 attemptId={attempt.id} onToken={setToken} onExpired={expired} />}
         {view === "PROCESSING" && <div className="space-y-3">
-            <p role="status">{readyToRecover ? "검증 결과를 확인해 주세요." : "서버가 보안 검증을 확인하고 있습니다."}</p>
+            <p role="status" className="break-keep">{readyToRecover ? "검증 결과를 확인해 주세요." : "서버가 보안 검증을 확인하고 있습니다."}</p>
             <button className="ui-button-secondary" disabled={disabled} onClick={() => void run("검증 상태를 확인하고 있습니다.", async valid => {
                 const latest = await getVerification(version);
                 if (valid()) store(latest);
@@ -144,7 +144,7 @@ export default function VerificationStep({ memberNo, version }: { memberNo: numb
                 })}>새 보안 검증 시작</button>
             </div>}
         {view === "VERIFIED" && attempt && <div className="space-y-3">
-            <p role="status">{policy.data.grantEnabled ? "보안 검증을 완료했습니다. 최초 크레딧을 받을 수 있습니다." : "보안 검증을 완료했습니다. 현재 최초 지급을 이용할 수 없습니다."}</p>
+            <p role="status" className="break-keep">{policy.data.grantEnabled ? "보안 검증을 완료했습니다. 최초 크레딧을 받을 수 있습니다." : "보안 검증을 완료했습니다. 현재 최초 지급을 이용할 수 없습니다."}</p>
             {policy.data.grantEnabled && <button className="ui-button" disabled={disabled}
                 onClick={() => void run("최초 지급을 확인하고 있습니다.", async valid => {
                     if (await checkProgress(valid) || !valid()) return;
