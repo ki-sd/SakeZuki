@@ -5,7 +5,9 @@ import com.sakezuki.backend.member.vo.SocialAccountVO;
 
 public interface MemberService {
     String lockStatus(Long member);
-    boolean hasSocialConnection(Long member, Long connection);
+    void markSuspended(Long member);
+    MemberVO getSessionMember(long member, String family);
+    String socialConnectionProvider(Long member, Long connection);
     public MemberVO getLoginData(String email);
     public SocialAccountVO findSocialAccount(String provider,String providerUserId);
     Long createMember(MemberVO member);

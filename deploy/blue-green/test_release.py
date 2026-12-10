@@ -38,6 +38,7 @@ class Fixture(Deployment):
         self.credit_contracts = {}
         self.verification_contracts = {}
         self.account_contracts = {}
+        self.session_contracts = {}
         self.save()
         replace(self.routes, self.rendered(self.live))
 
@@ -50,6 +51,8 @@ class Fixture(Deployment):
                            "creditContract": self.credit_contracts.get(release["generation"], "auth-next-05:v22:Asia/Seoul:10:1209600:3:10"),
                            "accountSecurityContract": self.account_contracts.get(release["generation"],
                                "auth-next-07:v24:false:false:false"),
+                           "sessionManagementContract": self.session_contracts.get(release["generation"],
+                               "auth-next-08:v25:family-required"),
                            "verificationContract": self.verification_contracts.get(release["generation"],
                                "auth-next-06:v23:00000000-0000-0000-0000-000000000000"),
                            "onboardingContract": self.onboarding_contracts.get(release["generation"], "auth-next-04:v21:" + "0" * 64),
@@ -199,6 +202,12 @@ class ReleaseTests(unittest.TestCase):
             self.d.run("rollback")
         self.d.verification_contracts[1] = default
         self.d.run("rollback")
+
+    def test_session_contract_rejects_v24_rollbacks(self):
+        self.deploy(2)
+        self.d.session_contracts[1] = None
+        with self.assertRaisesRegex(DeployError, "session management contract is incompatible"):
+            self.d.run("rollback")
 
     def test_account_security_contract_blocks_incompatible_slots(self):
         self.d.account_contracts[1] = None

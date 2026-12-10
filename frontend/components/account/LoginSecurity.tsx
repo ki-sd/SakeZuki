@@ -4,11 +4,12 @@ import { useQuery } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { useEffect, useRef, useState } from "react";
 import {
-    confirmAccountIntent, createAccountIntent, prepareSocial, provePassword, readAccountSecurity, stopAccountIntent,
+    confirmAccountIntent, confirmUnlink, createAccountIntent, prepareSocial, provePassword, readAccountSecurity, stopAccountIntent,
     type Intent, type Provider,
 } from "@/app/api/accountSecurity";
 import { errorMessage } from "@/app/api/auth";
 import { useSessionGuard } from "@/components/auth/AuthProvider";
+import LoginSessions from "@/components/account/LoginSessions";
 
 const names: Record<Provider, string> = { GOOGLE: "Google", NAVER: "네이버" };
 const terminal = new Set(["DONE", "CANCELLED", "EXPIRED"]);
@@ -69,7 +70,7 @@ export default function LoginSecurity({ memberNo }: { memberNo: number }) {
                 const seconds = Number(isAxiosError(failure) ? failure.response?.headers["retry-after"] : 10);
                 setRetryUntil((Number.isFinite(seconds) && seconds > 0 ? seconds : 10) * 1000);
             }
-            if (recoverId && !status) {
+            if (recoverId && (!status || status === 401)) {
                 const latest = await query.refetch();
                 if (!valid()) return;
                 if (latest.data?.intents.some(intent => intent.id === recoverId && intent.stage === "DONE")) {
@@ -176,13 +177,14 @@ export default function LoginSecurity({ memberNo }: { memberNo: number }) {
                     <h3 id="security-confirm-title" className="font-semibold">{label(current)} 확인</h3>
                     <p className="break-keep text-sm">{current.operation === "LINK"
                         ? "방금 인증한 계정으로 이 회원 계정에 로그인할 수 있습니다."
-                        : "이 수단으로 새로 로그인할 수 없게 됩니다. 이미 발급된 세션은 기존 정책에 따라 유지됩니다."}</p>
+                        : "이 수단으로 만든 세션과 출처를 알 수 없는 세션이 종료됩니다. 현재 세션도 종료되면 남아 있는 수단으로 다시 로그인해 주세요."}</p>
                     <div className="flex flex-wrap gap-2">
                         <button className="ui-button-secondary" type="button" onClick={() => dialog.current?.close()}>돌아가기</button>
                         <button className="ui-button" type="button" disabled={disabled} onClick={() => {
                             dialog.current?.close();
                             void run(async valid => {
-                                await confirmAccountIntent(current.id);
+                                if (current.operation === "UNLINK") await confirmUnlink(current.id);
+                                else await confirmAccountIntent(current.id);
                                 if (valid()) {
                                     await query.refetch();
                                     if (valid()) setNotice(label(current) + "을 완료했습니다.");
@@ -197,6 +199,7 @@ export default function LoginSecurity({ memberNo }: { memberNo: number }) {
             {busy && <p role="status">로그인 수단을 확인하고 있습니다.</p>}
             {notice && <p role="status">{notice}</p>}
             {error && <p role="alert" className="break-keep text-red-700">{error}</p>}
+            <LoginSessions memberNo={memberNo} />
         </div>}
     </details>;
 }

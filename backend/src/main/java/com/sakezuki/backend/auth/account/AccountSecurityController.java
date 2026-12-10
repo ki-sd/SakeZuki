@@ -1,11 +1,14 @@
 package com.sakezuki.backend.auth.account;
 
+import com.sakezuki.backend.auth.AuthProperties;
+import com.sakezuki.backend.auth.controller.AuthCookies;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -18,6 +21,7 @@ class AccountSecurityController {
     private final AccountSecurity account;
     private final AccountOAuth oauth;
     private final AccountSecurityRate limits;
+    private final AuthProperties properties;
 
     record Begin(AccountSecurity.Operation operation, AccountSecurity.Provider provider) {}
     record Password(String password) {
@@ -65,8 +69,11 @@ class AccountSecurityController {
     ResponseEntity<?> confirm(@AuthenticationPrincipal Jwt jwt, HttpServletRequest request, @PathVariable UUID id,
                               @RequestBody Confirmation confirmation) {
         var session = caller(jwt, request, AccountSecurityRate.Operation.CHANGE);
-        return body(account.confirm(session, id, confirmation.consent, oauth.available(AccountSecurity.Provider.GOOGLE),
-                oauth.available(AccountSecurity.Provider.NAVER)));
+        var result = account.confirm(session, id, confirmation.consent, oauth.available(AccountSecurity.Provider.GOOGLE),
+                oauth.available(AccountSecurity.Provider.NAVER));
+        var response = ResponseEntity.ok().cacheControl(CacheControl.noStore());
+        if (result.currentRevoked()) response.header(HttpHeaders.SET_COOKIE, AuthCookies.clear(properties, request).toString());
+        return response.body(result);
     }
 
     @DeleteMapping("/intents/{id}")

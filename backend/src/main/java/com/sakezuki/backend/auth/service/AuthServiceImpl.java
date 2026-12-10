@@ -2,6 +2,7 @@ package com.sakezuki.backend.auth.service;
 
 import com.sakezuki.backend.auth.dto.LoginRequestDTO;
 import com.sakezuki.backend.auth.dto.LoginResponseDTO;
+import com.sakezuki.backend.auth.service.RefreshTokenService.LoginMethod;
 import com.sakezuki.backend.auth.dto.SocialSignupRequestDTO;
 import com.sakezuki.backend.member.service.MemberService;
 import com.sakezuki.backend.member.vo.MemberVO;
@@ -40,7 +41,7 @@ public class AuthServiceImpl implements AuthService {
     private static final String DEMO_DOMAIN = "@demo.sakezuki.invalid";
 
     @Override
-    public LoginResponseDTO login(LoginRequestDTO dto) {
+    public LoginResponseDTO login(LoginRequestDTO dto, ClientDevice device) {
         if (dto.getEmail() == null || dto.getEmail().isBlank() || dto.getEmail().length() > 255
                 || dto.getPassword() == null || dto.getPassword().isBlank()
                 || dto.getPassword().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72)
@@ -51,12 +52,12 @@ public class AuthServiceImpl implements AuthService {
         Authentication auth=authenticationManager.authenticate(authentication);
         CustomUserDetails userDetails=(CustomUserDetails) auth.getPrincipal();
 
-        return issue(userDetails);
+        return issue(userDetails, LoginMethod.PASSWORD, null, device);
     }
 
     @Override
     @Transactional
-    public LoginResponseDTO socialSignup(SocialSignupDTO signupInfo, SocialSignupRequestDTO dto) {
+    public LoginResponseDTO socialSignup(SocialSignupDTO signupInfo, SocialSignupRequestDTO dto, ClientDevice device) {
         signupPolicy.requireSocial(signupInfo.getProvider());
         if (!SocialSubject.isValid(signupInfo.getProviderUserId()))
             throw new IllegalArgumentException("소셜 회원 정보를 확인할 수 없습니다.");
@@ -75,12 +76,12 @@ public class AuthServiceImpl implements AuthService {
 
         member.setOnboardingSignup(signupPolicy.onboardingSignup());
         mService.createSocialMember(member,newSocialAccount);
-        return finishSignup(member, dto);
+        return finishSignup(member, dto, LoginMethod.valueOf(newSocialAccount.getProvider()), newSocialAccount.getNo(), device);
     }
 
     @Override
     @Transactional
-    public LoginResponseDTO emailSignup(com.sakezuki.backend.auth.dto.EmailSignupRequestDTO dto) {
+    public LoginResponseDTO emailSignup(com.sakezuki.backend.auth.dto.EmailSignupRequestDTO dto, ClientDevice device) {
         signupPolicy.requireEmail();
         String email = dto.getEmail() == null ? "" : dto.getEmail().strip().toLowerCase(java.util.Locale.ROOT);
         if (email.length() > 255 || !email.matches("[^@\\s\\p{Cc}]+@[^@\\s\\p{Cc}]+\\.[^@\\s\\p{Cc}]+")
@@ -94,12 +95,12 @@ public class AuthServiceImpl implements AuthService {
             throw new IllegalArgumentException("비밀번호는 8자 이상, UTF-8 72바이트 이하로 입력하고 확인해 주세요.");
         member.setPassword(passwords.encode(password));
         mService.createMember(member);
-        return finishSignup(member, dto);
+        return finishSignup(member, dto, LoginMethod.PASSWORD, null, device);
     }
 
     @Override
     @Transactional
-    public LoginResponseDTO demoLogin() {
+    public LoginResponseDTO demoLogin(ClientDevice device) {
         if (!auth.isDemoLoginEnabled()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         long expires = java.time.Instant.now().plus(java.time.Duration.ofHours(24)).getEpochSecond();
         var member = new MemberVO();
@@ -107,7 +108,7 @@ public class AuthServiceImpl implements AuthService {
         member.setDemoExpiresAtEpoch(expires);
         mService.createMember(member);
         var details = userDetailsService.loadUserByMemberNo(member.getNo());
-        return response(details, refreshTokens.issue(member.getNo(), expires));
+        return response(details, refreshTokens.issue(member.getNo(), expires, LoginMethod.DEMO, null, device));
     }
 
     private MemberVO registration(String email, SocialSignupRequestDTO dto) {
@@ -136,27 +137,29 @@ public class AuthServiceImpl implements AuthService {
         return member;
     }
 
-    private LoginResponseDTO finishSignup(MemberVO member, SocialSignupRequestDTO dto) {
+    private LoginResponseDTO finishSignup(MemberVO member, SocialSignupRequestDTO dto,
+                                          LoginMethod method, Long connection, ClientDevice device) {
         verification.consent(member.getNo(), dto.getTermsVersion(), dto.getPrivacyVersion());
         if (member.isOnboardingSignup()) credits.initializeOnboardingAccount(member.getNo());
         else credits.grantInitial(member.getNo());
-        return issue(userDetailsService.loadUserByMemberNo(member.getNo()));
+        return issue(userDetailsService.loadUserByMemberNo(member.getNo()), method, connection, device);
     }
 
     @Override
     @Transactional
-    public LoginResponseDTO socialLogin(Long memberNo, Long connectionNo) {
+    public LoginResponseDTO socialLogin(Long memberNo, Long connectionNo, ClientDevice device) {
         if (!"ACTIVE".equals(mService.lockStatus(memberNo)))
             throw new org.springframework.security.authentication.DisabledException("사용할 수 없는 계정입니다.");
-        if (connectionNo == null || !mService.hasSocialConnection(memberNo, connectionNo))
+        String provider = connectionNo == null ? null : mService.socialConnectionProvider(memberNo, connectionNo);
+        if (provider == null)
             throw new org.springframework.security.authentication.BadCredentialsException("소셜 로그인 정보를 다시 확인해 주세요.");
         CustomUserDetails userDetails=userDetailsService.loadUserByMemberNo(memberNo);
 
-        return issue(userDetails);
+        return issue(userDetails, LoginMethod.valueOf(provider), connectionNo, device);
     }
 
-    private LoginResponseDTO issue(CustomUserDetails user) {
-        return response(user, refreshTokens.issue(user.getMemberNo()));
+    private LoginResponseDTO issue(CustomUserDetails user, LoginMethod method, Long connection, ClientDevice device) {
+        return response(user, refreshTokens.issue(user.getMemberNo(), method, connection, device));
     }
 
     private LoginResponseDTO response(CustomUserDetails user, RefreshTokenService.Issued refresh) {

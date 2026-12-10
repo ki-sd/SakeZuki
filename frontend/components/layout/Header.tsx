@@ -10,7 +10,7 @@ export default function Header (){
     // 이 값과 링크의 강조가 이동 직후 다시 렌더링되어야 하므로 Client Component다.
     const pathname=usePathname();
     const catalogActive = pathname === "/" || pathname.startsWith("/sake");
-    const {status, member, logoutUnconfirmed}=useAuth();
+    const {status, member, logoutUnconfirmed, sessionRevoked}=useAuth();
     return (
         <header className={"border-b border-stone-200 bg-white"}>
             <div className={"page-shell flex min-h-16 flex-wrap items-center justify-between gap-3 py-2"}>
@@ -35,6 +35,7 @@ export default function Header (){
                 </nav>
             </div>
             {logoutUnconfirmed && <p role="alert" className="page-shell pb-3 text-sm text-red-700">로그아웃을 완료하지 못했습니다. 서버에서 세션 종료가 확인되지 않았습니다.</p>}
+            {sessionRevoked && <p role="status" className="page-shell pb-3 text-sm text-stone-700">현재 로그인 세션이 종료됐습니다. 사용할 수 있는 로그인 수단으로 다시 로그인해 주세요.</p>}
         </header>
     )
 }

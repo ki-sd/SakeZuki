@@ -3,6 +3,7 @@ package com.sakezuki.backend.auth;
 import com.sakezuki.backend.auth.controller.AuthController;
 import com.sakezuki.backend.auth.dto.LoginResponseDTO;
 import com.sakezuki.backend.auth.service.AuthService;
+import com.sakezuki.backend.auth.service.ClientDevice;
 import com.sakezuki.backend.commons.ControllerException;
 import com.sakezuki.backend.config.SecurityConfig;
 import com.sakezuki.backend.member.controller.MemberController;
@@ -37,6 +38,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class AuthSecurityTests {
+    private static final String FAMILY = "9b983e6f-0cd8-4fcf-b200-96eb349e6bed";
     private AnnotationConfigWebApplicationContext context;
     private MockMvc mvc;
     @BeforeEach void setup() {
@@ -46,7 +48,7 @@ class AuthSecurityTests {
                 AuthController.class, MemberController.class, ControllerException.class, AdminController.class);
         context.refresh();
         var member = new com.sakezuki.backend.member.vo.MemberVO(); member.setStatus("ACTIVE");
-        when(context.getBean(MemberService.class).getLoginData(1L)).thenReturn(member);
+        when(context.getBean(MemberService.class).getSessionMember(1L, FAMILY)).thenReturn(member);
         mvc = MockMvcBuilders.webAppContextSetup(context)
                 .addFilters(context.getBean("springSecurityFilterChain", jakarta.servlet.Filter.class)).build();
     }
@@ -86,7 +88,7 @@ class AuthSecurityTests {
     }
     private String jwt(String role) {
         return context.getBean(JwtTokenProvider.class).createAccessToken(new CustomUserDetails(1L, "user@example.com", null,
-                List.of(new SimpleGrantedAuthority(role))));
+                List.of(new SimpleGrantedAuthority(role))), FAMILY);
     }
     private MockHttpSession csrfSession() throws Exception {
         var result = mvc.perform(get("/api/auth/csrf")).andExpect(status().isOk()).andReturn();
@@ -111,7 +113,7 @@ class AuthSecurityTests {
         mvc.perform(post("/api/auth/login").contentType("application/json").content("{\"email\":\"user@example.com\",\"password\":\"pw\"}"))
                 .andExpect(status().isForbidden());
         var tokens = new LoginResponseDTO("access", 900L); tokens.setRefreshToken("private-refresh");
-        when(context.getBean(AuthService.class).login(any())).thenReturn(tokens);
+        when(context.getBean(AuthService.class).login(any(), eq(ClientDevice.UNKNOWN))).thenReturn(tokens);
         var session = csrfSession();
         mvc.perform(post("/api/auth/login").session(session).header("X-CSRF-TOKEN", csrf(session))
                         .contentType("application/json").content("{\"email\":\"user@example.com\",\"password\":\"pw\"}"))
@@ -139,7 +141,7 @@ class AuthSecurityTests {
         var roles = List.<org.springframework.security.core.GrantedAuthority>of(new SimpleGrantedAuthority("ROLE_USER"));
         var noEmail = new CustomUserDetails(1L, null, null, roles);
         assertEquals("1", noEmail.getUsername());
-        var token = jwtProvider.createAccessToken(noEmail);
+        var token = jwtProvider.createAccessToken(noEmail, FAMILY);
         assertFalse(decoder.decode(token).hasClaim("email"));
         var previous = jwt("ROLE_USER");
         assertEquals("user@example.com", decoder.decode(previous).getClaimAsString("email"));
@@ -148,7 +150,7 @@ class AuthSecurityTests {
         var current = new com.sakezuki.backend.member.vo.MemberVO();
         current.setStatus("ACTIVE");
         current.setEmail("current@example.test");
-        when(context.getBean(MemberService.class).getLoginData(1L)).thenReturn(current);
+        when(context.getBean(MemberService.class).getSessionMember(1L, FAMILY)).thenReturn(current);
         mvc.perform(get("/api/user/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.email").value("current@example.test"));
     }
@@ -179,13 +181,13 @@ class AuthSecurityTests {
     @Test void socialTokenExchangeIsOneTimeAndRefreshLogoutUseCookies() throws Exception {
         var service = context.getBean(AuthService.class);
         var tokens = new LoginResponseDTO(jwt("ROLE_USER"), 900L); tokens.setRefreshToken("a".repeat(43));
-        when(service.socialLogin(1L, 2L)).thenReturn(tokens);
+        when(service.socialLogin(1L, 2L, ClientDevice.UNKNOWN)).thenReturn(tokens);
         var session = csrfSession();
         session.setAttribute(SocialLoginState.KEY, new SocialLoginState(null, 1L, Instant.now().plusSeconds(60)));
         session.setAttribute(SocialLoginState.CONNECTION_KEY, 2L);
         mvc.perform(post("/api/auth/social/token").session(session).header("X-CSRF-TOKEN", csrf(session)))
                 .andExpect(status().isOk());
-        verify(service, times(1)).socialLogin(1L, 2L);
+        verify(service, times(1)).socialLogin(1L, 2L, ClientDevice.UNKNOWN);
         var nextSession = csrfSession();
         mvc.perform(post("/api/auth/social/token").session(nextSession).header("X-CSRF-TOKEN", csrf(nextSession)))
                 .andExpect(status().isUnauthorized());

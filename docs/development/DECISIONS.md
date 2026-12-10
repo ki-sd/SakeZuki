@@ -67,3 +67,7 @@ DEC-014의 크레딧 이행과 예약은 V22 지급분·원장 기준점을 사�
 MySQL의 시도·토큰 고유성과 실행 임대를 양 슬롯이 공유한다. 외부 검증 뒤 기존 지급에서 소비하고, 가입과 최초 지급은 기본 비활성으로 유지한다. [AUTH-NEXT-06 Turnstile 및 어뷰징 방어](AUTH-NEXT-06_TURNSTILE.md)
 
 [AUTH-NEXT-07 계정 연결·해제 및 복구](AUTH-NEXT-07_ACCOUNT_SECURITY.md)에 V24, 로그인 수단 변경, 독립 QA 및 운영 승인 조건을 기록한다.
+
+## AUTH-NEXT-08 인증 세션
+
+정상 Refresh 및 Bearer 읽기에서 CSRF 세션을 유지한다. 폐기 커밋 후 새 Bearer 요청을 차단하며, 기존 JWT에 family가 없으면 유효한 Refresh로 전환한다. V24 이하 슬롯은 V25 전환 후 사용할 수 없다. [세션 보안 결정과 QA](AUTH-NEXT-08_SESSION_MANAGEMENT.md)

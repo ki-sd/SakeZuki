@@ -6,6 +6,7 @@ type Tokens = { accessToken: string; tokenType: string; expiresIn: number };
 export type AuthState = {
     status: "loading" | "authenticated" | "anonymous"; member: Member | null; generation: number;
     logoutUnconfirmed?: boolean;
+    sessionRevoked?: boolean;
 };
 type Session = { generation: number; memberNo: number | null };
 let state: AuthState = { status: "loading", member: null, generation: 0 };
@@ -55,17 +56,17 @@ declare module "axios" {
     }
 }
 
-function publish(member: Member | null, generation = state.generation, logoutUnconfirmed = false) {
-    state = { status: member ? "authenticated" : "anonymous", member, generation, logoutUnconfirmed };
+function publish(member: Member | null, generation = state.generation, logoutUnconfirmed = false, sessionRevoked = false) {
+    state = { status: member ? "authenticated" : "anonymous", member, generation, logoutUnconfirmed, sessionRevoked };
     listeners.forEach(listener => listener());
 }
 
-function endSession(expired = false) {
+function endSession(expired = false, revoked = false) {
     expiredFrom = expired ? state.generation : null;
     accessToken = null;
     const previous = sessionAbort;
     sessionAbort = new AbortController();
-    publish(null, state.generation + 1);
+    publish(null, state.generation + 1, false, revoked);
     previous.abort();
     return state.generation;
 }
@@ -81,9 +82,17 @@ export function watchAccountChanges() {
     const channel = accountChannel();
     const invalidate = (event: MessageEvent) => {
         if (event.data === "account-change") endSession();
+        if (event.data === "session-revoked") endSession(false, true);
     };
     channel?.addEventListener("message", invalidate);
     return () => channel?.removeEventListener("message", invalidate);
+}
+
+export function watchSessionListChanges(update: () => void) {
+    const channel = accountChannel();
+    const receive = (event: MessageEvent) => { if (event.data === "sessions-changed") update(); };
+    channel?.addEventListener("message", receive);
+    return () => channel?.removeEventListener("message", receive);
 }
 
 function requireGeneration(generation: number) {
@@ -210,6 +219,26 @@ export function logout() {
             if (state.generation === generation) publish(null, generation, true);
             throw error;
         }
+    });
+}
+
+// These responses may clear the shared cookie. Keep them under the auth lock and never replay a mutation.
+export function changeLoginSessions<T extends { currentRevoked?: boolean }>(path: string, data?: object, method = "POST") {
+    const session = captureSession();
+    return locked(async () => {
+        requireSession(session);
+        const csrf = (await transport.get<{ token: string; headerName: string }>("/csrf")).data;
+        requireSession(session);
+        if (!accessToken || session.memberNo === null) throw new SessionEnded();
+        const result = (await transport.request<T>({
+            method, url: path, data, headers: { [csrf.headerName]: csrf.token, Authorization: `Bearer ${accessToken}` },
+        })).data;
+        requireSession(session);
+        if (result.currentRevoked) {
+            endSession(false, true);
+            accountChannel()?.postMessage("session-revoked");
+        } else accountChannel()?.postMessage("sessions-changed");
+        return result;
     });
 }
 

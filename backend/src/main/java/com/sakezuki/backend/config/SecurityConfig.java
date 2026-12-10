@@ -136,6 +136,7 @@ public class SecurityConfig {
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/images/sakes/*/*").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, AccountOAuth.BASE + "/oauth/start/*").permitAll()
                         .requestMatchers(AccountOAuth.BASE, AccountOAuth.BASE + "/**").hasAnyRole("USER", "ADMIN")
+                        .requestMatchers("/api/auth/sessions", "/api/auth/sessions/**").hasAnyRole("USER", "ADMIN")
                         .requestMatchers("/api/auth/**", "/api/sake/**", "/api/health/ready", "/error").permitAll()
                         .requestMatchers("/api/recommend/**").hasAnyRole("USER", "ADMIN")
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")

@@ -57,7 +57,8 @@
         )
     </insert>
 
-    <insert id="insertSocialAccount" parameterType="com.sakezuki.backend.member.vo.SocialAccountVO">
+    <insert id="insertSocialAccount" parameterType="com.sakezuki.backend.member.vo.SocialAccountVO"
+            useGeneratedKeys="true" keyProperty="no" keyColumn="no">
         INSERT INTO SOCIAL_ACCOUNT(
             member_no,
             provider,
