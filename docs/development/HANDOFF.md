@@ -97,3 +97,5 @@ CI/CD 검증과 운영 전환 절차는 [Jenkins와 Nginx Blue/Green 런북](../
 ## AUTH-NEXT-06 Turnstile 및 어뷰징 방어
 
 [AUTH-NEXT-06 Turnstile 및 어뷰징 방어](AUTH-NEXT-06_TURNSTILE.md)에서 V23, 시도와 지급의 트랜잭션 경계, 격리 QA 및 운영 승인 조건을 확인한다.
+
+[AUTH-NEXT-07 계정 연결·해제 및 복구](AUTH-NEXT-07_ACCOUNT_SECURITY.md)에 V24, 로그인 수단 변경, 독립 QA 및 운영 승인 조건을 기록한다.

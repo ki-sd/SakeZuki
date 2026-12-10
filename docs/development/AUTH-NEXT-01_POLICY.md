@@ -45,3 +45,5 @@
 [기술 설계](AUTH-NEXT-01_DESIGN.md) · [후속 구현·검증 계획](AUTH-NEXT-01_DELIVERY.md)
 
 [AUTH-NEXT-06 Turnstile 및 어뷰징 방어](AUTH-NEXT-06_TURNSTILE.md)에서 출시 게이트, 격리 제한 후보 및 운영 보존 기간의 별도 승인 경계를 확인한다.
+
+[AUTH-NEXT-07 계정 연결·해제 및 복구](AUTH-NEXT-07_ACCOUNT_SECURITY.md)에 V24, 로그인 수단 변경, 독립 QA 및 운영 승인 조건을 기록한다.

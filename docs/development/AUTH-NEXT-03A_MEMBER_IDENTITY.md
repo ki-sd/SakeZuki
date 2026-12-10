@@ -34,3 +34,5 @@ Antigravity는 슬롯의 NAVER Client Secret 설정을 일부러 다르게 두�
 - `V20__member_identity.sql`, `MemberMapper.xml`, `AuthServiceImpl`, `OAuth2LoginSuccessHandler`, `JwtTokenProvider`, `MemberController`를 검토한다. `python3 -B scripts/test_auth_integration.py --e2e`로 MySQL 보존·비교, 무이메일 가입과 토큰, 기존 로그인, 동시 가입, Chromium을 재현한다. `(cd backend && bash ./gradlew bootJar authE2eClasspath)` 후 `python3 -B deploy/blue-green/test_auth_slots.py`, `test_release.py`와 `test_nginx_slots.py`로 V19→V20, 공유 세션, 무이메일 교차 슬롯 로그인·갱신·로그아웃과 이전 세대 차단을 확인한다.
 - 공유 Impeccable 4.13.0과 엔진 0.1.34로 소셜 가입과 마이페이지를 검토한다. Chromium 320·768·1440px에서 두 제공자의 제목, 이메일 있음·없음, 헤더 탐색과 키보드 포커스를 비교한다. [UI 실행 안내](IMPECCABLE.md)
 - AUTH-NEXT-04는 회원 번호와 V19 cohort를 온보딩·닉네임의 기준으로 사용한다. AUTH-NEXT-07의 연결·복구에는 명시적 재인증이 필요하며 미검증 이메일을 사용하지 않는다. AUTH-NEXT-10의 탈퇴·감사는 회원 번호와 제공자별 고유 키를 기준으로 처리하고 원장·UGC 보존 정책을 별도로 적용한다.
+
+[AUTH-NEXT-07 계정 연결·해제 및 복구](AUTH-NEXT-07_ACCOUNT_SECURITY.md)에 V24, 로그인 수단 변경, 독립 QA 및 운영 승인 조건을 기록한다.
