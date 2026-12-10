@@ -120,7 +120,9 @@ public class SecurityConfig {
     public SecurityFilterChain apiChain(HttpSecurity http, JwtAuthenticationConverter converter,
                                         com.sakezuki.backend.member.service.MemberService members, AuthProperties properties,
                                         com.sakezuki.backend.credit.CreditMapper credits) throws Exception {
-        http.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        // The API authenticates each Bearer request independently. The implicit session strategy would
+        // rotate an existing servlet session and clear its CSRF token on ordinary authenticated reads.
+        http.sessionManagement(session -> session.requireExplicitAuthenticationStrategy(true))
                 .securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))
                 .requestCache(cache -> cache.requestCache(new NullRequestCache()))
                 // Only /api/auth uses ambient session/refresh cookies. Other writes require an explicit Bearer token.

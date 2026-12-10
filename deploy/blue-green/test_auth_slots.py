@@ -243,12 +243,18 @@ def auth_checks(blue, green, codes, exchanges, issuer):
     assert status == 200, ("cross-slot CSRF/login", status)
     token = json.loads(body)["accessToken"]
     authorization = {"Authorization": "Bearer " + token}
+    queued_headers = csrf(green)
+    first_session = next(cookie.value for cookie in jar if cookie.name == "JSESSIONID")
     assert request(browser, blue, "/api/user/me", headers=authorization)[0] == 200
     assert request(browser, green, "/api/user/me", headers=authorization)[0] == 200
     first_refresh = next(cookie.value for cookie in jar if cookie.path == "/api/auth")
-    assert post(blue, "/api/auth/refresh", csrf(green))[0] == 200
+    assert post(blue, "/api/auth/refresh", queued_headers)[0] == 200
+    rotated = next(cookie.value for cookie in jar if cookie.path == "/api/auth")
+    assert rotated != first_refresh
+    assert post(green, "/api/auth/refresh", queued_headers)[0] == 200
     refresh = next(cookie for cookie in jar if cookie.path == "/api/auth")
-    assert refresh.value != first_refresh
+    assert refresh.value != rotated
+    assert next(cookie.value for cookie in jar if cookie.name == "JSESSIONID") == first_session
     assert post(green, "/api/auth/logout", csrf(blue))[0] == 204
     headers = csrf(green)
     session = next(cookie for cookie in jar if cookie.name == "JSESSIONID")

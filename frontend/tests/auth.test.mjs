@@ -11,7 +11,7 @@ function deferred() {
     return { promise, resolve, reject };
 }
 
-function setup(pathname = "/sake") {
+function setup(pathname = "/sake", storage = new Map()) {
     const calls = [];
     const wire = [];
     const members = new Map();
@@ -47,7 +47,11 @@ function setup(pathname = "/sake") {
     const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
     vm.runInNewContext(compiled, {
         exports, URL, AbortController, AbortSignal, navigator: {}, window: { location: { pathname } },
-        sessionStorage: { getItem: () => null, removeItem() {} },
+        sessionStorage: {
+            getItem: key => storage.get(key) ?? null,
+            setItem: (key, value) => storage.set(key, value),
+            removeItem: key => storage.delete(key),
+        },
         require(name) { if (name === "axios") return bindings; if (name === "./axios") return api; throw new Error(name); },
     });
     return { auth: exports, api, calls, wire, hooks, setAdapter(fn) { handle=fn; }, failRefresh() { failRefresh=true; },
@@ -189,6 +193,22 @@ test("logout revokes local authentication before the server revokes the cookie",
     await logout;
 });
 
+test("a reload after unconfirmed logout waits for explicit authentication", async () => {
+    const storage = new Map();
+    const original = setup("/sake", storage);
+    await original.auth.login(first, "password");
+    original.hooks.post = async url => { if (url === "/logout") throw new Error("fixture offline"); };
+    await assert.rejects(original.auth.logout(), /fixture offline/);
+
+    const reloaded = setup("/account", storage);
+    await reloaded.auth.bootstrap();
+    assert.equal(reloaded.auth.authStore.snapshot().status, "anonymous");
+    assert.deepEqual(reloaded.calls, []);
+    await reloaded.auth.login(second, "password");
+    assert.equal(reloaded.auth.captureSession().memberNo, 2);
+    assert.equal(storage.size, 0);
+});
+
 test("401 retries a protected request once with the original generation", async () => {
     const h = setup();
     await h.auth.login(first,"password");
@@ -274,10 +294,11 @@ for (const fail of [false,true]) {
         };
         const old = assert.rejects(h.auth.refresh());
         await entered.promise;
-        const logout = h.auth.logout();
+        const logout = assert.rejects(h.auth.logout(), { message: "인증 세션이 변경되었습니다." });
         const login = h.auth.login(second,"password");
         release.resolve();
         await Promise.all([old,logout,login]);
+        assert.equal(h.calls.some(([method, url]) => method === "post" && url === "/logout"), false);
         h.hooks.post = async () => {};
         assert.equal(h.auth.authStore.snapshot().member.memberNo,2);
         await h.auth.refresh();

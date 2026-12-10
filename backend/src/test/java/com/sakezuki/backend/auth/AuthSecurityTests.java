@@ -200,6 +200,63 @@ class AuthSecurityTests {
         verify(service).logout("a".repeat(43));
     }
 
+    @Test void refreshPreservesCsrfForRequestQueuedBeforeAnotherRotation() throws Exception {
+        var service = context.getBean(AuthService.class);
+        var originalCookie = "c".repeat(43);
+        var rotatedCookie = "d".repeat(43);
+        var first = new LoginResponseDTO("access", 900L);
+        first.setRefreshToken(rotatedCookie);
+        var second = new LoginResponseDTO("access", 900L);
+        second.setRefreshToken("e".repeat(43));
+        when(service.refresh(originalCookie)).thenReturn(first);
+        when(service.refresh(rotatedCookie)).thenReturn(second);
+
+        var session = csrfSession();
+        var queuedCsrf = csrf(session);
+        mvc.perform(post("/api/auth/refresh").session(session).header("X-CSRF-TOKEN", queuedCsrf)
+                        .cookie(new jakarta.servlet.http.Cookie("sakezuki_refresh", originalCookie)))
+                .andExpect(status().isOk());
+
+        boolean sessionInvalidated = session.isInvalid();
+        var browserSession = sessionInvalidated ? csrfSession() : session;
+        var queuedResponse = mvc.perform(post("/api/auth/refresh").session(browserSession)
+                        .header("X-CSRF-TOKEN", queuedCsrf)
+                        .cookie(new jakarta.servlet.http.Cookie("sakezuki_refresh", rotatedCookie)))
+                .andReturn().getResponse();
+        long refreshServiceCalls = mockingDetails(service).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals("refresh")).count();
+        assertEquals(200, queuedResponse.getStatus(), () -> "sessionInvalidated=" + sessionInvalidated
+                + ", refreshServiceCalls=" + refreshServiceCalls);
+        assertFalse(sessionInvalidated);
+        verify(service).refresh(rotatedCookie);
+    }
+
+    @Test void bearerReadDoesNotRotateSessionOrClearCsrfBeforeQueuedRefresh() throws Exception {
+        var service = context.getBean(AuthService.class);
+        var refresh = "f".repeat(43);
+        var tokens = new LoginResponseDTO("access", 900L);
+        tokens.setRefreshToken("g".repeat(43));
+        when(service.refresh(refresh)).thenReturn(tokens);
+
+        var session = csrfSession();
+        var originalId = session.getId();
+        var queuedCsrf = csrf(session);
+        mvc.perform(get("/api/user/me").session(session).header("Authorization", "Bearer " + jwt("ROLE_USER"))
+                        .with(request -> {
+                            request.setRequestedSessionId(originalId);
+                            request.setRequestedSessionIdValid(true);
+                            return request;
+                        }))
+                .andExpect(status().isOk());
+        boolean idChanged = !originalId.equals(session.getId());
+        var response = mvc.perform(post("/api/auth/refresh").session(session)
+                        .header("X-CSRF-TOKEN", queuedCsrf).cookie(new jakarta.servlet.http.Cookie("sakezuki_refresh", refresh)))
+                .andReturn().getResponse();
+        assertEquals(200, response.getStatus(), () -> "bearerReadChangedSessionId=" + idChanged);
+        assertFalse(idChanged);
+        verify(service).refresh(refresh);
+    }
+
     @Test void socialStateIsExpiringOneTimeAndDoesNotCreateSessionOnMissingState() throws Exception {
         var request = new MockHttpServletRequest();
         assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> SocialLoginState.read(request, true));

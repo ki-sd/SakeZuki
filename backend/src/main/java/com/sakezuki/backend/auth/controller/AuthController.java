@@ -112,8 +112,8 @@ public class AuthController {
 
     @PostMapping("/refresh")
     public ResponseEntity<LoginResponseDTO> refresh(@CookieValue(name = REFRESH_COOKIE, required = false) String token,
-                                                   HttpServletRequest request, HttpServletResponse response) {
-        try { return complete(aService.refresh(token), request); }
+                                                   HttpServletResponse response) {
+        try { return tokenResponse(aService.refresh(token), properties.getRefreshExpiration()); }
         catch (org.springframework.security.core.AuthenticationException e) {
             response.addHeader(HttpHeaders.SET_COOKIE, cookie("", Duration.ZERO).toString());
             throw e;
@@ -145,6 +145,10 @@ public class AuthController {
 
     private ResponseEntity<LoginResponseDTO> complete(LoginResponseDTO result, HttpServletRequest request, Duration lifetime) {
         invalidate(request);
+        return tokenResponse(result, lifetime);
+    }
+
+    private ResponseEntity<LoginResponseDTO> tokenResponse(LoginResponseDTO result, Duration lifetime) {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .header(HttpHeaders.SET_COOKIE, cookie(result.getRefreshToken(), lifetime).toString())
                 .body(result);

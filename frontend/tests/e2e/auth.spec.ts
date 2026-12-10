@@ -336,6 +336,85 @@ test("login waits for hydration and submits once to the login API before returni
     expect(requests.unexpected()).toBe(0);
 });
 
+test("two tabs serialize refresh and retain the same CSRF session", async ({ page, context }) => {
+    test.skip(!process.env.AUTH_TEST_LOGIN_EMAIL || !process.env.AUTH_TEST_LOGIN_PASSWORD, "Requires the isolated E2E server fixtures");
+    const login = await csrfPost(context.request, "/api/auth/login", {
+        email: process.env.AUTH_TEST_LOGIN_EMAIL, password: process.env.AUTH_TEST_LOGIN_PASSWORD,
+    });
+    expect(login.status()).toBe(200);
+    const csrfResponse = await context.request.get("/api/auth/csrf");
+    expect(csrfResponse.status()).toBe(200);
+    const previousCsrf = await csrfResponse.json();
+    const sessionCookie = async () => (await context.cookies()).find(c => c.name === "JSESSIONID")?.value;
+    const previousSession = await sessionCookie();
+    expect(Boolean(previousSession)).toBe(true);
+
+    let releaseRefresh!: () => void;
+    const firstMayFinish = new Promise<void>(resolve => { releaseRefresh = resolve; });
+    await page.route("**/api/auth/refresh", async route => { await firstMayFinish; await route.continue(); });
+    const firstSent = page.waitForRequest("**/api/auth/refresh");
+    const firstResponse = page.waitForResponse("**/api/auth/refresh");
+    const second = await context.newPage();
+    const secondResponse = second.waitForResponse("**/api/auth/refresh");
+    try {
+        await page.goto("/account");
+        await firstSent;
+        await second.goto("/account");
+        await expect.poll(() => second.evaluate(async () => {
+            const locks = await navigator.locks.query();
+            return locks.pending?.some(lock => lock.name === "sakezuki-auth");
+        })).toBe(true);
+    } finally {
+        releaseRefresh();
+    }
+    expect((await firstResponse).status()).toBe(200);
+    expect((await secondResponse).status()).toBe(200);
+    for (const tab of [page, second]) {
+        await expect(tab.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
+    }
+    expect(await sessionCookie() === previousSession).toBe(true);
+    const queued = await context.request.post("/api/auth/refresh", {
+        headers: { [previousCsrf.headerName]: previousCsrf.token }, data: {},
+    });
+    expect(queued.status()).toBe(200);
+    const logout = page.waitForResponse("**/api/auth/logout");
+    await page.getByRole("button", { name: "로그아웃", exact: true }).click();
+    expect((await logout).status()).toBe(204);
+    await expect(second).toHaveURL(/\/login\?returnTo=/);
+});
+
+test("logout without a server reply closes private UI and allows another login", async ({ page, context }) => {
+    test.skip(!process.env.AUTH_TEST_SECOND_EMAIL || !process.env.AUTH_TEST_SECOND_PASSWORD ||
+        !process.env.AUTH_TEST_LOGIN_EMAIL || !process.env.AUTH_TEST_LOGIN_PASSWORD, "Requires the isolated E2E server fixtures");
+    expect((await csrfPost(context.request, "/api/auth/login", {
+        email: process.env.AUTH_TEST_LOGIN_EMAIL, password: process.env.AUTH_TEST_LOGIN_PASSWORD,
+    })).status()).toBe(200);
+    await page.goto("/account");
+    await page.route("**/api/auth/logout", route => route.abort("failed"), { times: 1 });
+    await page.getByRole("button", { name: "로그아웃", exact: true }).click();
+    await expect(page).toHaveURL(/\/login\?returnTo=/);
+    await expect(page.getByText("로그아웃을 완료하지 못했습니다.", { exact: false })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "마이페이지", exact: true })).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole("textbox", { name: "이메일", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "로그아웃", exact: true })).toHaveCount(0);
+    await expect(page.getByText("로그아웃을 완료하지 못했습니다.", { exact: false })).toBeVisible();
+
+    await page.getByRole("textbox", { name: "이메일", exact: true }).fill(process.env.AUTH_TEST_SECOND_EMAIL!);
+    await page.getByLabel("비밀번호", { exact: true }).fill(process.env.AUTH_TEST_SECOND_PASSWORD!);
+    await page.getByRole("button", { name: "이메일로 로그인" }).click();
+    await expect(page).toHaveURL(/\/account$/);
+    await expect(page.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
+    await expect(page.getByText("로그아웃을 완료하지 못했습니다.", { exact: false })).toHaveCount(0);
+    const refreshed = await csrfPost(context.request, "/api/auth/refresh");
+    expect(refreshed.status()).toBe(200);
+    const profile = await context.request.get("/api/user/me", {
+        headers: { Authorization: `Bearer ${(await refreshed.json()).accessToken}` },
+    });
+    expect(profile.status()).toBe(200);
+    expect((await profile.json()).email === process.env.AUTH_TEST_SECOND_EMAIL).toBe(true);
+});
+
 test("email login, reload restoration, rotation, 403 and logout in Chromium", async ({ page, context }) => {
     test.setTimeout(110000);
     test.skip(!process.env.AUTH_TEST_LOGIN_EMAIL || !process.env.AUTH_TEST_LOGIN_PASSWORD, "Requires the isolated E2E server fixtures");

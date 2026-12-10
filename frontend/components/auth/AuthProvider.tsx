@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { authStore, bootstrap, type AuthState } from "@/app/api/auth";
+import { authStore, bootstrap, watchAccountChanges, type AuthState } from "@/app/api/auth";
 
 const AuthContext = createContext<AuthState>({ status: "loading", member: null, generation: 0 });
 
@@ -21,7 +21,11 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
             cache.removeQueries(privateQueries);
         });
     }, [cache]);
-    useEffect(() => { void bootstrap(); }, []);
+    useEffect(() => {
+        const unwatch = watchAccountChanges();
+        void bootstrap();
+        return unwatch;
+    }, []);
     return <AuthContext.Provider value={auth}>{children}</AuthContext.Provider>;
 }
 
