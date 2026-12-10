@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import CreditBalances from "@/components/credit/CreditBalances";
+import LoginSecurity from "@/components/account/LoginSecurity";
 import Header from "@/components/layout/Header";
 import { useAuth, useSessionGuard } from "@/components/auth/AuthProvider";
 import { errorMessage } from "@/app/api/auth";
@@ -84,6 +85,7 @@ export default function AccountPage() {
                     {!restricted && <Link href="/recommend" className="ui-button-secondary">추천받기</Link>}
                 </div>
             </section>
+            {member && account.data && !account.data.demo && <LoginSecurity key={member.memberNo} memberNo={member.memberNo} />}
             {!restricted && <section className="ui-panel p-6 sm:p-8" aria-labelledby="history-title">
                 <h2 id="history-title" className="text-xl font-semibold">최근 추천 기록</h2><p className="mt-3 text-sm leading-7 text-stone-600">받은 추천은 {account.data?.historyDays ?? 30}일 동안 무료로 다시 볼 수 있습니다.</p>
                 {history.isError && <div role="alert" className="mt-4"><p>{errorMessage(history.error)}</p><button className="ui-button-secondary mt-3" onClick={() => history.refetch()}>기록 다시 불러오기</button></div>}
