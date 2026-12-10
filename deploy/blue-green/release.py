@@ -190,7 +190,11 @@ class Deployment:
         require(isinstance(credit, str)
                 and re.fullmatch(r"auth-next-05:v22:Asia/Seoul:[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*:[0-9]+", credit),
                 "Slot credit contract is incompatible")
-        return policy, oauth, identity, onboarding, credit
+        verification = ready.get("verificationContract")
+        require(isinstance(verification, str)
+                and re.fullmatch(r"auth-next-06:v23:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", verification),
+                "Slot onboarding verification contract is incompatible")
+        return policy, oauth, identity, onboarding, credit, verification
 
     def slot_ready(self, release):
         self.slot_policy(release)
@@ -288,7 +292,7 @@ class Deployment:
         self.save()
         try:
             self.stage(candidate, pull=advance)
-            require(self.slot_policy(old) == self.slot_policy(candidate), "Slot signup, OAuth, onboarding or credit contracts differ")
+            require(self.slot_policy(old) == self.slot_policy(candidate), "Slot signup, OAuth, onboarding, credit or verification contracts differ")
             workers = self.workers()
             require(workers, "Unable to identify active Nginx workers")
             self.state["pending"].update(phase="switching", workers=workers)

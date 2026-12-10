@@ -22,7 +22,7 @@ public final class GuideWritePreflight {
                     SELECT COUNT(DISTINCT CASE WHEN success AND version IN ('8','9','13','14')
                                                THEN version END),
                            COUNT(CASE WHEN NOT success OR (version IS NOT NULL AND version NOT IN
-                              ('1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22')) THEN 1 END)
+                              ('1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23')) THEN 1 END)
                     FROM flyway_schema_history
                     """)) {
                 if (!rows.next() || rows.getInt(1) != 4 || rows.getInt(2) != 0) throw incompatible();
