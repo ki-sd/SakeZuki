@@ -26,8 +26,7 @@ public class ControllerException {
 
     @ExceptionHandler(ResponseStatusException.class)
     public ResponseEntity<String> status(ResponseStatusException e) {
-        return ResponseEntity.status(e.getStatusCode()).headers(e.getHeaders())
-                .cacheControl(org.springframework.http.CacheControl.noStore()).body(e.getReason());
+        return ResponseEntity.status(e.getStatusCode()).headers(e.getHeaders()).body(e.getReason());
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

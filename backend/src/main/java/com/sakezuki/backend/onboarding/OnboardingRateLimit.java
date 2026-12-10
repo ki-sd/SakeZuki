@@ -64,6 +64,7 @@ class OnboardingRateLimit {
         return new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "잠시 후 다시 시도해 주세요.") {
             @Override public HttpHeaders getHeaders() {
                 var headers = new HttpHeaders();
+                headers.setCacheControl("no-store");
                 headers.set(HttpHeaders.RETRY_AFTER, Long.toString(Math.max(1, seconds)));
                 return headers;
             }
