@@ -30,7 +30,7 @@ export default function CreditBalances({ credits }: { credits: CreditSummary }) 
             <p>가장 가까운 무료 만료 <CreditTime epoch={credits.freeExpiresAtEpoch} /></p>
             <p>다음 무료 한도 초기화 <CreditTime epoch={credits.resetsAtEpoch} /></p>
         </div>}
-        {credits.hasExpiredGrant && <p>유효기간이 지난 무료 크레딧이 있습니다.</p>}
+        {credits.hasExpiredGrant && <p>사용하지 않은 무료 크레딧이 만료되었습니다.</p>}
         {!credits.grantPending && credits.availableBalance === 0 && <p>지금 사용할 수 있는 크레딧이 없습니다. 이전 추천은 무료로 볼 수 있습니다.</p>}
     </div>;
 }
