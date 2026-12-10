@@ -93,3 +93,7 @@ V20, 이메일 없는 회원, 배포 계약과 독립 QA 재현은 [AUTH-NEXT-03
 ## Jenkins와 Blue/Green
 
 CI/CD 검증과 운영 전환 절차는 [Jenkins와 Nginx Blue/Green 런북](../operations/JENKINS_BLUE_GREEN.md)을 따른다. 운영 설정과 최초 전환은 별도 승인 대상이다.
+
+## AUTH-NEXT-06 Turnstile 및 어뷰징 방어
+
+[AUTH-NEXT-06 Turnstile 및 어뷰징 방어](AUTH-NEXT-06_TURNSTILE.md)에서 V23, 시도와 지급의 트랜잭션 경계, 격리 QA 및 운영 승인 조건을 확인한다.

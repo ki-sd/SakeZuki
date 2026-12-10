@@ -38,3 +38,5 @@ Readiness는 V21 스키마와 `auth-next-04:v21` 세대, 같은 승인 예시 �
 `V21__member_onboarding.sql`, `OnboardingService`, `ActiveMemberFilter`, `PublicRecommendationExamples` 및 프런트 `app/onboarding/page.tsx`를 우선 검토한다. `python3 -B scripts/test_auth_integration.py --e2e`로 무이메일 회원, 단계·버전·다른 회원 증적 거부, 양방향 예시와 0원장 경계를 재현한다. `(cd backend && bash ./gradlew bootJar authE2eClasspath)` 후 `python3 -B deploy/blue-green/test_auth_slots.py`로 슬롯 A에서 저장하고 B에서 재개·체험 완료하는 흐름과 경합을 확인한다. `test_release.py` 및 `test_nginx_slots.py`로 호환 전환·롤백과 구 계약 차단을 확인한다.
 
 320·390·768·1440px Chromium에서 한글·일본어 표시 이름, 키보드 포커스, 충돌 후 입력 보존, 새로고침 복귀, 체험 선택 및 최종 검증 대기를 확인한다. 공유 Impeccable 스킬 4.13.0과 엔진 0.1.34의 context·detect를 사용하며, 기계 검출과 실제 화면을 따로 기록한다. 신규 공개 가입과 최초 지급의 활성화는 AUTH-NEXT-05·06 교차 검증 및 승인 이후 범위다.
+
+최종 검증 API, 상태 복원과 지급 재개는 [AUTH-NEXT-06 Turnstile 및 어뷰징 방어](AUTH-NEXT-06_TURNSTILE.md)를 따른다.

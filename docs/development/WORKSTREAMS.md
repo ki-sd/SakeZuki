@@ -44,3 +44,7 @@ IMG-SOURCE는 PR #26으로 main에 병합됐다. Antigravity가 별도 환경에
 ## IMG-03C-2B 실행 경계
 
 V15 원본 WebP MIME 확장 및 V16 개인 이용 실행·작업 모델을 적용한다. 사용자의 실행 승인과 제3자 공개 권리를 분리하고, 실제 외부 요청·개발 R2 실기는 별도 단계로 진행한다. [IMG-03C-2B 개인 실행기](IMG-03C-2B_CATALOG_IMAGE_EXECUTION.md)
+
+## AUTH-NEXT-06
+
+[AUTH-NEXT-06 Turnstile 및 어뷰징 방어](AUTH-NEXT-06_TURNSTILE.md)의 변경 경계는 onboarding API, V23, 검증 정책, Blue/Green과 검증 UI다. 보존 기간과 운영 임계값은 승인 대기다.

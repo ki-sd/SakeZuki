@@ -37,3 +37,5 @@
 - 공유 개발환경 활성화 후 `python3 scripts/test_auth_integration.py --e2e`로 격리 MySQL과 Chromium을 실행한다. 크레딧 E2E에서 320·390·768·1440px 확인 화면, Escape·포커스·입력 보존과 변경 후 재승인을 확인한다. 브라우저 픽스처는 실제 공급자를 호출하지 않는다.
 - `python3 -B deploy/blue-green/test_release.py`는 호환 전환과 구 계약·설정 불일치를 확인한다. `test_auth_slots.py`는 같은 MySQL의 두 JVM과 합성 재고로 교차 예약·완료·복구·만료를 검증한다. 운영 ARM64 성능은 별도 검증이다.
 - 독립 QA에서 실제 날짜·만료 경계와 지연된 환불을 재현하고, 무료 한도를 모두 썼을 때 기존 크레딧으로 자동 차감되지 않는지 확인한다. 브라우저는 키보드 및 보조기술을 포함한다. 간헐적 Refresh 403은 AUTH-NEXT-08 추적 범위다. [운영 전환 런북](../operations/JENKINS_BLUE_GREEN.md)
+
+최초 지급의 실제 검증 소비 구현과 안전한 재호출은 [AUTH-NEXT-06 Turnstile 및 어뷰징 방어](AUTH-NEXT-06_TURNSTILE.md)를 참고한다.
