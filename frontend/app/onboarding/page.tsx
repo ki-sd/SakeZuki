@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Header from "@/components/layout/Header";
+import VerificationStep from "@/components/onboarding/VerificationStep";
 import { ExampleResult } from "@/components/recommend/ExampleBrowser";
 import { useAuth, useSessionGuard } from "@/components/auth/AuthProvider";
 import { errorMessage } from "@/app/api/auth";
@@ -90,6 +91,11 @@ function OnboardingForm({ memberNo }: { memberNo: number }) {
             <button type="button" className="ui-button-secondary mt-3" onClick={() => query.refetch()}>다시 불러오기</button></> :
             <p role="status">저장한 진행을 확인하고 있습니다.</p>}
     </div>;
+    if (state.stage === "COMPLETE" && state.displayName && !editing) return <section className="ui-panel mt-5 space-y-4 p-4 sm:p-8">
+        <h2 className="text-2xl font-semibold">온보딩 완료</h2>
+        <p role="status">최초 크레딧 지급을 마쳤습니다. 마이페이지에서 잔액을 확인할 수 있습니다.</p>
+        <button className="ui-button-secondary" onClick={() => setEditing("PROFILE")}>프로필 수정</button>
+    </section>;
     const displayName = name ?? state.displayName ?? state.suggestedName ?? "";
     const selectedTaste = taste ?? state.taste;
     const selectedPurpose = purpose ?? state.purpose;
@@ -177,6 +183,7 @@ function OnboardingForm({ memberNo }: { memberNo: number }) {
         {step === "VERIFICATION_PENDING" && <div className="space-y-4">
             <p className="break-keep">프로필, 취향, 추천 예시 체험을 저장했습니다. 최종 검증을 기다리고 있습니다.</p>
             <p className="text-sm text-stone-600">현재 잔액은 0크레딧입니다. 실제 추천과 제보는 최종 검증 후 이용할 수 있습니다.</p>
+            <VerificationStep key={state.version} memberNo={memberNo} version={state.version} />
             <button className="ui-button-secondary" onClick={() => chooseStep("PREFERENCES")}>취향 수정</button>
         </div>}
         {error && <div className="space-y-3"><p role="alert" className="break-keep text-sm text-red-700">{error}</p>

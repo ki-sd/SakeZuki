@@ -22,6 +22,7 @@ for (const width of [320, 390, 768, 1440]) {
         await page.route("**/api/examples/recommendations", route => route.fulfill({ json: examples }));
         await page.route("**/api/user/onboarding**", route => {
             const path = new URL(route.request().url()).pathname;
+            if (path.endsWith("/verification/policy")) return route.fulfill({ json: { enabled: false, grantEnabled: false } });
             if (route.request().method() === "GET") return route.fulfill({ json: state });
             const data = route.request().postDataJSON();
             if (path.endsWith("/profile")) {

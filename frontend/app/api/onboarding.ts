@@ -34,3 +34,26 @@ export const confirmExperience = async (version: number, experience: NonNullable
     (await api.post<Onboarding>(path + "/experience/confirm", {
         version, experienceId: experience.id, exampleVersion: experience.version,
     })).data;
+
+export type VerificationPolicy = {
+    enabled: boolean; grantEnabled: boolean; siteKey: string | null; action: string | null;
+};
+export type VerificationAttempt = {
+    id: string;
+    state: "ISSUED" | "PROCESSING" | "VERIFIED" | "REJECTED" | "CONSUMED" | "EXPIRED";
+    expiresAt: number;
+    retryAt: number | null;
+    retrySameToken: boolean;
+};
+const verification = path + "/verification";
+export const getVerificationPolicy = async () => (await api.get<VerificationPolicy>(verification + "/policy")).data;
+export async function getVerification(version: number) {
+    const result = await api.get<VerificationAttempt>(verification, { params: { version } });
+    return result.status === 204 ? null : result.data;
+}
+export const issueVerification = async (version: number, renew = false) =>
+    (await api.post<VerificationAttempt>(verification, { version, renew })).data;
+export const submitVerification = async (version: number, id: string, token: string) =>
+    (await api.post<VerificationAttempt>(verification + "/" + id + "/submit", { version, token })).data;
+export const completeOnboarding = async (version: number, attemptId: string) =>
+    (await api.post(path + "/complete", { version, attemptId })).data;
