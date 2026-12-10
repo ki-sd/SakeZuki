@@ -21,7 +21,7 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
 
 @TestConfiguration
-@Import(NaverSlotFixture.CreditFixture.class)
+@Import({NaverSlotFixture.CreditFixture.class, com.sakezuki.backend.onboarding.TurnstileSlotFixture.class})
 public class NaverSlotFixture {
     public static void main(String[] args) {
         if (!"sakezuki_bg_it".equals(System.getenv("MYSQL_DATABASE"))

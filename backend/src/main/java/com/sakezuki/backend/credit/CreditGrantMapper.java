@@ -6,7 +6,7 @@ import org.apache.ibatis.annotations.*;
 
 @Mapper
 interface CreditGrantMapper {
-    record Grant(long id, String source, long remaining, Long expiresAtEpoch, boolean dailyLimited) {}
+    record Grant(long id, String source, long remaining, Long expiresAtEpoch, boolean dailyLimited, boolean expiredUnused) {}
     record Usage(int dailyLimit, int used) {}
     record Expiry(Long memberNo, long id, long expiresAtEpoch) {}
 
@@ -21,8 +21,11 @@ interface CreditGrantMapper {
     Long ledgerBalance(Long member);
 
     @Select("""
-            SELECT id,source,remaining,expires_at_epoch,daily_limited FROM CREDIT_GRANT WHERE member_no=#{member}
-            ORDER BY expires_at_epoch IS NULL, expires_at_epoch,id
+            SELECT g.id,g.source,g.remaining,g.expires_at_epoch,g.daily_limited,
+                EXISTS(SELECT 1 FROM CREDIT_LEDGER l WHERE l.member_no=g.member_no
+                    AND l.credit_grant_id=g.id AND l.kind='EXPIRE' AND l.delta<0) AS expiredUnused
+            FROM CREDIT_GRANT g WHERE g.member_no=#{member}
+            ORDER BY g.expires_at_epoch IS NULL, g.expires_at_epoch,g.id
             """)
     List<Grant> grants(Long member);
 

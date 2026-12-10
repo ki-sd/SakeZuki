@@ -282,7 +282,7 @@ public class CreditTransactions {
         Long expiry = null;
         boolean hasExpired = false;
         for (var grant : options) {
-            if (expired(grant, now)) hasExpired = true;
+            if (grant.expiredUnused() || (expired(grant, now) && grant.remaining() > 0)) hasExpired = true;
             if (!usable(grant, now)) continue;
             if (grant.dailyLimited()) {
                 free += grant.remaining();

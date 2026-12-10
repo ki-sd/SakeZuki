@@ -36,6 +36,7 @@ class Fixture(Deployment):
         self.identity_contracts = {}
         self.onboarding_contracts = {}
         self.credit_contracts = {}
+        self.verification_contracts = {}
         self.save()
         replace(self.routes, self.rendered(self.live))
 
@@ -46,6 +47,8 @@ class Fixture(Deployment):
     def slot_probe(self, release, kind, port, path):
         return json.dumps({"status": "UP", "oauthProviderContract": self.oauth_contracts.get(release["generation"], "auth-next-03:off"),
                            "creditContract": self.credit_contracts.get(release["generation"], "auth-next-05:v22:Asia/Seoul:10:1209600:3:10"),
+                           "verificationContract": self.verification_contracts.get(release["generation"],
+                               "auth-next-06:v23:00000000-0000-0000-0000-000000000000"),
                            "onboardingContract": self.onboarding_contracts.get(release["generation"], "auth-next-04:v21:" + "0" * 64),
                            "memberIdentityContract": self.identity_contracts.get(release["generation"], "auth-next-03a:v20"),
                            "signupPolicy": self.policies.get(
@@ -179,6 +182,19 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(DeployError, "credit contract is incompatible"):
             self.d.run("rollback")
         self.d.credit_contracts[1] = default
+        self.d.run("rollback")
+
+    def test_old_or_different_verification_contract_blocks_switch_and_rollback(self):
+        default = "auth-next-06:v23:00000000-0000-0000-0000-000000000000"
+        self.d.verification_contracts[1] = None
+        with self.assertRaisesRegex(DeployError, "verification contract is incompatible"):
+            self.deploy(2)
+        self.d.verification_contracts[1] = default
+        self.deploy(3)
+        self.d.verification_contracts[1] = default[:-1] + "1"
+        with self.assertRaisesRegex(DeployError, "contracts differ"):
+            self.d.run("rollback")
+        self.d.verification_contracts[1] = default
         self.d.run("rollback")
 
     def test_old_slot_readiness_without_policy_cannot_switch(self):

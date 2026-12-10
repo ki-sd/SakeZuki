@@ -32,3 +32,5 @@
 | 개인화·UI | 기존 추천 경로와 디자인 공통 컴포넌트, [Impeccable 기준](AUTH-NEXT-01_DESIGN.md#9-impeccable-uiux-설계) | 개인화 opt-out, 공용 캐시 사용자 간 격리, 합성 입력에서 비용·품질 변화, 데스크톱·모바일·태블릿, 키보드·접근성·한일 줄바꿈, Antigravity 독립 검증 |
 
 이 문서에는 구현 후 검증할 계약을 기록한다. 설계의 신규 시나리오는 구현 전이다. 이전 분석에서 **기준 main 동일 tree**의 백엔드 26/26, 프론트 34/34, 동일 main의 [GitHub Actions](https://github.com/ki-sd/SakeZuki/actions/runs/47159848372) 성공을 확인했다. 문서 PR의 CI는 별도 HEAD 결과로 보고한다. 운영 OCI, 실제 제공자, 운영 DB·R2와 시각 구현은 이 작업에서 검증하지 않는다.
+
+AUTH-NEXT-06의 검증 명령과 후속 운영 조건은 [AUTH-NEXT-06 Turnstile 및 어뷰징 방어](AUTH-NEXT-06_TURNSTILE.md)를 참고한다.

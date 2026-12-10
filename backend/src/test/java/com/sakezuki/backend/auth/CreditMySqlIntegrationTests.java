@@ -160,7 +160,12 @@ class CreditMySqlIntegrationTests {
         assertEquals("COMPLETE", db.queryForObject("SELECT stage FROM MEMBER_ONBOARDING WHERE member_no=?", String.class, member));
         assertTrue(db.queryForObject("SELECT consumed FROM IDENTITY_CHALLENGE WHERE id=?", Boolean.class, attempt.toString()));
         org.mockito.Mockito.verify(attempts, times(1)).consume(member, attempt, 4);
-        assertTrue(Set.of(403, 404).contains(http("/api/user/onboarding/complete", member, null, "{}").statusCode()));
+        assertEquals(400, http("/api/user/onboarding/complete", member, null, "{}").statusCode());
+        var replay = http("/api/user/onboarding/complete", member, null,
+                "{\"version\":4,\"attemptId\":\"" + attempt + "\"}");
+        assertEquals(200, replay.statusCode());
+        assertEquals(10L, new tools.jackson.databind.ObjectMapper().readTree(replay.body()).path("balance").asLong());
+        assertEquals(1, mapper.entries(member, 0).size());
     }
 
     @Test void completionRollsBackConsumedAttemptOnReconciliationFailureAndBlocksChangedExamples() {
@@ -267,9 +272,30 @@ class CreditMySqlIntegrationTests {
         transactions.complete(member, succeeds.id(), "{}");
         assertThrows(ResponseStatusException.class, () -> transactions.complete(member, fails.id(), "{}"));
         assertEquals(0, transactions.summary(member).balance());
+        assertTrue(transactions.summary(member).hasExpiredGrant());
         assertEquals(List.of(-8L, -1L), mapper.entries(member, 0).stream().filter(e -> e.kind().equals("EXPIRE"))
                 .map(CreditMapper.Entry::delta).sorted().toList());
         assertEquals(1, db.queryForObject("SELECT SUM(used) FROM CREDIT_DAILY_USAGE WHERE member_no=?", Integer.class, member));
+    }
+
+    @Test void usedUpGrantDoesNotShowExpiryUntilAnExpiredReservationIsRefunded() throws Exception {
+        var issued = Instant.parse("2028-03-01T00:00:00Z");
+        clock.fixed.set(issued);
+        transactions.completeOnboarding(member, 4, eligibleOnboarding());
+        CreditMapper.Request last = null;
+        for (int index = 0; index < 10; index++) {
+            clock.fixed.set(issued.plusSeconds((index / 3) * 86400L));
+            var reservation = reserve(FREE);
+            if (index < 9) transactions.complete(member, reservation.id(), "{}");
+            else last = reservation;
+        }
+        clock.fixed.set(issued.plusSeconds(14 * 86400L));
+        assertFalse(transactions.summary(member).hasExpiredGrant());
+        transactions.expire(member, last.creditGrantId());
+        assertFalse(transactions.summary(member).hasExpiredGrant());
+        transactions.refund(member, last.id(), false);
+        assertTrue(transactions.summary(member).hasExpiredGrant());
+        assertEquals(0, transactions.summary(member).balance());
     }
 
     @Test void finalDailySlotAllowsOneConcurrentRequestAndIgnoresInvalidCost() throws Exception {

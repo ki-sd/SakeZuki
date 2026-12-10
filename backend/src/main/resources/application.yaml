@@ -102,3 +102,21 @@ identity:
   terms-url: ${IDENTITY_TERMS_URL:}
   privacy-url: ${IDENTITY_PRIVACY_URL:}
   provider-origin: ${IDENTITY_PROVIDER_ORIGIN:}
+
+turnstile:
+  enabled: ${TURNSTILE_ENABLED:false}
+  verification-enabled: ${TURNSTILE_VERIFICATION_ENABLED:false}
+  grant-enabled: ${TURNSTILE_GRANT_ENABLED:false}
+  site-key: ${TURNSTILE_SITE_KEY:}
+  secret: ${TURNSTILE_SECRET:}
+  hostnames: ${TURNSTILE_HOSTNAMES:}
+  action: ${TURNSTILE_ACTION:onboarding_grant}
+  attempt-lifetime: ${TURNSTILE_ATTEMPT_LIFETIME:5m}
+  verified-lifetime: ${TURNSTILE_VERIFIED_LIFETIME:5m}
+  connect-timeout: ${TURNSTILE_CONNECT_TIMEOUT:2s}
+  response-timeout: ${TURNSTILE_RESPONSE_TIMEOUT:4s}
+  save-limit: ${TURNSTILE_SAVE_LIMIT:60}
+  issue-limit: ${TURNSTILE_ISSUE_LIMIT:5}
+  read-limit: ${TURNSTILE_READ_LIMIT:60}
+  submit-limit: ${TURNSTILE_SUBMIT_LIMIT:12}
+  complete-limit: ${TURNSTILE_COMPLETE_LIMIT:12}

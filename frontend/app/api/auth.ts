@@ -303,3 +303,8 @@ api.interceptors.response.use(response => {
     if (!accessToken) throw error;
     return api(config);
 });
+
+export function acceptOnboardingCompletion(session: Session) {
+    requireSession(session);
+    if (state.member) publish({ ...state.member, onboardingRequired: false });
+}

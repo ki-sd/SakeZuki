@@ -37,12 +37,12 @@ public class AuthE2eServer {
         boolean ops = args.length == 1 && args[0].equals("--operational");
         if (ops) {
             UgcOperationalProbe.requireUrl(url);
-            System.setProperty("server.address", "127.0.0.1");
         } else if (url == null || !url.matches("jdbc:mysql://127\\.0\\.0\\.1:3308/sakezuki_auth_it(?:\\?.*)?"))
             throw new IllegalStateException("An isolated auth test database is required");
+        System.setProperty("server.address", "127.0.0.1");
         byte[] key = new byte[32]; new SecureRandom().nextBytes(key);
         Map.ofEntries(
-                Map.entry("spring.config.import", ""), Map.entry("server.port", ops ? "8314" : "8081"),
+                Map.entry("spring.config.import", ""), Map.entry("server.port", ops ? "8314" : "8316"),
                 Map.entry("spring.datasource.url", url),
                 Map.entry("spring.datasource.username", "catalog_it_backend"),
                 Map.entry("spring.flyway.enabled", "false"),

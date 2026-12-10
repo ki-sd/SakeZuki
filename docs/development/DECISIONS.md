@@ -61,3 +61,7 @@ V15 원본 WebP MIME 확장 및 V16 개인 이용 실행·작업 모델을 적�
 기존 개인 이용 이관 원장과 저장 계약에 전체 실행을 추가한다. Run·승인은 한 번 만들고 Worker JVM 하나에 최대 두 작업을 둔다. 전역 원본 요청 제한과 직렬 이미지 변환으로 원본과 OCI의 부하를 제한하며 R2 입출력은 병렬로 진행한다. 별도 checkout 및 tmux에서 운영자가 실행하고, 운영 DB 계획·백업·복원과 권리 범위를 먼저 검증한다. [실행 및 복구 계약](IMG-03D_OPERATING_IMAGE_MIGRATION.md)
 
 DEC-014의 크레딧 이행과 예약은 V22 지급분·원장 기준점을 사용한다. 무료 사용 날짜는 Asia/Seoul이며 차감 범주·비용을 예약에 귀속한다. [AUTH-NEXT-05 크레딧 생명주기](AUTH-NEXT-05_CREDIT_LIFECYCLE.md)
+
+## AUTH-NEXT-06 검증 및 지급
+
+MySQL의 시도·토큰 고유성과 실행 임대를 양 슬롯이 공유한다. 외부 검증 뒤 기존 지급에서 소비하고, 가입과 최초 지급은 기본 비활성으로 유지한다. [AUTH-NEXT-06 Turnstile 및 어뷰징 방어](AUTH-NEXT-06_TURNSTILE.md)

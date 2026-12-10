@@ -60,7 +60,7 @@ PR #34는 병합됐으며 사용자 제공 운영은 PR #33/V16 기준이다. �
 
 ## AUTH-NEXT-05 크레딧 생명주기
 
-[V22 지급분·예약·복구 및 06 인수인계](AUTH-NEXT-05_CREDIT_LIFECYCLE.md)를 읽는다. 공개 가입과 신규 지급 활성화는 닫힌 상태다. 06은 실제 서버 검증 기록의 트랜잭션 내 소비 어댑터를 연결한다.
+[V22 지급분·예약·복구 및 06 인수인계](AUTH-NEXT-05_CREDIT_LIFECYCLE.md)를 읽는다. 공개 가입과 신규 지급 활성화는 닫힌 상태다. 06의 서버 검증 기록은 지급 트랜잭션에서 소비한다.
 
 ## AUTH-NEXT-04 온보딩
 
@@ -93,3 +93,7 @@ V20, 이메일 없는 회원, 배포 계약과 독립 QA 재현은 [AUTH-NEXT-03
 ## Jenkins와 Blue/Green
 
 CI/CD 검증과 운영 전환 절차는 [Jenkins와 Nginx Blue/Green 런북](../operations/JENKINS_BLUE_GREEN.md)을 따른다. 운영 설정과 최초 전환은 별도 승인 대상이다.
+
+## AUTH-NEXT-06 Turnstile 및 어뷰징 방어
+
+[AUTH-NEXT-06 Turnstile 및 어뷰징 방어](AUTH-NEXT-06_TURNSTILE.md)에서 V23, 시도와 지급의 트랜잭션 경계, 격리 QA 및 운영 승인 조건을 확인한다.

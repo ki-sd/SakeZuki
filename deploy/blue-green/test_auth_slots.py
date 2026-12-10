@@ -3,6 +3,9 @@
 import base64
 import contextlib
 import concurrent.futures
+import datetime
+import hashlib
+import hmac
 import http.cookiejar
 import json
 import os
@@ -97,6 +100,7 @@ def oidc(server_root):
     naver_codes = {}
     naver_profiles = {}
     naver_requests = []
+    verification = {"calls": [], "received": threading.Event(), "respond": threading.Event()}
 
     def claims(nonce):
         return {"sub": "subject-fixture", "email": "fixture@example.test", "email_verified": True,
@@ -142,7 +146,26 @@ def oidc(server_root):
                 self.send_json({}, 404)
 
         def do_POST(self):
-            data = urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            if self.path == "/siteverify":
+                payload = json.loads(raw)
+                assert set(payload) == {"secret", "response", "idempotency_key"}
+                assert payload["secret"] == "isolated-siteverify-secret"
+                token = payload["response"]
+                attempt = token.split(":")[1]
+                calls = verification["calls"]
+                calls.append((token, payload["idempotency_key"]))
+                if token.startswith("retry:") and sum(value == token for value, _ in calls) == 1:
+                    self.send_json({}, 503)
+                    return
+                if token.startswith("hold:"):
+                    verification["received"].set()
+                    assert verification["respond"].wait(6)
+                self.send_json({"success": True, "hostname": "app.example.test",
+                                "action": "onboarding_grant", "cdata": attempt,
+                                "challenge_ts": datetime.datetime.now(datetime.timezone.utc).isoformat()})
+                return
+            data = urllib.parse.parse_qs(raw.decode())
             code = data.get("code", [""])[0]
             if self.path == "/naver/token":
                 naver_requests.append(code)
@@ -180,7 +203,7 @@ def oidc(server_root):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
     issuer = f"http://127.0.0.1:{server.server_port}"
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server, issuer, codes, exchanges, naver_codes, naver_requests
+    return server, issuer, codes, exchanges, naver_codes, naver_requests, verification
 
 
 def auth_checks(blue, green, codes, exchanges, issuer):
@@ -532,6 +555,114 @@ def schema_checks(mysql, limited):
     print("PASS: missing schema, insufficient CREATE, partial recovery, repeat, index/type/FK drift and data preservation")
 
 
+def verification_checks(blue, green, mysql, secret, fixture):
+    base = "/api/user/onboarding"
+
+    def sql(statement):
+        return run(*mysql, input=statement, capture_output=True).strip()
+
+    def authorize(member):
+        now = int(time.time())
+        claims = {"sub": str(member), "iss": "sakezuki", "iat": now, "exp": now + 900, "roles": ["ROLE_USER"]}
+        content = b64(b'{"alg":"HS256"}') + "." + b64(json.dumps(claims).encode())
+        token = content + "." + b64(hmac.digest(base64.b64decode(secret), content.encode(), hashlib.sha256))
+        return {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+
+    def call(slot, member, suffix, document=None, method=None, expected=200):
+        data = json.dumps(document).encode() if document is not None else None
+        result, headers, body = request(urllib.request.build_opener(), slot, base + suffix,
+                                        headers=authorize(member), data=data, method=method)
+        assert result == expected, (suffix, expected, result, body.decode())
+        return (json.loads(body) if body and result == 200 else None), headers
+
+    def prepare(member):
+        sql(f"""
+            INSERT INTO MEMBER(no,email,password,name,onboarding_signup)
+            VALUES ({member},NULL,NULL,'Verification fixture',TRUE);
+            INSERT INTO CREDIT_ACCOUNT(member_no,balance) VALUES ({member},0);
+            INSERT INTO CREDIT_RECONCILIATION(member_no,baseline_balance,baseline_ledger_id) VALUES ({member},0,0);
+            INSERT INTO MEMBER_VERIFICATION(member_no,terms_version,privacy_version,consented_at_epoch)
+            VALUES ({member},'test-v1','test-v1',UNIX_TIMESTAMP());
+            """)
+        call(blue, member, "/profile", {"version": 0, "displayName": "합성 검증"}, method="PUT")
+        call(green, member, "/preferences", {"version": 1, "taste": "DRY", "purpose": "PAIRING",
+                                              "personalization": False}, method="PUT")
+        stage, _ = call(blue, member, "/experience", {"version": 2, "exampleSlug": "grilled-fish"})
+        proof = stage["experience"]
+        call(green, member, "/experience/confirm", {"version": 3, "experienceId": proof["id"],
+                                                    "exampleVersion": proof["version"]})
+
+    def issue(slot, member, renew=False):
+        view, _ = call(slot, member, "/verification", {"version": 4, "renew": renew})
+        return view["id"]
+
+    def submit(slot, member, attempt, token, expected=200):
+        return call(slot, member, f"/verification/{attempt}/submit", {"version": 4, "token": token},
+                    expected=expected)[0]
+
+    def complete(slot, member, attempt, expected=200):
+        return call(slot, member, "/complete", {"version": 4, "attemptId": attempt}, expected=expected)[0]
+
+    member, other = 98101, 98102
+    prepare(member)
+    prepare(other)
+    policy, _ = call(blue, member, "/verification/policy")
+    assert policy == {"enabled": True, "grantEnabled": True, "siteKey": "isolated-site-key",
+                      "action": "onboarding_grant"}
+    call(blue, member, "/verification?version=4", expected=204)
+    first = issue(blue, member)
+    conflicting = issue(green, other)
+    assert issue(green, member) == first
+    call(blue, other, f"/verification/{first}?version=4", expected=404)
+    complete(green, member, first, expected=403)
+
+    token = "hold:" + first
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        working = pool.submit(submit, green, member, first, token)
+        try:
+            assert fixture["received"].wait(3)
+            duplicate = pool.submit(submit, blue, member, first, token)
+            assert duplicate.result(timeout=4)["state"] == "PROCESSING"
+            submit(blue, other, conflicting, token, expected=409)
+        finally:
+            fixture["respond"].set()
+        assert working.result(timeout=6)["state"] == "VERIFIED"
+    assert len(fixture["calls"]) == 1
+    assert sql(f"SELECT balance FROM CREDIT_ACCOUNT WHERE member_no={member}") == "0"
+    assert sql(f"SELECT LENGTH(token_hash) FROM ONBOARDING_VERIFICATION_ATTEMPT WHERE attempt_id='{first}'") == "32"
+
+    sql("CREATE TRIGGER turnstile_rollback BEFORE INSERT ON CREDIT_LEDGER FOR EACH ROW "
+        "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture rollback'")
+    try:
+        complete(blue, member, first, expected=500)
+        assert sql(f"SELECT state FROM ONBOARDING_VERIFICATION_ATTEMPT WHERE attempt_id='{first}'") == "VERIFIED"
+        assert sql(f"SELECT balance FROM CREDIT_ACCOUNT WHERE member_no={member}") == "0"
+    finally:
+        sql("DROP TRIGGER turnstile_rollback")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        replies = [pool.submit(complete, slot, member, first) for slot in (green, blue)]
+        assert all(result.result(timeout=10)["balance"] == 10 for result in replies)
+    assert sql(f"SELECT state FROM ONBOARDING_VERIFICATION_ATTEMPT WHERE attempt_id='{first}'") == "CONSUMED"
+    assert sql(f"SELECT COUNT(*) FROM CREDIT_LEDGER WHERE member_no={member} AND reference_id='INITIAL'") == "1"
+    assert sql(f"SELECT remaining,expires_at_epoch-issued_at_epoch FROM CREDIT_GRANT WHERE member_no={member}") == "10\t1209600"
+    assert complete(green, member, first)["freeDailyLimit"] == 3
+
+    retry_token = "retry:" + conflicting
+    submit(blue, other, conflicting, retry_token, expected=503)
+    assert submit(green, other, conflicting, retry_token)["state"] == "VERIFIED"
+    retries = [key for value, key in fixture["calls"] if value == retry_token]
+    assert len(retries) == 2 and retries[0] == retries[1] and retries[0] != fixture["calls"][0][1]
+    sql(f"UPDATE ONBOARDING_VERIFICATION_ATTEMPT SET verified_until_epoch=verified_epoch+1 WHERE attempt_id='{conflicting}'")
+    time.sleep(1.1)
+    complete(blue, other, conflicting, expected=403)
+    sql(f"""UPDATE ONBOARDING_RATE_LIMIT SET hits=5, window_epoch=UNIX_TIMESTAMP()+30
+            WHERE member_no={other} AND operation='ISSUE'""")
+    _, headers = call(green, other, "/verification", {"version": 4}, expected=429)
+    assert int(headers["Retry-After"]) >= 1
+    assert sql(f"SELECT balance FROM CREDIT_ACCOUNT WHERE member_no={other}") == "0"
+    print("PASS: cross-JVM Turnstile ownership, replay, HTTP retry key, lock-free provider, rollback, expiry, shared limits and credit")
+
+
 def check_readiness(blue, green, mysql):
     browser = urllib.request.build_opener()
     for slot in (blue, green):
@@ -582,7 +713,7 @@ def main():
                    '-h127.0.0.1 -ubg_test "$1"', 'mysql', schema_name]
         schema_checks(schema_mysql, limited)
         db_port = int(run("docker", "port", name, "3306", capture_output=True).strip().rsplit(":", 1)[1])
-        provider, issuer, codes, exchanges, naver_codes, naver_requests = oidc(temp)
+        provider, issuer, codes, exchanges, naver_codes, naver_requests, verification = oidc(temp)
         cleanup.callback(provider.server_close)
         cleanup.callback(provider.shutdown)
         slots = free_port(), free_port()
@@ -627,16 +758,22 @@ def main():
             cleanup.callback(stop, pre_v22)
             until_ready(slots[0], pre_v22, expected=503)
             stop(pre_v22)
+            pre_v23 = start_backend(jar, slots[0], {**env, "SPRING_FLYWAY_TARGET": "22"},
+                                    temp / "bootstrap-v22.log", shared=False)
+            cleanup.callback(stop, pre_v23)
+            until_ready(slots[0], pre_v23, expected=503)
+            stop(pre_v23)
+            assert run(*mysql, input=snapshot, capture_output=True) == before
             bootstrap = start_backend(jar, slots[0], env, temp / "bootstrap.log", shared=False)
             cleanup.callback(stop, bootstrap)
             until_ready(slots[0], bootstrap)
             stop(bootstrap)
             assert run(*mysql, input=snapshot, capture_output=True) == before
-            assert run(*mysql, input="SELECT success FROM flyway_schema_history WHERE version='22';",
+            assert run(*mysql, input="SELECT success FROM flyway_schema_history WHERE version='23';",
                        capture_output=True).strip() == "1"
             assert run(*mysql, input="SELECT CONCAT(source,':',remaining,':',daily_limited) FROM CREDIT_GRANT WHERE member_no=98001;",
                        capture_output=True).strip() == "LEGACY:10:0"
-            print("PASS: V20/V21 readiness rejected; V22 preserves credentials, links, legacy credit and history")
+            print("PASS: V20/V21/V22 readiness rejected; V23 preserves credentials, links, legacy credit and history")
             check_or_apply(mysql)
             check_or_apply(mysql)
             processes = []
@@ -664,17 +801,22 @@ def main():
             assert off_contract["memberIdentityContract"] == "auth-next-03a:v20"
             assert not json.loads(request(urllib.request.build_opener(), slots[1], "/api/auth/signup-policy")[2])["naverLoginEnabled"]
             stop(closed)
-            closed_naver = start_backend(jar, slots[1], {**naver_env, "AUTH_SIGNUP_MODE": "CLOSED"},
+            closed_turnstile = {**naver_env, "AUTH_SIGNUP_MODE": "CLOSED", "TURNSTILE_ENABLED": "true",
+                               "TURNSTILE_VERIFICATION_ENABLED": "true", "TURNSTILE_GRANT_ENABLED": "true",
+                               "TURNSTILE_SITE_KEY": "isolated-site-key", "TURNSTILE_SECRET": "isolated-siteverify-secret",
+                               "TURNSTILE_HOSTNAMES": "app.example.test", "TURNSTILE_RESPONSE_TIMEOUT": "8s"}
+            closed_naver = start_backend(jar, slots[1], closed_turnstile,
                                          temp / "backend-closed-naver.log", shared=True, fixture_classpath=fixture_classpath)
             cleanup.callback(stop, closed_naver)
             until_ready(slots[1], closed_naver)
             # Both NAVER fixtures are CLOSED for symmetric eligibility checks.
             stop(processes[0])
-            second_closed = start_backend(jar, slots[0], {**naver_env, "AUTH_SIGNUP_MODE": "CLOSED"},
+            second_closed = start_backend(jar, slots[0], closed_turnstile,
                                           temp / "backend-blue-closed-naver.log", shared=True, fixture_classpath=fixture_classpath)
             cleanup.callback(stop, second_closed)
             until_ready(slots[0], second_closed)
             naver_checks(*slots, issuer, naver_codes, naver_requests, mysql)
+            verification_checks(*slots, mysql, env["JWT_SECRET"], verification)
         except Exception:
             for log in temp.glob("*.log"):
                 print(log.name, "\n".join(log.read_text().splitlines()[-30:]), flush=True)

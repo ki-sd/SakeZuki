@@ -33,7 +33,13 @@ public class ActiveMemberFilter extends OncePerRequestFilter {
             PATHS.matcher(HttpMethod.PUT, "/api/user/onboarding/profile"),
             PATHS.matcher(HttpMethod.PUT, "/api/user/onboarding/preferences"),
             PATHS.matcher(HttpMethod.POST, "/api/user/onboarding/experience"),
-            PATHS.matcher(HttpMethod.POST, "/api/user/onboarding/experience/confirm"));
+            PATHS.matcher(HttpMethod.POST, "/api/user/onboarding/experience/confirm"),
+            PATHS.matcher(HttpMethod.GET, "/api/user/onboarding/verification/policy"),
+            PATHS.matcher(HttpMethod.GET, "/api/user/onboarding/verification"),
+            PATHS.matcher(HttpMethod.POST, "/api/user/onboarding/verification"),
+            PATHS.matcher(HttpMethod.GET, "/api/user/onboarding/verification/*"),
+            PATHS.matcher(HttpMethod.POST, "/api/user/onboarding/verification/*/submit"),
+            PATHS.matcher(HttpMethod.POST, "/api/user/onboarding/complete"));
 
     private final MemberService members;
     private final com.sakezuki.backend.auth.AuthProperties auth;
