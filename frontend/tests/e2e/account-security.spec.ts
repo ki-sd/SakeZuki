@@ -22,6 +22,11 @@ for (const width of [320, 390, 768, 1440]) {
         await page.route("**/api/user/credits/ledger*", route => route.fulfill({ json: [] }));
         await page.route("**/api/user/recommendations*", route => route.fulfill({ json: [] }));
         await page.route("**/api/user/onboarding", route => route.fulfill({ json: { stage: "OPTIONAL", version: 0 } }));
+        await page.route("**/api/auth/sessions", route => route.fulfill({ json: {
+            current: { id, loginMethod: "PASSWORD", browser: "CHROME", operatingSystem: "LINUX",
+                createdAt: 1_700_000_000, lastRefreshAt: 1_700_000_005, expiresAt: 1_702_592_000 },
+            others: [],
+        } }));
         await page.route("**/api/auth/account-security**", route => {
             const path = new URL(route.request().url()).pathname;
             if (path.endsWith("/intents")) {

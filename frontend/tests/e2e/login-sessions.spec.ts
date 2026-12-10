@@ -14,24 +14,28 @@ async function login(request: APIRequestContext, email: string, password: string
     return { Authorization: `Bearer ${(await response.json()).accessToken}` };
 }
 
+async function signup(request: APIRequestContext) {
+    const email = `${randomUUID()}@example.invalid`;
+    const password = randomUUID();
+    const response = await request.post("/api/auth/signup", {
+        headers: await csrf(request),
+        data: { email, password, passwordConfirmation: password, name: "세션 검증", termsAccepted: true,
+            privacyAccepted: true, termsVersion: "browser-terms", privacyVersion: "browser-privacy" },
+    });
+    expect(response.status()).toBe(200);
+    return { email, password, auth: { Authorization: `Bearer ${(await response.json()).accessToken}` } };
+}
+
 test("session management isolates owners and signs out a device and the current session", async ({ browser, context, page }, info) => {
     test.setTimeout(60000);
-    test.skip(!process.env.AUTH_TEST_SECOND_EMAIL, "Requires isolated login fixtures");
+    test.skip(!process.env.AUTH_TEST_BASE_URL, "Requires the isolated E2E server");
     const settings = { baseURL: info.project.use.baseURL };
     const device = await browser.newContext({ ...settings, userAgent: "Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile" });
     const outsider = await browser.newContext(settings);
     try {
-        const email = `${randomUUID()}@example.invalid`;
-        const password = randomUUID();
-        const signup = await context.request.post("/api/auth/signup", {
-            headers: await csrf(context.request),
-            data: { email, password, passwordConfirmation: password, name: "세션 검증", termsAccepted: true,
-                privacyAccepted: true, termsVersion: "browser-terms", privacyVersion: "browser-privacy" },
-        });
-        expect(signup.status()).toBe(200);
-        const owner = { Authorization: `Bearer ${(await signup.json()).accessToken}` };
+        const { email, password, auth: owner } = await signup(context.request);
         const otherDevice = await login(device.request, email, password);
-        const otherOwner = await login(outsider.request, process.env.AUTH_TEST_SECOND_EMAIL!, process.env.AUTH_TEST_SECOND_PASSWORD!);
+        const { auth: otherOwner } = await signup(outsider.request);
         const root = "/api/auth/sessions";
         const foreign = await outsider.request.get(root, { headers: otherOwner });
         expect(foreign.status()).toBe(200);
