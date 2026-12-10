@@ -11,10 +11,15 @@ import java.time.Instant;
 @Component
 @RequiredArgsConstructor
 public class JwtTokenProvider {
+    public static final String FAMILY_CLAIM = "refresh_family";
     private final JwtProperties jwtProperties;
     private final JwtEncoder jwtEncoder;
 
-    public String createAccessToken(CustomUserDetails userDetails){
+    public String createAccessToken(CustomUserDetails userDetails) {
+        return createAccessToken(userDetails, null);
+    }
+
+    public String createAccessToken(CustomUserDetails userDetails, String family) {
         Instant now=Instant.now();
         var claims = JwtClaimsSet.builder()
                 .issuer(jwtProperties.getIssuer())
@@ -24,6 +29,7 @@ public class JwtTokenProvider {
                 .claim("roles",userDetails.getAuthorities().stream()
                                                                 .map(GrantedAuthority::getAuthority)
                                                                 .toList());
+        if (family != null) claims.claim(FAMILY_CLAIM, family);
         if (userDetails.getEmail() != null) claims.claim("email", userDetails.getEmail());
         return jwtEncoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims.build())).getTokenValue();
     }

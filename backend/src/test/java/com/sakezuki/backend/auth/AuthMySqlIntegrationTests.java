@@ -192,8 +192,8 @@ class AuthMySqlIntegrationTests {
         }
     }
 
-    @Test void flywayV4V20AndV23AndActualTablesAreValid() {
-        assertEquals(23, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1", Integer.class));
+    @Test void flywayV4V20AndV24AndActualTablesAreValid() {
+        assertEquals(24, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='20' AND success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='4' AND success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='23' AND success=1", Integer.class));
@@ -277,7 +277,7 @@ class AuthMySqlIntegrationTests {
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM CREDIT_LEDGER WHERE member_no=? AND reference_id='INITIAL' AND kind='GRANT'", Integer.class, no));
         for (String table : List.of("IDENTITY_CLAIM", "IDENTITY_CHALLENGE"))
             assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE member_no=?", Integer.class, no));
-        assertNotNull(auth.socialLogin(social.getMemberNo()).getAccessToken());
+        assertNotNull(auth.socialLogin(social.getMemberNo(), social.getNo()).getAccessToken());
         assertThrows(ResponseStatusException.class, () -> auth.socialSignup(identity, dto));
         var sameEmail = new SocialSignupDTO("GOOGLE", "other-" + unique, email, "소셜테스트");
         assertThrows(ResponseStatusException.class, () -> auth.socialSignup(sameEmail, dto));

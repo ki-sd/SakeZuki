@@ -57,10 +57,11 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
             return;
         }
         session.setAttribute(SocialLoginState.KEY, new SocialLoginState(null, socialAccount.getMemberNo(), expiry));
+        session.setAttribute(SocialLoginState.CONNECTION_KEY, socialAccount.getNo());
         response.sendRedirect(properties.getFrontendUrl()+"/oauth/callback");
     }
 
-    private static SocialSignupDTO authenticatedIdentity(Authentication authentication) {
+    public static SocialSignupDTO authenticatedIdentity(Authentication authentication) {
         if (!(authentication instanceof OAuth2AuthenticationToken token) || !token.isAuthenticated()) return null;
         OAuth2User principal = token.getPrincipal();
         if ("google".equals(token.getAuthorizedClientRegistrationId()) && principal instanceof OidcUser oidc

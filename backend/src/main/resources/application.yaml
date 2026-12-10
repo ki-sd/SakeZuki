@@ -120,3 +120,8 @@ turnstile:
   read-limit: ${TURNSTILE_READ_LIMIT:60}
   submit-limit: ${TURNSTILE_SUBMIT_LIMIT:12}
   complete-limit: ${TURNSTILE_COMPLETE_LIMIT:12}
+
+account-security:
+  enabled: ${ACCOUNT_SECURITY_ENABLED:false}
+  unlink-enabled: ${ACCOUNT_SECURITY_UNLINK_ENABLED:false}
+  google-reauthentication-enabled: ${ACCOUNT_SECURITY_GOOGLE_REAUTHENTICATION_ENABLED:false}

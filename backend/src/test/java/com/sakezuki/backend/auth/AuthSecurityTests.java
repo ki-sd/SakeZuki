@@ -58,6 +58,9 @@ class AuthSecurityTests {
             var p = new JwtProperties(); p.setSecret(Base64.getEncoder().encodeToString(new byte[32]));
             p.setAccessTokenExpiration(Duration.ofMinutes(15)); return p;
         }
+        @Bean com.sakezuki.backend.auth.account.AccountOAuth accountOAuth() {
+            return mock(com.sakezuki.backend.auth.account.AccountOAuth.class);
+        }
         @Bean AuthService authService() { return mock(AuthService.class); }
         @Bean com.sakezuki.backend.identity.IdentityProperties identityPolicy() { return new com.sakezuki.backend.identity.IdentityProperties(); }
         @Bean com.sakezuki.backend.credit.CreditMapper credits() {
@@ -176,12 +179,13 @@ class AuthSecurityTests {
     @Test void socialTokenExchangeIsOneTimeAndRefreshLogoutUseCookies() throws Exception {
         var service = context.getBean(AuthService.class);
         var tokens = new LoginResponseDTO(jwt("ROLE_USER"), 900L); tokens.setRefreshToken("a".repeat(43));
-        when(service.socialLogin(1L)).thenReturn(tokens);
+        when(service.socialLogin(1L, 2L)).thenReturn(tokens);
         var session = csrfSession();
         session.setAttribute(SocialLoginState.KEY, new SocialLoginState(null, 1L, Instant.now().plusSeconds(60)));
+        session.setAttribute(SocialLoginState.CONNECTION_KEY, 2L);
         mvc.perform(post("/api/auth/social/token").session(session).header("X-CSRF-TOKEN", csrf(session)))
                 .andExpect(status().isOk());
-        verify(service, times(1)).socialLogin(1L);
+        verify(service, times(1)).socialLogin(1L, 2L);
         var nextSession = csrfSession();
         mvc.perform(post("/api/auth/social/token").session(nextSession).header("X-CSRF-TOKEN", csrf(nextSession)))
                 .andExpect(status().isUnauthorized());

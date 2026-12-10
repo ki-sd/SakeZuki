@@ -65,3 +65,5 @@ DEC-014의 크레딧 이행과 예약은 V22 지급분·원장 기준점을 사�
 ## AUTH-NEXT-06 검증 및 지급
 
 MySQL의 시도·토큰 고유성과 실행 임대를 양 슬롯이 공유한다. 외부 검증 뒤 기존 지급에서 소비하고, 가입과 최초 지급은 기본 비활성으로 유지한다. [AUTH-NEXT-06 Turnstile 및 어뷰징 방어](AUTH-NEXT-06_TURNSTILE.md)
+
+[AUTH-NEXT-07 계정 연결·해제 및 복구](AUTH-NEXT-07_ACCOUNT_SECURITY.md)에 V24, 로그인 수단 변경, 독립 QA 및 운영 승인 조건을 기록한다.

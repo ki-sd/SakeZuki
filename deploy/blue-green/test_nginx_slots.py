@@ -57,7 +57,7 @@ def build_fixture(temp, deployment, number):
         conf.write_text(f"""
 server {{
     listen {port};
-    location = /api/health/ready {{ default_type application/json; return 200 '{{"status":"UP","oauthProviderContract":"auth-next-03:off","memberIdentityContract":"auth-next-03a:v20","creditContract":"auth-next-05:v22:Asia/Seoul:10:1209600:3:10","verificationContract":"auth-next-06:v23:00000000-0000-0000-0000-000000000000","onboardingContract":"auth-next-04:v21:0000000000000000000000000000000000000000000000000000000000000000","signupPolicy":"auth-next-02:CLOSED:false:00000000-0000-0000-0000-000000000000"}}'; }}
+    location = /api/health/ready {{ default_type application/json; return 200 '{{"status":"UP","oauthProviderContract":"auth-next-03:off","memberIdentityContract":"auth-next-03a:v20","creditContract":"auth-next-05:v22:Asia/Seoul:10:1209600:3:10","accountSecurityContract":"auth-next-07:v24:false:false:false","verificationContract":"auth-next-06:v23:00000000-0000-0000-0000-000000000000","onboardingContract":"auth-next-04:v21:0000000000000000000000000000000000000000000000000000000000000000","signupPolicy":"auth-next-02:CLOSED:false:00000000-0000-0000-0000-000000000000"}}'; }}
     location = /api/sake/list {{ default_type application/json; return 200 '{{"list":[],"version":{number}}}'; }}
     location / {{ default_type text/html; return 200 '<html><body>frontend-{number}</body></html>'; }}
 }}
