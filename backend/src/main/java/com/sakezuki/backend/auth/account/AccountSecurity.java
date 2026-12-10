@@ -380,9 +380,10 @@ class AccountSecurity {
         var expired = db.query("""
                 SELECT id,member_no,operation,provider FROM ACCOUNT_SECURITY_INTENT
                 WHERE expires_epoch<=? AND status NOT IN ('DONE','CANCELLED','EXPIRED')
-                ORDER BY expires_epoch,id LIMIT 100
+                ORDER BY member_no,id LIMIT 100
                 """, (row, index) -> new Expired(row.getString(1), row.getLong(2), row.getString(3), row.getString(4)), now());
         for (var work : expired) {
+            db.queryForObject("SELECT no FROM MEMBER WHERE no=? FOR UPDATE", Long.class, work.member);
             if (db.update("""
                     UPDATE ACCOUNT_SECURITY_INTENT SET status='EXPIRED',target_subject=NULL,state_hash=NULL,
                         nonce=NULL,verifier=NULL,proof_password_stamp=NULL
