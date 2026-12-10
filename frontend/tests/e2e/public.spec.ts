@@ -109,7 +109,9 @@ test("duplicate warning offers free history before an explicitly paid new reques
     await page.goto(`/recommend?food=${encodeURIComponent(process.env.AUTH_TEST_FOOD!)}`);
     await page.getByRole("button", { name: "추천받기", exact: true }).click();
     await expect(notice).toBeVisible();
-    await page.getByRole("button", { name: "새로 추천받기 (1크레딧)", exact: true }).dblclick();
+    await page.getByRole("button", { name: "새로 추천받기 (1크레딧)", exact: true }).click();
+    expect(paid).toHaveLength(0);
+    await page.getByRole("button", { name: "차감하고 추천받기", exact: true }).dblclick();
     await expect(page.getByText("E2E 당시 추천 이유").first()).toBeVisible();
     await expect(balance).toContainText(`잔여 크레딧 ${before - 1}개`);
     expect(paid).toHaveLength(1);

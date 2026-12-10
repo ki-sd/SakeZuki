@@ -123,7 +123,9 @@ class OnboardingSignupMySqlTests {
             assertEquals("PROFILE", json.readTree(onboard(client, token, "GET", "", null, 200)).path("stage").asText());
             onboard(client, token, "PUT", "/preferences", Map.of("version", 0, "taste", "NONE", "purpose", "PAIRING", "personalization", false), 409);
             onboard(client, token, "PUT", "/profile", Map.of("version", 0, "displayName", "  "), 400);
-            var profile = Map.of("version", 0, "displayName", "사케 日本", "memberNo", 999);
+            for (String invisible : List.of("\u200B", "사케\u202E", "\u200D"))
+                onboard(client, token, "PUT", "/profile", Map.of("version", 0, "displayName", invisible), 400);
+            var profile = Map.of("version", 0, "displayName", "사케 日本 𠮷", "memberNo", 999);
             assertEquals("PREFERENCES",
                 json.readTree(onboard(client, token, "PUT", "/profile", profile, 200)).path("stage").asText());
             assertEquals(1, json.readTree(onboard(second, token, "PUT", "/profile", profile, 200)).path("version").asInt());

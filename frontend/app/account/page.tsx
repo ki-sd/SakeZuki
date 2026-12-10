@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
+import CreditBalances from "@/components/credit/CreditBalances";
 import Header from "@/components/layout/Header";
 import { useAuth, useSessionGuard } from "@/components/auth/AuthProvider";
 import { errorMessage } from "@/app/api/auth";
@@ -12,7 +13,7 @@ import { getAccount, getHistory, getLedger, startVerification } from "@/app/api/
 import { getOnboarding, purposes, tastes } from "@/app/api/onboarding";
 
 const date = (epoch: number) => new Date(epoch * 1000).toLocaleString("ko-KR");
-const kinds: Record<string, string> = { GRANT: "최초 무료 지급", RESERVE: "추천 예약", COMMIT: "추천 완료", REFUND: "예약 복구" };
+const kinds: Record<string, string> = { GRANT: "최초 무료 지급", RESERVE: "추천 예약", COMMIT: "추천 완료", REFUND: "예약 복구", EXPIRE: "무료 크레딧 만료" };
 export default function AccountPage() {
     const { status, member } = useAuth(); const guard = useSessionGuard(); const router = useRouter();
     const [page, setPage] = useState(0); const [ledgerPage, setLedgerPage] = useState(0);
@@ -63,9 +64,11 @@ export default function AccountPage() {
                 {account.isPending ? <p role="status" className="mt-5">회원 정보를 불러오는 중…</p> : account.isError ?
                     <div role="alert" className="mt-5"><p>{errorMessage(account.error)}</p><button className="ui-button-secondary mt-3" onClick={() => account.refetch()}>회원 정보 다시 불러오기</button></div> : account.data && (account.data.demo ?
                     <p className="mt-5 font-semibold">무료 체험 계정</p> : <>
-                        <div className="my-5 border-y border-stone-200 py-4"><p className="text-2xl font-semibold">잔여 크레딧 {account.data.balance}개</p>
+                        <div className="my-5 border-y border-stone-200 py-4">
+                            {account.data.credits ? <CreditBalances credits={account.data.credits} /> :
+                                <><p className="text-2xl font-semibold">잔여 크레딧 {account.data.balance}개</p>
                             <p className="mt-3 text-sm leading-7 text-stone-600">{restricted ? "최종 검증을 마치면 추천을 이용할 수 있습니다." : "새 추천은 1크레딧이 필요합니다."}</p>
-                            {!restricted && account.data.balance === 0 && <p className="mt-2 text-sm">크레딧이 부족합니다. 유료 충전은 아직 이용할 수 없습니다.</p>}
+                            {!restricted && account.data.balance === 0 && <p className="mt-2 text-sm">크레딧이 부족합니다. 유료 충전은 아직 이용할 수 없습니다.</p>}</>}
                         </div>
                         {!restricted && <><p className="font-medium">{account.data.verified ? "본인확인·성인확인 완료" : "본인확인·성인확인 미완료"}</p>
                         {!account.data.verified && (account.data.verificationAvailable ? <div className="mt-4 space-y-3">
@@ -94,7 +97,7 @@ export default function AccountPage() {
                     <span>{page + 1}페이지</span><button className="ui-button-secondary disabled:opacity-40" disabled={(history.data?.length ?? 0) < 30 || history.isFetching} onClick={() => setPage(page + 1)}>다음 기록</button></nav>
             </section>}
             {!restricted && account.data?.demo !== true && <section className="ui-panel p-6 sm:p-8" aria-labelledby="ledger-title"><h2 id="ledger-title" className="text-xl font-semibold">크레딧 이용 내역</h2>
-                <p className="mt-3 text-sm leading-7 text-stone-600">추천 요청이 실패하거나 만료되면 쓴 크레딧이 돌아옵니다.</p>
+                <p className="mt-3 text-sm leading-7 text-stone-600">추천 요청에 실패하면 사용한 크레딧이 복구됩니다. 유효기간이 지난 무료 크레딧은 즉시 만료됩니다.</p>
                 {ledger.isError && <div role="alert" className="mt-4"><p>{errorMessage(ledger.error)}</p><button className="ui-button-secondary mt-3" onClick={() => ledger.refetch()}>이용 내역 다시 확인</button></div>}
                 {ledger.isPending && <p role="status" className="mt-4">이용 내역을 불러오는 중…</p>}
                 {ledger.data?.length === 0 && <p className="mt-5 text-sm text-stone-500">아직 지급·이용 내역이 없습니다.</p>}

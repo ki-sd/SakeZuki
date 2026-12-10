@@ -2,7 +2,17 @@ package com.sakezuki.backend.auth;
 
 import com.sakezuki.backend.credit.*;
 import com.sakezuki.backend.identity.*;
+import com.sakezuki.backend.onboarding.VerifiedOnboardingAttempts;
+import com.sakezuki.backend.recommend.examples.PublicRecommendationExamples;
 import com.sakezuki.backend.recommend.service.GeminiRecommendService;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.concurrent.atomic.AtomicReference;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,7 +52,28 @@ class CreditMySqlIntegrationTests {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Autowired com.sakezuki.backend.security.jwt.JwtTokenProvider tokens;
     @org.springframework.boot.test.web.server.LocalServerPort int port;
+    @Autowired PublicRecommendationExamples examples;
+    @Autowired FixtureClock clock;
     @MockitoBean GeminiRecommendService gemini;
+    @MockitoBean VerifiedOnboardingAttempts attempts;
+    private static final CreditTransactions.Approval FREE = new CreditTransactions.Approval(CreditTransactions.FREE, 1);
+    private static final CreditTransactions.Approval LEGACY = new CreditTransactions.Approval(CreditTransactions.LEGACY, 1);
+
+    @TestConfiguration
+    static class ClockConfig {
+        @Bean @Primary FixtureClock fixtureClock() { return new FixtureClock(); }
+    }
+
+    static class FixtureClock extends Clock {
+        final AtomicReference<Instant> fixed = new AtomicReference<>();
+        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+        @Override public Clock withZone(ZoneId zone) { return Clock.fixed(instant(), zone); }
+        @Override public Instant instant() {
+            var value = fixed.get();
+            return value == null ? Instant.now() : value;
+        }
+    }
+    @AfterEach void resetClock() { clock.fixed.set(null); }
     Long member;
     @BeforeEach void fixture() { member = member(); }
     Long member() {
@@ -52,6 +83,219 @@ class CreditMySqlIntegrationTests {
         db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES(?,'ROLE_USER')",no);
         return no;
     }
+    void spendUntil(long balance) {
+        while (mapper.balance(member) > balance) {
+            var request = transactions.reserve(member, UUID.randomUUID().toString(), "fixture", "SAKE", "fixture").request();
+            transactions.complete(member, request.id(), "{}");
+        }
+    }
+
+    UUID eligibleOnboarding() {
+        db.update("UPDATE MEMBER SET onboarding_signup=TRUE WHERE no=?", member);
+        if (mapper.balance(member) == null) transactions.initializeOnboardingAccount(member);
+        var example = examples.list().getBody().getFirst();
+        long started = clock.instant().getEpochSecond() - 3600;
+        db.update("""
+                INSERT INTO MEMBER_ONBOARDING(member_no,display_name,taste,purpose,stage,version,
+                    experience_id,example_slug,example_kind,example_version,started_epoch,completed_epoch)
+                VALUES (?,'테스트','NONE','UNSURE','VERIFICATION_PENDING',4,?,?,?,?,?,?)
+                """, member, UUID.randomUUID().toString(), example.slug(), example.kind(), examples.version(example),
+                started, started + 1);
+        db.update("INSERT INTO MEMBER_VERIFICATION VALUES(?,'test-v1','test-v1',?,NULL,FALSE)",
+                member, started);
+        UUID attempt = UUID.randomUUID();
+        db.update("INSERT INTO IDENTITY_CHALLENGE VALUES(?,?,?,?,FALSE)", attempt.toString(), member,
+                "synthetic-onboarding:" + attempt, clock.instant().plusSeconds(600).getEpochSecond());
+        when(attempts.consume(member, attempt, 4)).thenAnswer(invocation ->
+                db.update("UPDATE IDENTITY_CHALLENGE SET consumed=TRUE WHERE id=? AND member_no=? AND NOT consumed",
+                        attempt.toString(), member) == 1);
+        return attempt;
+    }
+
+    private CreditMapper.Request reserve(CreditTransactions.Approval approval) {
+        return transactions.reserve(member, UUID.randomUUID().toString(), "test-hash", "SAKE", "test", approval).request();
+    }
+
+    private long addGrant(String source, String ref, long amount, Long expires) {
+        boolean free = expires != null;
+        long now = clock.instant().getEpochSecond();
+        new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            db.update("""
+                    INSERT INTO CREDIT_GRANT(member_no,source,policy_version,reference_id,issued_amount,remaining,
+                        issued_at_epoch,expires_at_epoch,daily_limited) VALUES(?,?,'test',?,?,?,?,?,?)
+                    """, member, source, ref, amount, amount, now, expires, free);
+            db.update("UPDATE CREDIT_ACCOUNT SET balance=balance+? WHERE member_no=?", amount, member);
+            db.update("""
+                    INSERT INTO CREDIT_LEDGER(member_no,reference_id,kind,delta,balance_after,created_at_epoch,credit_grant_id)
+                    SELECT a.member_no,?,'GRANT',?,a.balance,?,g.id FROM CREDIT_ACCOUNT a JOIN CREDIT_GRANT g
+                        ON g.member_no=a.member_no AND g.reference_id=? WHERE a.member_no=?
+                    """, ref, amount, now, ref, member);
+        });
+        return db.queryForObject("SELECT id FROM CREDIT_GRANT WHERE member_no=? AND reference_id=?", Long.class, member, ref);
+    }
+
+    @Test void onboardingConsumesAttemptAndGrantsOnceAcrossConcurrentRetries() throws Exception {
+        var issued = Instant.parse("2028-01-05T00:00:00Z");
+        clock.fixed.set(issued);
+        UUID attempt = eligibleOnboarding();
+        assertTrue(transactions.summary(member).grantPending());
+        assertThrows(ResponseStatusException.class, () -> transactions.grantInitial(member));
+        assertThrows(ResponseStatusException.class, () -> transactions.completeOnboarding(member, 3, attempt));
+        assertThrows(ResponseStatusException.class, () -> transactions.completeOnboarding(member, 4, UUID.randomUUID()));
+        CountDownLatch go = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            Callable<CreditSummary> completion = () -> { go.await(); return transactions.completeOnboarding(member, 4, attempt); };
+            var first = pool.submit(completion);
+            var retry = pool.submit(completion);
+            go.countDown();
+            assertEquals(first.get(10, TimeUnit.SECONDS), retry.get(10, TimeUnit.SECONDS));
+        }
+        var credits = transactions.summary(member);
+        assertEquals(10, credits.balance());
+        assertEquals(3, credits.availableBalance());
+        assertEquals(issued.plusSeconds(14 * 86400).getEpochSecond(), credits.freeExpiresAtEpoch());
+        assertEquals(List.of(CreditTransactions.FREE), credits.eligibleCategories());
+        assertFalse(credits.grantPending());
+        assertEquals(1, mapper.entries(member, 0).size());
+        assertEquals("COMPLETE", db.queryForObject("SELECT stage FROM MEMBER_ONBOARDING WHERE member_no=?", String.class, member));
+        assertTrue(db.queryForObject("SELECT consumed FROM IDENTITY_CHALLENGE WHERE id=?", Boolean.class, attempt.toString()));
+        org.mockito.Mockito.verify(attempts, times(1)).consume(member, attempt, 4);
+        assertTrue(Set.of(403, 404).contains(http("/api/user/onboarding/complete", member, null, "{}").statusCode()));
+    }
+
+    @Test void completionRollsBackConsumedAttemptOnReconciliationFailureAndBlocksChangedExamples() {
+        UUID attempt = eligibleOnboarding();
+        String digest = db.queryForObject("SELECT example_version FROM MEMBER_ONBOARDING WHERE member_no=?", String.class, member);
+        db.update("UPDATE MEMBER_ONBOARDING SET example_version=REPEAT('0',64) WHERE member_no=?", member);
+        assertThrows(ResponseStatusException.class, () -> transactions.completeOnboarding(member, 4, attempt));
+        verifyNoInteractions(attempts);
+        db.update("UPDATE MEMBER_ONBOARDING SET example_version=? WHERE member_no=?", digest, member);
+        db.update("UPDATE CREDIT_ACCOUNT SET balance=1 WHERE member_no=?", member);
+        assertEquals(503, assertThrows(ResponseStatusException.class,
+                () -> transactions.completeOnboarding(member, 4, attempt)).getStatusCode().value());
+        assertFalse(db.queryForObject("SELECT consumed FROM IDENTITY_CHALLENGE WHERE id=?", Boolean.class, attempt.toString()));
+        assertEquals("VERIFICATION_PENDING", db.queryForObject("SELECT stage FROM MEMBER_ONBOARDING WHERE member_no=?", String.class, member));
+        assertTrue(mapper.entries(member, 0).isEmpty());
+        db.update("UPDATE CREDIT_ACCOUNT SET balance=0 WHERE member_no=?", member);
+        assertEquals(10, transactions.completeOnboarding(member, 4, attempt).balance());
+    }
+
+    @Test void spentInitialLedgerPreventsAnyOnboardingRegrant() {
+        transactions.grantInitial(member);
+        spendUntil(0);
+        UUID attempt = eligibleOnboarding();
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> transactions.completeOnboarding(member, 4, attempt)).getStatusCode().value());
+        verifyNoInteractions(attempts);
+        assertEquals(0, transactions.summary(member).balance());
+        assertTrue(transactions.summary(member).grantPending());
+    }
+
+    @Test void requestInsertFailureRollsBackGrantAndDailyUsage() {
+        clock.fixed.set(Instant.parse("2028-01-10T00:00:00Z"));
+        transactions.completeOnboarding(member, 4, eligibleOnboarding());
+        String key = UUID.randomUUID().toString();
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> transactions.reserve(
+                member, key, "test-hash", "SAKE", "a".repeat(201), FREE));
+        assertNull(mapper.byKey(member, key));
+        var summary = transactions.summary(member);
+        assertEquals(10, summary.balance());
+        assertEquals(0, summary.freeUsedToday());
+        assertEquals(1, mapper.entries(member, 0).size());
+    }
+
+    @Test void capIsSharedAcrossGrantsAndFixedUntilKoreanMidnight() throws Exception {
+        var beforeMidnight = Instant.parse("2028-02-10T14:59:59Z");
+        clock.fixed.set(beforeMidnight);
+        transactions.completeOnboarding(member, 4, eligibleOnboarding());
+        long soonest = addGrant(CreditTransactions.FREE, "earlier", 1, beforeMidnight.plusSeconds(5000).getEpochSecond());
+        long tied = addGrant(CreditTransactions.FREE, "tied", 1, beforeMidnight.plusSeconds(5000).getEpochSecond());
+        addGrant(CreditTransactions.LEGACY, "legacy", 2, null);
+        var first = reserve(FREE);
+        assertEquals(soonest, first.creditGrantId());
+        assertEquals(tied, reserve(FREE).creditGrantId());
+        assertEquals(LocalDate.parse("2028-02-10"), first.creditServiceDate());
+        creditPolicy.setOnboardingDailyLimit(4);
+        try {
+            reserve(FREE);
+            int before = mapper.entries(member, 0).size();
+            var denial = assertThrows(CreditApprovalChanged.class, () -> reserve(FREE));
+            assertEquals(3, denial.getCredits().freeDailyLimit());
+            assertEquals(0, denial.getCredits().freeRemainingToday());
+            assertEquals(List.of(CreditTransactions.LEGACY), denial.getCredits().eligibleCategories());
+            assertEquals(before, mapper.entries(member, 0).size());
+            assertThrows(CreditApprovalChanged.class, () -> paid.recommend(member, UUID.randomUUID().toString(),
+                    "SAKE", "must-not-generate", null, FREE));
+            verifyNoInteractions(gemini);
+            assertNull(reserve(LEGACY).creditServiceDate());
+            clock.fixed.set(beforeMidnight.plusSeconds(1));
+            assertEquals(4, transactions.summary(member).freeDailyLimit());
+            assertEquals(LocalDate.parse("2028-02-11"), reserve(FREE).creditServiceDate());
+            assertFalse(transactions.reserve(member, first.idempotencyKey(), "test-hash", "SAKE", "test", FREE).owner());
+            assertThrows(ResponseStatusException.class, () -> transactions.reserve(member, first.idempotencyKey(),
+                    "test-hash", "SAKE", "test", LEGACY));
+            transactions.refund(member, first.id(), false);
+            transactions.refund(member, first.id(), false);
+            assertEquals(1, transactions.summary(member).freeUsedToday());
+            assertEquals(2, db.queryForObject("SELECT used FROM CREDIT_DAILY_USAGE WHERE member_no=? AND service_date='2028-02-10'",
+                    Integer.class, member));
+        } finally {
+            creditPolicy.setOnboardingDailyLimit(3);
+        }
+    }
+
+    @Test void expiryExcludesPendingUnitsAndAllowsCompletionOrImmediateExpiryOnRefund() throws Exception {
+        var issued = Instant.parse("2028-03-01T00:00:00Z");
+        clock.fixed.set(issued);
+        transactions.completeOnboarding(member, 4, eligibleOnboarding());
+        var expires = issued.plusSeconds(14 * 86400);
+        clock.fixed.set(expires.minusSeconds(1));
+        var succeeds = reserve(FREE);
+        var fails = reserve(FREE);
+        assertEquals(8, transactions.summary(member).onboardingFreeBalance());
+        clock.fixed.set(expires);
+        assertEquals(0, transactions.summary(member).availableBalance());
+        assertTrue(transactions.summary(member).hasExpiredGrant());
+        assertThrows(CreditApprovalChanged.class, () -> reserve(FREE));
+        try (var pool = Executors.newFixedThreadPool(3)) {
+            var results = List.of(
+                    pool.submit(() -> transactions.expire(member, succeeds.creditGrantId())),
+                    pool.submit(() -> transactions.expire(member, succeeds.creditGrantId())),
+                    pool.submit(() -> transactions.refund(member, fails.id(), false)));
+            for (var result : results) result.get(10, TimeUnit.SECONDS);
+        }
+        transactions.complete(member, succeeds.id(), "{}");
+        assertThrows(ResponseStatusException.class, () -> transactions.complete(member, fails.id(), "{}"));
+        assertEquals(0, transactions.summary(member).balance());
+        assertEquals(List.of(-8L, -1L), mapper.entries(member, 0).stream().filter(e -> e.kind().equals("EXPIRE"))
+                .map(CreditMapper.Entry::delta).sorted().toList());
+        assertEquals(1, db.queryForObject("SELECT SUM(used) FROM CREDIT_DAILY_USAGE WHERE member_no=?", Integer.class, member));
+    }
+
+    @Test void finalDailySlotAllowsOneConcurrentRequestAndIgnoresInvalidCost() throws Exception {
+        clock.fixed.set(Instant.parse("2028-04-01T00:00:00Z"));
+        transactions.completeOnboarding(member, 4, eligibleOnboarding());
+        reserve(FREE);
+        reserve(FREE);
+        assertThrows(CreditApprovalChanged.class,
+                () -> reserve(new CreditTransactions.Approval(CreditTransactions.FREE, 2)));
+        try (var pool = Executors.newFixedThreadPool(4)) {
+            CountDownLatch go = new CountDownLatch(1);
+            var futures = new ArrayList<Future<Boolean>>();
+            for (int i = 0; i < 4; i++) futures.add(pool.submit(() -> {
+                go.await();
+                try { reserve(FREE); return true; }
+                catch (CreditApprovalChanged denial) { return false; }
+            }));
+            go.countDown();
+            int accepted = 0;
+            for (var future : futures) if (future.get(10, TimeUnit.SECONDS)) accepted++;
+            assertEquals(1, accepted);
+        }
+        assertEquals(3, transactions.summary(member).freeUsedToday());
+        assertEquals(7, mapper.balance(member));
+    }
+
     String verify(Long member, String subject) {
         verification.consent(member,"test-v1","test-v1");
         String id=UUID.randomUUID().toString();
@@ -130,7 +374,7 @@ class CreditMySqlIntegrationTests {
         assertNull(mapper.balance(member));
     }
     @Test void concurrentLastCreditCannotOverspendAndRetriesAreIdempotent() throws Exception {
-        verify(member,UUID.randomUUID().toString()); db.update("UPDATE CREDIT_ACCOUNT SET balance=1 WHERE member_no=?",member);
+        verify(member,UUID.randomUUID().toString()); spendUntil(1);
         var start=new CountDownLatch(1);
         try(var pool=Executors.newFixedThreadPool(8)) {
             var futures=new ArrayList<Future<CreditTransactions.Reservation>>();
@@ -290,7 +534,7 @@ class CreditMySqlIntegrationTests {
         var record=mapper.byKey(member,key);
         assertEquals(200,http("/api/user/recommendations/"+record.id(),member,null,null).statusCode());
         assertEquals(404,http("/api/user/recommendations/"+record.id(),member(),null,null).statusCode());
-        db.update("UPDATE CREDIT_ACCOUNT SET balance=0 WHERE member_no=?",member);
+        spendUntil(0);
         assertEquals(200,http("/api/recommend/sake",member,key,body).statusCode());
         assertEquals(402,http("/api/recommend/sake",member,UUID.randomUUID().toString(),body).statusCode());
         db.update("UPDATE MEMBER SET status='BLOCKED' WHERE no=?",member);

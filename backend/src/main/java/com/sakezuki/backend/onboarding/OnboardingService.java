@@ -25,7 +25,7 @@ public class OnboardingService {
     record FinishInput(Long version, String experienceId, String exampleVersion) {}
     record Experience(String id, String version, Example example) {}
     record State(Stage stage, long version, String suggestedName, String displayName, Taste taste,
-                 Purpose purpose, boolean personalization, Experience experience) {}
+                 Purpose purpose, boolean personalization, Experience experience, boolean experienceRefreshRequired) {}
 
     private record Member(long no, String name, boolean cohort) {}
     private record Progress(Stage stage, long version, String name, Taste taste, Purpose purpose,
@@ -44,11 +44,7 @@ public class OnboardingService {
     @Transactional
     public State profile(long memberNo, ProfileInput input) {
         requireVersion(input.version());
-        String name = input.displayName() == null ? "" : input.displayName().strip();
-        if (name.isBlank() || name.codePointCount(0, name.length()) > 32
-                || input.displayName().codePoints().anyMatch(c -> Character.isISOControl(c)
-                        || c >= Character.MIN_SURROGATE && c <= Character.MAX_SURROGATE))
-            throw new IllegalArgumentException("표시 이름을 1~32자로 입력해 주세요.");
+        String name = OnboardingDisplayName.validate(input.displayName());
         var member = member(memberNo, true);
         var current = progress(member);
         if (name.equals(current.name)) return view(member, current);
@@ -92,7 +88,8 @@ public class OnboardingService {
         requireVersion(input.version());
         var member = member(memberNo, true);
         var current = progress(member);
-        require(member.cohort && current.stage == Stage.EXPERIENCE);
+        boolean refresh = current.stage == Stage.VERIFICATION_PENDING && !completedEvidence(current);
+        require(member.cohort && (current.stage == Stage.EXPERIENCE || refresh));
         var example = examples.find(input.exampleSlug());
         if (!Set.of("SAKE", "FOOD").contains(example.kind()))
             throw new IllegalArgumentException("체험 예시를 확인해 주세요.");
@@ -101,7 +98,7 @@ public class OnboardingService {
         checkVersion(input.version(), current);
         db.update("""
                 UPDATE MEMBER_ONBOARDING SET experience_id=?,example_slug=?,example_kind=?,example_version=?,
-                    started_epoch=UNIX_TIMESTAMP(),completed_epoch=NULL,version=version+1 WHERE member_no=?
+                    started_epoch=UNIX_TIMESTAMP(),completed_epoch=NULL,stage='EXPERIENCE',version=version+1 WHERE member_no=?
                 """, UUID.randomUUID().toString(), example.slug(), example.kind(), examples.version(example), member.no);
         return view(member, progress(member));
     }
@@ -113,7 +110,7 @@ public class OnboardingService {
         var current = progress(member);
         require(member.cohort && current.entry != null && current.entry.equals(input.experienceId())
                 && current.digest.equals(input.exampleVersion()));
-        if (current.stage == Stage.VERIFICATION_PENDING && current.completed != null) return view(member, current);
+        if (current.stage == Stage.VERIFICATION_PENDING && completedEvidence(current)) return view(member, current);
         require(current.stage == Stage.EXPERIENCE && experience(current) != null);
         checkVersion(input.version(), current);
         int changed = db.update("""
@@ -122,6 +119,24 @@ public class OnboardingService {
                 """, member.no, EXPERIENCE_SECONDS);
         require(changed == 1);
         return view(member, progress(member));
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void requireCreditCompletionEligibility(long memberNo, long version) {
+        var member = member(memberNo, true);
+        var current = progress(member);
+        require(member.cohort && current.stage == Stage.VERIFICATION_PENDING);
+        checkVersion(version, current);
+        OnboardingDisplayName.validate(current.name);
+        require(current.taste != null && current.purpose != null && completedEvidence(current));
+    }
+
+    private boolean completedEvidence(Progress current) {
+        if (current.entry == null || current.slug == null || current.started == null || current.completed == null
+                || current.completed < current.started || current.completed >= current.started + EXPERIENCE_SECONDS)
+            return false;
+        var example = examples.available(current.slug);
+        return example != null && example.kind().equals(current.kind) && examples.version(example).equals(current.digest);
     }
 
     private Member member(long no, boolean lock) {
@@ -154,7 +169,8 @@ public class OnboardingService {
 
     private State view(Member member, Progress current) {
         return new State(current.stage, current.version, member.name, current.name, current.taste, current.purpose,
-                current.personalization, experience(current));
+                current.personalization, experience(current),
+                current.stage == Stage.VERIFICATION_PENDING && !completedEvidence(current));
     }
 
     private Experience experience(Progress current) {

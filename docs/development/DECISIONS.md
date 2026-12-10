@@ -17,7 +17,7 @@
 | DEC-011 | Proposed | 내부 PK를 유지하고 대상별 실제 FK 출처 테이블로 전환한다. 백필 검증 이후 레거시 ID에 NULL을 허용하며 신규 Guide 쓰기는 같은 트랜잭션에서 두 표현을 기록한다. | [IMG-03B-1 전환](IMG-03B-1_CATALOG_SOURCES.md) · 구버전 쓰기 작업을 중지한 뒤 전환 |
 | DEC-012 | Accepted | `backend/image-core`를 독립 Java 21 라이브러리로 두고 Backend·Tools의 Gradle composite build로 공유한다. 외부 다운로드·권리 정책은 Tools에서 유지한다. | [공통 모듈](IMG-03B-2_IMAGE_CORE.md) · 기존 Docker 컨텍스트 및 Wrapper 보존 |
 | DEC-013 | Proposed | 이미지 승인에 기본 비활성 MySQL 작업 큐를 사용한다. 작업 세대 아래 객체 attempt를 연결하고 외부 복사와 최종 공개를 나눈다. | [UGC-02C 승인 계약](UGC-02C_IMAGE_APPROVAL.md) · 독립 QA와 운영 검토 후 활성화 |
-| DEC-014 | Accepted · 구현 대기 | 신규 가입 Google·NAVER 전용. 기존 계정 로그인 유지. 잔액 0으로 시작하고 온보딩 및 서버 검증을 마치면 회원당 최초 10크레딧, 14일, 하루 무료 3회. | DEC-003의 최초 지급 및 AUTH-02의 가입 즉시 지급을 새 회원 정책에서 대체. [승인 정책](AUTH-NEXT-01_POLICY.md) · [출시 조건](AUTH-NEXT-01_DELIVERY.md) |
+| DEC-014 | Accepted · 지급 계약 구현 · 활성화 대기 | 신규 가입 Google·NAVER 전용. 기존 계정 로그인 유지. 잔액 0으로 시작하고 온보딩 및 서버 검증을 마치면 회원당 최초 10크레딧, 14일, 하루 무료 3회. | DEC-003의 최초 지급 및 AUTH-02의 가입 즉시 지급을 새 회원 정책에서 대체. [승인 정책](AUTH-NEXT-01_POLICY.md) · [출시 조건](AUTH-NEXT-01_DELIVERY.md) |
 
 
 DEC-014 후속 승인으로 소셜 이메일을 선택화하고, 내부 회원 번호와 제공자별 원문 외부 ID를 식별 기준으로 삼는다. 미검증 이메일은 로그인·복구에 사용하지 않는다. [AUTH-NEXT-03A 회원 식별 구조](AUTH-NEXT-03A_MEMBER_IDENTITY.md)
@@ -59,3 +59,5 @@ V15 원본 WebP MIME 확장 및 V16 개인 이용 실행·작업 모델을 적�
 ## IMG-03D 운영 이미지 이관
 
 기존 개인 이용 이관 원장과 저장 계약에 전체 실행을 추가한다. Run·승인은 한 번 만들고 Worker JVM 하나에 최대 두 작업을 둔다. 전역 원본 요청 제한과 직렬 이미지 변환으로 원본과 OCI의 부하를 제한하며 R2 입출력은 병렬로 진행한다. 별도 checkout 및 tmux에서 운영자가 실행하고, 운영 DB 계획·백업·복원과 권리 범위를 먼저 검증한다. [실행 및 복구 계약](IMG-03D_OPERATING_IMAGE_MIGRATION.md)
+
+DEC-014의 크레딧 이행과 예약은 V22 지급분·원장 기준점을 사용한다. 무료 사용 날짜는 Asia/Seoul이며 차감 범주·비용을 예약에 귀속한다. [AUTH-NEXT-05 크레딧 생명주기](AUTH-NEXT-05_CREDIT_LIFECYCLE.md)

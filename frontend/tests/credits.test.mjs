@@ -8,7 +8,7 @@ import ts from "typescript";
 function setup() {
     const storage = new Map(); const calls = []; let failure;
     const api = { async post(url, input, config) {
-        calls.push({ url, input, key: config.headers["Idempotency-Key"] });
+        calls.push({ url, input, key: config.headers["Idempotency-Key"], category: config.headers["X-Credit-Category"], cost: config.headers["X-Credit-Cost"] });
         if (failure) { const error = failure; failure = undefined; throw error; }
         return { data: { food: input.food, recommendations: [] } };
     } };
@@ -52,4 +52,20 @@ test("pending server request keeps its key; definitively refunded request permit
     await assert.rejects(h.recommend({ food: "test" })); assert.equal(h.storage.size, 0);
     assert.equal(h.calls[0].key, h.calls[1].key);
     await h.recommend({ food: "test" }); assert.notEqual(h.calls[1].key, h.calls[2].key);
+});
+test("replay retains the original approval; declined approval releases the key", async () => {
+    const h = setup();
+    h.fail({ isAxiosError: true });
+    await assert.rejects(h.recommend({ food: "fixture" }, { category: "ONBOARDING_FREE", cost: 1 }));
+    h.fail({ isAxiosError: true, response: { status: 409, data: {
+        code: "CREDIT_APPROVAL_CHANGED", message: "reconfirm", credits: {},
+    } } });
+    await assert.rejects(h.recommend({ food: "fixture" }, { category: "LEGACY", cost: 2 }));
+    assert.equal(h.calls[1].key, h.calls[0].key);
+    assert.equal(h.calls[1].category, "ONBOARDING_FREE");
+    assert.equal(h.calls[1].cost, "1");
+    assert.equal(h.storage.size, 0);
+    await h.recommend({ food: "fixture" }, { category: "LEGACY", cost: 1 });
+    assert.notEqual(h.calls[2].key, h.calls[0].key);
+    assert.equal(h.calls[2].category, "LEGACY");
 });

@@ -1,5 +1,6 @@
 package com.sakezuki.backend.commons;
 
+import com.sakezuki.backend.credit.CreditApprovalChanged;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,6 +18,12 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 @Slf4j
 @RestControllerAdvice
 public class ControllerException {
+    @ExceptionHandler(CreditApprovalChanged.class)
+    public ResponseEntity<?> creditApprovalChanged(CreditApprovalChanged e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(java.util.Map.of("code", "CREDIT_APPROVAL_CHANGED", "message", e.getMessage(), "credits", e.getCredits()));
+    }
+
     @ExceptionHandler(ResponseStatusException.class)
     public ResponseEntity<String> status(ResponseStatusException e) {
         return ResponseEntity.status(e.getStatusCode()).body(e.getReason());

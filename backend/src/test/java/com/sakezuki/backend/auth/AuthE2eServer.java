@@ -84,8 +84,7 @@ public class AuthE2eServer {
         // 브라우저 과금 검증에만 쓰는 합성 본인확인 결과다. 운영 JAR에는 이 진입점이 포함되지 않는다.
         long now=java.time.Instant.now().getEpochSecond();
         db.update("INSERT INTO MEMBER_VERIFICATION VALUES(?,'e2e','e2e',?,?,TRUE)",no,now,now);
-        db.update("INSERT INTO CREDIT_ACCOUNT VALUES(?,10)",no);
-        db.update("INSERT INTO CREDIT_LEDGER(member_no,reference_id,kind,delta,balance_after,created_at_epoch) VALUES(?,'INITIAL','GRANT',10,10,?)",no,now);
+        context.getBean(com.sakezuki.backend.credit.CreditTransactions.class).grantInitial(no);
         var sakeNos=db.queryForList("SELECT no FROM SAKE ORDER BY no LIMIT 3",Long.class);
         String food="E2E pairing "+java.util.UUID.randomUUID();
         for(Long sake:sakeNos)db.update("INSERT INTO RECOMMEND_SAKE(food,sake_no,reason) VALUES(?,?,?)",food,sake,"E2E 당시 추천 이유");
@@ -119,7 +118,7 @@ public class AuthE2eServer {
         Long secondNo = db.queryForObject("SELECT no FROM MEMBER WHERE email=?",Long.class,second);
         db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES(?,'ROLE_USER')",secondNo);
         db.update("INSERT INTO MEMBER_VERIFICATION VALUES(?,'e2e','e2e-second',?,?,TRUE)",secondNo,now,now);
-        db.update("INSERT INTO CREDIT_ACCOUNT VALUES(?,10)",secondNo);
+        context.getBean(com.sakezuki.backend.credit.CreditTransactions.class).grantInitial(secondNo);
         for (String label : java.util.List.of("ADMIN", "OTHER_ADMIN")) {
             String adminEmail = System.getenv("AUTH_TEST_" + label + "_EMAIL");
             db.update("INSERT INTO MEMBER(email,password,name,address1,phone) VALUES(?,?,?,?,?)", adminEmail,

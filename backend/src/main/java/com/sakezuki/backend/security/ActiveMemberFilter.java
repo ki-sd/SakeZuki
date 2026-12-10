@@ -15,6 +15,7 @@ import org.springframework.security.web.util.matcher.RequestMatcher;
 
 @RequiredArgsConstructor
 public class ActiveMemberFilter extends OncePerRequestFilter {
+    public static final String ONBOARDING_REQUIRED = "onboardingRequired";
     public static final String CURRENT_MEMBER = "currentActiveMember";
     private static final PathPatternRequestMatcher.Builder PATHS = PathPatternRequestMatcher.withDefaults();
     private static final RequestMatcher ONBOARDING_ACCESS = new OrRequestMatcher(
@@ -36,6 +37,7 @@ public class ActiveMemberFilter extends OncePerRequestFilter {
 
     private final MemberService members;
     private final com.sakezuki.backend.auth.AuthProperties auth;
+    private final com.sakezuki.backend.credit.CreditMapper credits;
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
@@ -52,7 +54,9 @@ public class ActiveMemberFilter extends OncePerRequestFilter {
                 return;
             }
             request.setAttribute(CURRENT_MEMBER, member);
-            if (member.isOnboardingSignup() && !ONBOARDING_ACCESS.matches(request)) {
+            boolean required = member.isOnboardingSignup() && !credits.onboardingCreditComplete(member.getNo());
+            request.setAttribute(ONBOARDING_REQUIRED, required);
+            if (required && !ONBOARDING_ACCESS.matches(request)) {
                 response.setStatus(403);
                 response.setContentType("application/json;charset=UTF-8");
                 response.setHeader("Cache-Control", "no-store");

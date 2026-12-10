@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from apply_shared_schema import DDL, check_or_apply
@@ -245,6 +246,69 @@ def auth_checks(blue, green, codes, exchanges, issuer):
     assert callback(green, begun["state"][0], "code-green-to-blue")[1]["Location"].endswith("/login?error=oauth")
     assert exchanges == ["code-blue-to-green", "code-green-to-blue"], exchanges
     print("PASS: simulated Google OIDC Blue→Green and Green→Blue, forged state and callback replay rejected")
+    return authorization
+
+
+def credit_checks(blue, green, mysql, headers):
+    def post(slot, action, suffix):
+        browser = urllib.request.build_opener()
+        return request(browser, slot, f"/api/user/slot-credit-fixture/{action}/{suffix}", headers=headers, data=b"")
+
+    def reserve(slot, key, category="LEGACY"):
+        status, _, payload = post(slot, "reserve", f"{key}?category={category}")
+        return status, json.loads(payload)
+
+    key = str(uuid.uuid4())
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        replies = [pool.submit(reserve, slot, key) for slot in (blue, green)]
+        first, second = [reply.result(timeout=15) for reply in replies]
+    assert first[0] == second[0] == 200
+    assert first[1]["id"] == second[1]["id"] and first[1]["owner"] != second[1]["owner"]
+    owner = blue if first[1]["owner"] else green
+    opposite = green if owner == blue else blue
+    assert post(opposite, "complete", first[1]["id"])[0] == 200
+    status, pending = reserve(blue, str(uuid.uuid4()))
+    assert status == 200
+    assert post(green, "refund", pending["id"])[0] == 200
+    assert post(blue, "refund", pending["id"])[0] == 200
+
+    # A synthetic later-time bucket exercises the shared credit cap without an activation or provider path.
+    run(*mysql, input="""
+        SET @member = (SELECT no FROM MEMBER WHERE email='member@example.test');
+        INSERT INTO CREDIT_GRANT(member_no,source,policy_version,reference_id,issued_amount,remaining,
+            issued_at_epoch,expires_at_epoch,daily_limited)
+        VALUES(@member,'ONBOARDING_FREE','fixture','slot-fixture',5,5,UNIX_TIMESTAMP(),UNIX_TIMESTAMP()+3600,TRUE);
+        SET @grant = LAST_INSERT_ID();
+        UPDATE CREDIT_ACCOUNT SET balance=balance+5 WHERE member_no=@member;
+        INSERT INTO CREDIT_LEDGER(member_no,reference_id,kind,delta,balance_after,created_at_epoch,credit_grant_id)
+            SELECT member_no,'slot-fixture','GRANT',5,balance,UNIX_TIMESTAMP(),@grant
+            FROM CREDIT_ACCOUNT WHERE member_no=@member;
+        """)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        calls = [pool.submit(reserve, slot, str(uuid.uuid4()), "ONBOARDING_FREE") for slot in (blue, green) * 2]
+        outcomes = [call.result(timeout=15) for call in calls]
+    assert sorted(status for status, _ in outcomes) == [200, 200, 200, 409]
+    unpaid = [payload for status, payload in outcomes if status == 409][0]
+    assert unpaid["credits"]["freeUsedToday"] == 3 and unpaid["credits"]["onboardingFreeBalance"] == 2
+    grant_id = run(*mysql, input="""
+        UPDATE CREDIT_GRANT SET issued_at_epoch=UNIX_TIMESTAMP()-7200, expires_at_epoch=UNIX_TIMESTAMP()-3600
+            WHERE reference_id='slot-fixture';
+        SELECT id FROM CREDIT_GRANT WHERE reference_id='slot-fixture';
+        """, capture_output=True).strip()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        calls = [pool.submit(post, slot, "expire", grant_id) for slot in (blue, green)]
+        assert all(call.result(timeout=15)[0] == 200 for call in calls)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        calls = [pool.submit(post, slot, "refund", payload["id"])
+                 for (status, payload), slot in zip(outcomes, (blue, green) * 2) if status == 200]
+        assert all(call.result(timeout=15)[0] == 200 for call in calls)
+    assert run(*mysql, input=f"""
+        SELECT remaining,(SELECT SUM(used) FROM CREDIT_DAILY_USAGE u WHERE u.member_no=g.member_no),
+            (SELECT SUM(delta) FROM CREDIT_LEDGER l WHERE l.credit_grant_id=g.id AND l.kind='EXPIRE')
+        FROM CREDIT_GRANT g WHERE id={int(grant_id)};
+        """, capture_output=True).strip() == "0\t0\t-5"
+    print("PASS: separate JVMs share idempotency, reservation completion/refund, free quota, and expiry")
+
 
 
 def naver_checks(blue, green, origin, codes, exchanges, mysql):
@@ -471,7 +535,9 @@ def schema_checks(mysql, limited):
 def check_readiness(blue, green, mysql):
     browser = urllib.request.build_opener()
     for slot in (blue, green):
-        assert request(browser, slot, "/api/health/ready")[0] == 200
+        status, _, data = request(browser, slot, "/api/health/ready")
+        assert status == 200
+        assert json.loads(data)["creditContract"] == "auth-next-05:v22:Asia/Seoul:10:1209600:3:10"
     change = "ALTER TABLE SAKEZUKI_OAUTH_REQUEST ALTER INDEX SAKEZUKI_OAUTH_EXPIRY"
     run(*mysql, input=change + " INVISIBLE;")
     try:
@@ -556,14 +622,21 @@ def main():
                 FROM MEMBER m JOIN CREDIT_ACCOUNT c ON c.member_no=m.no WHERE m.no=98001;
                 """
             before = run(*mysql, input=snapshot, capture_output=True)
+            pre_v22 = start_backend(jar, slots[0], {**env, "SPRING_FLYWAY_TARGET": "21"},
+                                    temp / "bootstrap-v21.log", shared=False)
+            cleanup.callback(stop, pre_v22)
+            until_ready(slots[0], pre_v22, expected=503)
+            stop(pre_v22)
             bootstrap = start_backend(jar, slots[0], env, temp / "bootstrap.log", shared=False)
             cleanup.callback(stop, bootstrap)
             until_ready(slots[0], bootstrap)
             stop(bootstrap)
             assert run(*mysql, input=snapshot, capture_output=True) == before
-            assert run(*mysql, input="SELECT success FROM flyway_schema_history WHERE version='21';",
+            assert run(*mysql, input="SELECT success FROM flyway_schema_history WHERE version='22';",
                        capture_output=True).strip() == "1"
-            print("PASS: V20 readiness rejects the missing onboarding schema; V21 preserves credentials, links and credit/history")
+            assert run(*mysql, input="SELECT CONCAT(source,':',remaining,':',daily_limited) FROM CREDIT_GRANT WHERE member_no=98001;",
+                       capture_output=True).strip() == "LEGACY:10:0"
+            print("PASS: V20/V21 readiness rejected; V22 preserves credentials, links, legacy credit and history")
             check_or_apply(mysql)
             check_or_apply(mysql)
             processes = []
@@ -578,7 +651,8 @@ def main():
                 until_ready(slot, process)
                 processes.append(process)
             check_readiness(*slots, mysql)
-            auth_checks(*slots, codes, exchanges, issuer)
+            authorization = auth_checks(*slots, codes, exchanges, issuer)
+            credit_checks(*slots, mysql, authorization)
             stop(processes[1])
             closed_env = {**env, "AUTH_SIGNUP_MODE": "SOCIAL_PREVIEW"}
             closed = start_backend(jar, slots[1], closed_env, temp / "backend-closed.log", shared=True)

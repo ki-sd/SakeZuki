@@ -11,6 +11,7 @@ import java.util.Map;
 @RestController @RequiredArgsConstructor
 public class HealthController {
     private final JdbcTemplate database;
+    private final com.sakezuki.backend.credit.CreditProperties credits;
     private final ObjectProvider<SharedSchema> sharedSchema;
     private final com.sakezuki.backend.auth.SignupPolicy signupPolicy;
     private final com.sakezuki.backend.security.oauth.NaverOAuth naver;
@@ -32,11 +33,19 @@ public class HealthController {
                     )
                     """, Integer.class);
             if (!Integer.valueOf(3).equals(identityColumns)) throw new IllegalStateException("Member identity schema is incompatible");
-            database.queryForList("SELECT stage,version,experience_id,example_version,completed_epoch FROM MEMBER_ONBOARDING LIMIT 0");
+            database.queryForList("SELECT stage,version,experience_id,example_version,completed_epoch,onboarding_completed_epoch,completion_attempt_id,completion_progress_version FROM MEMBER_ONBOARDING LIMIT 0");
+            database.queryForList("SELECT source,expires_at_epoch,remaining,daily_limited FROM CREDIT_GRANT LIMIT 0");
+            database.queryForList("SELECT service_date,daily_limit,used FROM CREDIT_DAILY_USAGE LIMIT 0");
+            database.queryForList("SELECT baseline_balance,baseline_ledger_id FROM CREDIT_RECONCILIATION LIMIT 0");
+            database.queryForList("SELECT credit_grant_id,credit_service_date,debit_category,debit_cost FROM RECOMMEND_REQUEST LIMIT 0");
+            database.queryForList("SELECT credit_grant_id,credit_service_date FROM CREDIT_LEDGER LIMIT 0");
+            String creditContract = "auth-next-05:v22:" + com.sakezuki.backend.credit.CreditTransactions.SERVICE_ZONE
+                    + ":" + credits.getOnboardingGrant() + ":" + credits.getOnboardingValidity().getSeconds()
+                    + ":" + credits.getOnboardingDailyLimit() + ":" + credits.getInitialGrant();
             return ResponseEntity.ok().header("Cache-Control", "no-store").body(Map.of("status", "UP", "signupPolicy", signupPolicy.contract(),
                     "oauthProviderContract", "auth-next-03:" + naver.contract(),
                     "memberIdentityContract", "auth-next-03a:v20",
-                    "onboardingContract", "auth-next-04:v21:" + examples.contract()));
+                    "onboardingContract", "auth-next-04:v21:" + examples.contract(), "creditContract", creditContract));
         } catch (RuntimeException error) {
             return ResponseEntity.status(503).header("Cache-Control", "no-store").body(Map.of("status", "DOWN"));
         }

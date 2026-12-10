@@ -1,5 +1,6 @@
 import axios from "axios";
 import api from "./axios";
+import type { CreditApproval, CreditSummary } from "./account";
 import { captureSession, requireSession } from "./auth";
 import { FoodRecommendRequest, FoodRecommendResponse, SakeRecommendRequest, SakeRecommendResponse } from "@/types/recommend";
 
@@ -16,7 +17,13 @@ export async function hasPendingRecommendation(kind: string, input: FoodRecommen
     requireSession(session);
     return sessionStorage.getItem(slot) !== null;
 }
-function paid<T>(kind: string, input: FoodRecommendRequest | SakeRecommendRequest): Promise<T> {
+export function changedCreditApproval(error: unknown): { message: string; credits: CreditSummary } | null {
+    if (!axios.isAxiosError(error) || error.response?.status !== 409) return null;
+    const data = error.response.data;
+    return data?.code === "CREDIT_APPROVAL_CHANGED" && data.credits ? data : null;
+}
+
+function paid<T>(kind: string, input: FoodRecommendRequest | SakeRecommendRequest, approval?: CreditApproval): Promise<T> {
     const session = captureSession();
     const member = session.memberNo ?? undefined;
     const identity = session.generation + ":" + member + ":" + kind + ":" + JSON.stringify(input);
@@ -26,10 +33,18 @@ function paid<T>(kind: string, input: FoodRecommendRequest | SakeRecommendReques
         // 비동기 해시 계산 전에 in-flight 요청을 등록해 빠른 캐시 응답에서도 더블클릭을 합친다.
         const slot = await storageSlot(kind, input, member);
         requireSession(session);
-        const key = sessionStorage.getItem(slot) ?? crypto.randomUUID();
-        sessionStorage.setItem(slot, key);
+        const stored = sessionStorage.getItem(slot);
+        const receipt: { key: string; approval?: CreditApproval } = stored
+            ? stored.startsWith("{") ? JSON.parse(stored) : { key: stored }
+            : { key: crypto.randomUUID(), approval };
+        sessionStorage.setItem(slot, receipt.approval ? JSON.stringify(receipt) : receipt.key);
         try {
-            const response = await api.post<T>("/recommend/" + kind, input, { timeout: 120000, headers: { "Idempotency-Key": key } });
+            const headers: Record<string, string> = { "Idempotency-Key": receipt.key };
+            if (receipt.approval) {
+                headers["X-Credit-Category"] = receipt.approval.category;
+                headers["X-Credit-Cost"] = String(receipt.approval.cost);
+            }
+            const response = await api.post<T>("/recommend/" + kind, input, { timeout: 120000, headers });
             requireSession(session);
             sessionStorage.removeItem(slot);
             return response.data;
@@ -38,6 +53,7 @@ function paid<T>(kind: string, input: FoodRecommendRequest | SakeRecommendReques
             // 응답 유실·처리 중·서버 오류는 확정 여부가 불명확해 같은 키로 확인한다.
             if (axios.isAxiosError(error) && error.response && [400, 401, 402, 403, 410].includes(error.response.status))
                 sessionStorage.removeItem(slot);
+            if (changedCreditApproval(error)) sessionStorage.removeItem(slot);
             if (axios.isAxiosError(error) && error.response?.status === 409
                 && typeof error.response.data === "string" && error.response.data.startsWith("실패한 요청"))
                 sessionStorage.removeItem(slot);
@@ -47,5 +63,5 @@ function paid<T>(kind: string, input: FoodRecommendRequest | SakeRecommendReques
     pending.set(identity, operation);
     return operation;
 }
-export const recommendSake = (request: SakeRecommendRequest) => paid<SakeRecommendResponse>("sake", request);
-export const recommendFood = (request: FoodRecommendRequest) => paid<FoodRecommendResponse>("food", request);
+export const recommendSake = (request: SakeRecommendRequest, approval?: CreditApproval) => paid<SakeRecommendResponse>("sake", request, approval);
+export const recommendFood = (request: FoodRecommendRequest, approval?: CreditApproval) => paid<FoodRecommendResponse>("food", request, approval);

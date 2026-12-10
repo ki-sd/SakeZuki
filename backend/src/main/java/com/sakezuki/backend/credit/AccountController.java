@@ -14,6 +14,7 @@ import java.util.Map;
 @RequestMapping("/api/user")
 public class AccountController {
     private final CreditMapper credits;
+    private final CreditTransactions transactions;
     private final IdentityMapper identities;
     private final IdentityService verification;
     private final IdentityProperties policy;
@@ -36,15 +37,16 @@ public class AccountController {
     public ResponseEntity<?> account(@AuthenticationPrincipal Jwt jwt) {
         Long member = Long.valueOf(jwt.getSubject());
         var profile = identities.profile(member);
-        Long balance = credits.balance(member);
+        var summary = transactions.summary(member);
         var details = members.getLoginData(member);
         boolean demo = details.getDemoExpiresAtEpoch() != null;
         return privateResult(Map.ofEntries(
                 Map.entry("name", details.getName()),
                 Map.entry("demo", demo),
-                Map.entry("recommendationEnabled", demo || balance != null),
+                Map.entry("recommendationEnabled", demo || summary.accountPresent() && !summary.grantPending()),
+                Map.entry("credits", summary),
                 Map.entry("verified", profile != null && profile.verifiedAtEpoch() != null && profile.adult()),
-                Map.entry("balance", balance == null ? 0 : balance),
+                Map.entry("balance", summary.balance()),
                 Map.entry("verificationAvailable", !demo && verification.available()),
                 Map.entry("termsVersion", policy.getTermsVersion()), Map.entry("privacyVersion", policy.getPrivacyVersion()),
                 Map.entry("termsUrl", policy.getTermsUrl()), Map.entry("privacyUrl", policy.getPrivacyUrl()),

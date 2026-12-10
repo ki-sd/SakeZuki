@@ -134,12 +134,12 @@ test("delayed backend denials never carry protected writes across browser sessio
     await cancelTab.getByRole("button",{ name: "제보 취소",exact: true }).click();
     await paidTab.getByRole("textbox",{ name: "음식",exact: true }).fill(process.env.AUTH_TEST_FOOD!);
     const paidRetry = paidTab.getByRole("button",{ name: "새로 추천받기 (1크레딧)",exact: true });
-    const cached = paidTab.getByText("E2E 당시 추천 이유").first();
+    const confirmDebit = paidTab.getByRole("button", { name: "차감하고 추천받기", exact: true });
     const recommend = paidTab.getByRole("button",{ name: "추천받기",exact: true });
     await recommend.click();
-    await Promise.race([paidRetry.waitFor(),cached.waitFor()]);
-    if (!(await paidRetry.isVisible())) await recommend.click();
-    await expect(paidRetry).toBeVisible();
+    await paidRetry.or(confirmDebit).first().waitFor();
+    if (await paidRetry.isVisible()) await paidRetry.click();
+    await expect(confirmDebit).toBeVisible();
 
     await expect.poll(() => bearers.size).toBe(tabs.length);
     const captured = tabs.map(tab => bearers.get(tab)!);
@@ -167,7 +167,7 @@ test("delayed backend denials never carry protected writes across browser sessio
         return { responseReady };
     }));
     try {
-        for (const [index,button] of ["제보 제출","이미지 업로드","보완 제출","제보 취소 확인","새로 추천받기 (1크레딧)"].entries())
+        for (const [index,button] of ["제보 제출","이미지 업로드","보완 제출","제보 취소 확인","차감하고 추천받기"].entries())
             await tabs[index].getByRole("button",{ name: button,exact: true }).click();
         await Promise.all(denials.map(denial => denial.responseReady));
         const logout = page.waitForResponse(response => response.url().endsWith("/api/auth/logout") && response.request().method()==="POST");
