@@ -59,8 +59,8 @@ class AuthServiceTests {
 
     @Test void normalLoginUsesBcryptAndIssuesTokens() {
         when(members.getLoginData("member@example.com")).thenReturn(member(passwords.encode("correct")));
-        when(jwt.createAccessToken(any())).thenReturn("jwt");
-        when(refresh.issue(1L)).thenReturn(new RefreshTokenService.Issued(1L, "opaque"));
+        when(jwt.createAccessToken(any(), anyString())).thenReturn("jwt");
+        when(refresh.issue(1L)).thenReturn(new RefreshTokenService.Issued(1L, "opaque", "test-family"));
         var result = service().login(credentials("correct"));
         assertEquals("jwt", result.getAccessToken()); assertEquals("opaque", result.getRefreshToken());
         assertEquals(900L, result.getExpiresIn());
@@ -84,7 +84,9 @@ class AuthServiceTests {
         when(members.getLoginData("member@example.com")).thenReturn(member);
         when(members.getLoginData(1L)).thenReturn(member);
         assertThrows(org.springframework.security.core.AuthenticationException.class, () -> service().login(credentials("correct")));
-        assertThrows(DisabledException.class, () -> service().socialLogin(1L));
+        when(members.lockStatus(1L)).thenReturn("ACTIVE");
+        when(members.hasSocialConnection(1L, 2L)).thenReturn(true);
+        assertThrows(DisabledException.class, () -> service().socialLogin(1L, 2L));
     }
 
     @Test void socialSignupCreatesMemberAndDefaultAuthorityThroughExistingService() {
@@ -94,7 +96,7 @@ class AuthServiceTests {
             return 1L;
         });
         when(members.getLoginData(1L)).thenReturn(saved);
-        when(refresh.issue(1L)).thenReturn(new RefreshTokenService.Issued(1L, "opaque"));
+        when(refresh.issue(1L)).thenReturn(new RefreshTokenService.Issued(1L, "opaque", "test-family"));
         var dto = signup(); dto.setPhone("010-1234-5678");
         assertNotNull(service().socialSignup(new SocialSignupDTO("GOOGLE", "sub", "member@example.com", "이름"), dto));
         verify(members).createSocialMember(argThat(m -> m.getPassword() == null && "01012345678".equals(m.getPhone())),

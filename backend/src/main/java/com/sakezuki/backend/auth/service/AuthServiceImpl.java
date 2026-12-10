@@ -107,7 +107,7 @@ public class AuthServiceImpl implements AuthService {
         member.setDemoExpiresAtEpoch(expires);
         mService.createMember(member);
         var details = userDetailsService.loadUserByMemberNo(member.getNo());
-        return response(details, refreshTokens.issue(member.getNo(), expires).rawToken());
+        return response(details, refreshTokens.issue(member.getNo(), expires));
     }
 
     private MemberVO registration(String email, SocialSignupRequestDTO dto) {
@@ -144,20 +144,24 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
-    public LoginResponseDTO socialLogin(Long memberNo) {
+    @Transactional
+    public LoginResponseDTO socialLogin(Long memberNo, Long connectionNo) {
+        if (connectionNo == null || !"ACTIVE".equals(mService.lockStatus(memberNo))
+                || !mService.hasSocialConnection(memberNo, connectionNo))
+            throw new org.springframework.security.authentication.BadCredentialsException("소셜 로그인 정보를 다시 확인해 주세요.");
         CustomUserDetails userDetails=userDetailsService.loadUserByMemberNo(memberNo);
 
         return issue(userDetails);
     }
 
     private LoginResponseDTO issue(CustomUserDetails user) {
-        return response(user, refreshTokens.issue(user.getMemberNo()).rawToken());
+        return response(user, refreshTokens.issue(user.getMemberNo()));
     }
 
-    private LoginResponseDTO response(CustomUserDetails user, String refresh) {
-        LoginResponseDTO result = new LoginResponseDTO(jwtTokenProvider.createAccessToken(user),
+    private LoginResponseDTO response(CustomUserDetails user, RefreshTokenService.Issued refresh) {
+        LoginResponseDTO result = new LoginResponseDTO(jwtTokenProvider.createAccessToken(user, refresh.familyId()),
                 jwtProperties.getAccessTokenExpiration().getSeconds());
-        result.setRefreshToken(refresh);
+        result.setRefreshToken(refresh.rawToken());
         return result;
     }
 
@@ -167,7 +171,7 @@ public class AuthServiceImpl implements AuthService {
         var member = mService.getLoginData(issued.memberNo());
         if (member != null && member.getDemoExpiresAtEpoch() != null && !auth.allowsDemo(member.getDemoExpiresAtEpoch()))
             throw new InvalidRefreshTokenException();
-        return response(userDetailsService.loadUserByMemberNo(issued.memberNo()), issued.rawToken());
+        return response(userDetailsService.loadUserByMemberNo(issued.memberNo()), issued);
     }
 
     @Override

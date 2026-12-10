@@ -1,6 +1,7 @@
 package com.sakezuki.backend.config;
 
 import com.sakezuki.backend.auth.AuthProperties;
+import com.sakezuki.backend.auth.account.AccountOAuth;
 import com.sakezuki.backend.security.oauth.CustomOidcUserService;
 import com.sakezuki.backend.security.oauth.DiscardOAuthAuthorizedClients;
 import com.sakezuki.backend.security.oauth.NaverOAuth;
@@ -57,9 +58,6 @@ public class SecurityConfig {
     public SecurityFilterChain oauthChain(HttpSecurity http, CustomOidcUserService users,
                                           OAuth2LoginSuccessHandler success, AuthProperties properties,
                                           ObjectProvider<SharedOAuthRequests> sharedRequests) throws Exception {
-        var naverTokens = NaverOAuth.tokenClient();
-        var googleTokens = new RestClientAuthorizationCodeTokenResponseClient();
-        var naverUsers = NaverOAuth.userService();
         http.securityMatcher("/oauth2/**", "/login/oauth2/**")
                 .securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
@@ -71,23 +69,50 @@ public class SecurityConfig {
                     var requests = new ProviderBoundOAuthRequests(shared != null ? shared
                             : new HttpSessionOAuth2AuthorizationRequestRepository());
                     oauth.authorizationEndpoint(authorization -> authorization.authorizationRequestRepository(requests));
-                    oauth.authorizedClientRepository(new DiscardOAuthAuthorizedClients())
-                            .tokenEndpoint(endpoint -> endpoint.accessTokenResponseClient(request ->
-                                    NaverOAuth.REGISTRATION_ID.equals(request.getClientRegistration().getRegistrationId())
-                                            ? naverTokens.getTokenResponse(request) : googleTokens.getTokenResponse(request)))
-                            .userInfoEndpoint(info -> info.oidcUserService(users).userService(request -> {
-                                if (!NaverOAuth.REGISTRATION_ID.equals(request.getClientRegistration().getRegistrationId()))
-                                    throw new OAuth2AuthenticationException("invalid_provider");
-                                return naverUsers.loadUser(request);
-                            }))
-                            .successHandler(success)
-                            .failureHandler((request, response, error) -> {
-                                var session = request.getSession(false);
-                                if (session != null) session.invalidate();
-                                response.sendRedirect(properties.getFrontendUrl() + "/login?error=oauth");
-                            });
+                    configureProviders(oauth, users);
+                    oauth.successHandler(success).failureHandler((request, response, error) -> {
+                        var session = request.getSession(false);
+                        if (session != null) session.invalidate();
+                        response.sendRedirect(properties.getFrontendUrl() + "/login?error=oauth");
+                    });
                 });
         return http.build();
+    }
+
+    @Bean
+    @Order(0)
+    SecurityFilterChain accountCallback(HttpSecurity http, CustomOidcUserService users, AccountOAuth accountOAuth)
+            throws Exception {
+        http.securityMatcher(AccountOAuth.CALLBACK + "/*")
+                .securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .requestCache(cache -> cache.requestCache(new NullRequestCache()))
+                .authorizeHttpRequests(auth -> auth.requestMatchers(org.springframework.http.HttpMethod.GET,
+                        AccountOAuth.CALLBACK + "/*").permitAll().anyRequest().denyAll())
+                .oauth2Login(oauth -> {
+                    oauth.authorizationEndpoint(endpoint -> endpoint.authorizationRequestRepository(accountOAuth))
+                            .redirectionEndpoint(endpoint -> endpoint.baseUri(AccountOAuth.CALLBACK + "/*"))
+                            .successHandler(accountOAuth::success).failureHandler(accountOAuth::failure);
+                    configureProviders(oauth, users);
+                });
+        return http.build();
+    }
+
+    private static void configureProviders(
+            org.springframework.security.config.annotation.web.configurers.oauth2.client.OAuth2LoginConfigurer<HttpSecurity> oauth,
+            CustomOidcUserService users) {
+        var naverTokens = NaverOAuth.tokenClient();
+        var googleTokens = new RestClientAuthorizationCodeTokenResponseClient();
+        var naverUsers = NaverOAuth.userService();
+        oauth.authorizedClientRepository(new DiscardOAuthAuthorizedClients())
+                .tokenEndpoint(endpoint -> endpoint.accessTokenResponseClient(request ->
+                        NaverOAuth.REGISTRATION_ID.equals(request.getClientRegistration().getRegistrationId())
+                                ? naverTokens.getTokenResponse(request) : googleTokens.getTokenResponse(request)))
+                .userInfoEndpoint(info -> info.oidcUserService(users).userService(request -> {
+                    if (!NaverOAuth.REGISTRATION_ID.equals(request.getClientRegistration().getRegistrationId()))
+                        throw new OAuth2AuthenticationException("invalid_provider");
+                    return naverUsers.loadUser(request);
+                }));
     }
 
     @Bean
@@ -107,6 +132,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/examples/recommendations", "/api/examples/recommendations/*").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/images/sakes/*/*").permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, AccountOAuth.BASE + "/oauth/start/*").permitAll()
+                        .requestMatchers(AccountOAuth.BASE, AccountOAuth.BASE + "/**").hasAnyRole("USER", "ADMIN")
                         .requestMatchers("/api/auth/**", "/api/sake/**", "/api/health/ready", "/error").permitAll()
                         .requestMatchers("/api/recommend/**").hasAnyRole("USER", "ADMIN")
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")

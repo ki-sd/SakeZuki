@@ -21,7 +21,15 @@ public class RefreshTokenService {
     private final RefreshTokenMapper mapper;
     private final AuthProperties properties;
     private final SecureRandom random = new SecureRandom();
-    public record Issued(Long memberNo, String rawToken) {}
+    public record Issued(Long memberNo, String rawToken, String familyId) {}
+
+    public RefreshTokenMapper.Family currentFamily(String raw) {
+        if (raw == null || !raw.matches("[A-Za-z0-9_-]{43}")) return null;
+        var token = mapper.findToken(hash(raw));
+        if (token == null || token.used()) return null;
+        var family = mapper.findFamily(token.familyId());
+        return family != null && !family.revoked() && family.expiresAt() > Instant.now().getEpochSecond() ? family : null;
+    }
 
     @Transactional
     public Issued issue(Long memberNo) {
@@ -75,7 +83,7 @@ public class RefreshTokenService {
         random.nextBytes(bytes);
         String raw = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         mapper.insertToken(hash(raw), family);
-        return new Issued(memberNo, raw);
+        return new Issued(memberNo, raw, family);
     }
 
     static String hash(String raw) {

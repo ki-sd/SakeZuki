@@ -51,16 +51,16 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
         session.setMaxInactiveInterval((int) properties.getSocialExpiration().getSeconds());
         Instant expiry = Instant.now().plus(properties.getSocialExpiration());
         if(socialAccount==null){
-            session.setAttribute(SocialLoginState.KEY, new SocialLoginState(identity, null, expiry));
+            session.setAttribute(SocialLoginState.KEY, new SocialLoginState(identity, null, null, expiry));
 
             response.sendRedirect(properties.getFrontendUrl()+"/signup/social");
             return;
         }
-        session.setAttribute(SocialLoginState.KEY, new SocialLoginState(null, socialAccount.getMemberNo(), expiry));
+        session.setAttribute(SocialLoginState.KEY, new SocialLoginState(null, socialAccount.getMemberNo(), socialAccount.getNo(), expiry));
         response.sendRedirect(properties.getFrontendUrl()+"/oauth/callback");
     }
 
-    private static SocialSignupDTO authenticatedIdentity(Authentication authentication) {
+    public static SocialSignupDTO authenticatedIdentity(Authentication authentication) {
         if (!(authentication instanceof OAuth2AuthenticationToken token) || !token.isAuthenticated()) return null;
         OAuth2User principal = token.getPrincipal();
         if ("google".equals(token.getAuthorizedClientRegistrationId()) && principal instanceof OidcUser oidc

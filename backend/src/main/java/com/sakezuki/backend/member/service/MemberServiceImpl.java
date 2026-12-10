@@ -37,6 +37,14 @@ public class MemberServiceImpl implements MemberService{
     }
 
     @Override
+    public String lockStatus(Long member) { return mMapper.lockStatus(member); }
+
+    @Override
+    public boolean hasSocialConnection(Long member, Long connection) {
+        return mMapper.hasSocialConnection(member, connection);
+    }
+
+    @Override
     public SocialAccountVO findSocialAccount(String provider, String providerUserId) {
         return mMapper.findSocialAccount(provider,providerUserId);
     }

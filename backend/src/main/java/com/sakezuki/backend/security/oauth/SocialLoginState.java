@@ -8,7 +8,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.io.Serializable;
 import java.time.Instant;
 
-public record SocialLoginState(SocialSignupDTO signup, Long memberNo, Instant expiresAt) implements Serializable {
+public record SocialLoginState(SocialSignupDTO signup, Long memberNo, Long connectionNo, Instant expiresAt) implements Serializable {
     @Serial
     private static final long serialVersionUID = 0L;
 

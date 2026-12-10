@@ -99,6 +99,7 @@ def oidc(server_root):
     exchanges = []
     naver_codes = {}
     naver_profiles = {}
+    google_profiles = {}
     naver_requests = []
     verification = {"calls": [], "received": threading.Event(), "respond": threading.Event()}
 
@@ -141,7 +142,8 @@ def oidc(server_root):
                 else:
                     self.send_json({"resultcode": "00", "response": profile})
             elif self.path == "/userinfo":
-                self.send_json(claims("unused"))
+                token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+                self.send_json(google_profiles.get(token, claims("unused")))
             else:
                 self.send_json({}, 404)
 
@@ -192,11 +194,22 @@ def oidc(server_root):
             if self.path != "/token" or code not in codes:
                 self.send_json({"error": "invalid_grant"}, 400)
                 return
+            fixture = codes.pop(code)
+            token = "fixture-access-token"
+            if isinstance(fixture, dict):
+                if "challenge" in fixture:
+                    assert b64(hashlib.sha256(data["code_verifier"][0].encode()).digest()) == fixture["challenge"]
+                    assert data["redirect_uri"] == [fixture["redirect"]]
+                profile = claims(fixture["nonce"]) | fixture["claims"]
+                token += "-" + code
+                google_profiles[token] = profile
+            else:
+                profile = claims(fixture)
             content = (b64(b'{"typ":"JWT","alg":"RS256","kid":"fixture"}') + "." +
-                       b64(json.dumps(claims(codes.pop(code))).encode()))
+                       b64(json.dumps(profile).encode()))
             signature = subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(key)],
                                        input=content.encode(), capture_output=True, check=True).stdout
-            self.send_json({"access_token": "fixture-access-token", "token_type": "Bearer",
+            self.send_json({"access_token": token, "token_type": "Bearer",
                             "expires_in": 300, "scope": "openid profile email",
                             "id_token": content + "." + b64(signature)})
 
@@ -663,6 +676,136 @@ def verification_checks(blue, green, mysql, secret, fixture):
     print("PASS: cross-JVM Turnstile ownership, replay, HTTP retry key, lock-free provider, rollback, expiry, shared limits and credit")
 
 
+def account_security_checks(blue, green, mysql, issuer, codes, naver_codes):
+    prefix = "/api/auth/account-security"
+    jar = http.cookiejar.CookieJar()
+    browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), Redirects())
+    auth = {}
+    credentials = {"email": "member@example.test", "password": "FixturePassword123!"}
+
+    def sql(statement):
+        return run(*mysql, input=statement, capture_output=True).strip()
+
+    def call(slot, path, value=None, expected=200, method=None, owner=browser):
+        headers = dict(auth)
+        data = None
+        if value is not None or method == "DELETE":
+            status, _, body = request(owner, slot, "/api/auth/csrf")
+            assert status == 200
+            csrf = json.loads(body)
+            headers.update({csrf["headerName"]: csrf["token"], "Content-Type": "application/json"})
+            data = json.dumps(value).encode() if value is not None else None
+        result, received, body = request(owner, slot, path, data=data, headers=headers, method=method)
+        assert result == expected, (path, expected, result, body.decode())
+        return json.loads(body) if result == 200 and body else received
+
+    def refresh(slot):
+        tokens = call(slot, "/api/auth/refresh", {})
+        auth["Authorization"] = "Bearer " + tokens["accessToken"]
+
+    def make(slot, operation, provider):
+        return call(slot, prefix + "/intents", {"operation": operation, "provider": provider})["id"]
+
+    def proof(slot, intent, password=credentials["password"], expected=200):
+        return call(slot, prefix + f"/intents/{intent}/password", {"password": password}, expected=expected)
+
+    def confirm(slot, intent, expected=200):
+        return call(slot, prefix + f"/intents/{intent}/confirm", {"consent": True}, expected=expected)
+
+    def start(intent, provider, reauth=False):
+        dispatch = call(blue, prefix + f"/intents/{intent}/oauth", {"reauth": reauth, "provider": provider})["path"]
+        nav = call(green, dispatch, expected=302)
+        assert nav["Location"].startswith(issuer + ("/authorize?" if provider == "GOOGLE" else "/naver/authorize?"))
+        return {key: values[0] for key, values in urllib.parse.parse_qs(
+            urllib.parse.urlsplit(nav["Location"]).query).items()}
+
+    def google(query, subject, *, fresh=None):
+        claims = {"sub": subject}
+        if fresh is not None:
+            claims["auth_time"] = int(time.time()) if fresh else int(time.time()) - 600
+        code = str(uuid.uuid4())
+        parsed = urllib.parse.urlsplit(query["redirect_uri"])
+        fixture = {"nonce": query["nonce"], "claims": claims}
+        if "code_challenge" in query:
+            fixture.update(challenge=query["code_challenge"], redirect=query["redirect_uri"])
+        codes[code] = fixture
+        return parsed.path + "?" + urllib.parse.urlencode({"state": query["state"], "code": code})
+
+    def account_stage(slot, intent):
+        return next(i["stage"] for i in call(slot, prefix)["intents"] if i["id"] == intent)
+
+    login = call(blue, "/api/auth/login", credentials)
+    auth["Authorization"] = "Bearer " + login["accessToken"]
+    member = call(green, "/api/user/me")["memberNo"]
+    snapshot = f"""SELECT balance,
+                     (SELECT COUNT(*) FROM CREDIT_GRANT WHERE member_no={member}),
+                     (SELECT COUNT(*) FROM CREDIT_LEDGER WHERE member_no={member}),
+                     (SELECT COUNT(*) FROM CREDIT_DAILY_USAGE WHERE member_no={member}),
+                     (SELECT COUNT(*) FROM CREDIT_RECONCILIATION WHERE member_no={member})
+                 FROM CREDIT_ACCOUNT WHERE member_no={member}"""
+    original = sql(snapshot)
+    assert call(blue, prefix)["password"]
+    call(blue, prefix, expected=401, owner=urllib.request.build_opener(Redirects()))
+
+    link = make(blue, "LINK", "GOOGLE")
+    proof(blue, link, "wrong-password", expected=403)
+    assert proof(green, link)["stage"] == "PROVED"
+    refresh(blue)
+    query = start(link, "GOOGLE")
+    assert query["code_challenge_method"] == "S256"
+    assert account_stage(blue, link) == "LINK_OAUTH"
+    confirm(green, link, expected=409)
+    callback = google(query, "linked-account-fixture")
+    assert call(blue, callback, expected=302, owner=urllib.request.build_opener(Redirects()))["Location"].endswith(
+        "?security=oauth-error#login-security")
+    call(green, callback.replace("/callback/google", "/callback/naver"), expected=302)
+    refresh(green)
+    assert call(blue, callback, expected=302)["Location"].endswith("/account#login-security")
+    assert account_stage(green, link) == "CONFIRM"
+    assert sql("SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE provider_user_id='linked-account-fixture'") == "0"
+    assert confirm(green, link)["stage"] == "DONE"
+    assert confirm(blue, link)["stage"] == "DONE"
+    call(blue, callback, expected=302)
+    assert sql("SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE provider_user_id='linked-account-fixture'") == "1"
+
+    naver = make(green, "LINK", "NAVER")
+    call(blue, prefix + f"/intents/{naver}/oauth", {"reauth": True, "provider": "NAVER"}, expected=403)
+    query = start(naver, "GOOGLE", reauth=True)
+    assert query["max_age"] == "0"
+    call(blue, google(query, "linked-account-fixture", fresh=False), expected=302)
+    assert account_stage(green, naver) == "REAUTH_REQUIRED"
+    query = start(naver, "GOOGLE", reauth=True)
+    call(green, google(query, "different-linked-account", fresh=True), expected=302)
+    assert account_stage(blue, naver) == "REAUTH_REQUIRED"
+    query = start(naver, "GOOGLE", reauth=True)
+    call(green, google(query, "linked-account-fixture", fresh=True), expected=302)
+    assert account_stage(blue, naver) == "PROVED"
+    nav = start(naver, "NAVER")
+    code = str(uuid.uuid4())
+    naver_codes[code] = (nav["state"], {"id": "account-link-naver", "email": credentials["email"]})
+    callback = prefix + "/oauth/callback/naver?" + urllib.parse.urlencode({"state": nav["state"], "code": code})
+    assert call(blue, callback, expected=302)["Location"].endswith("/account#login-security")
+    assert confirm(green, naver)["stage"] == "DONE"
+    assert sql(f"SELECT email FROM MEMBER WHERE no={member}") == credentials["email"]
+
+    # The old social login callback may arrive before unlink. Its pending token exchange must still fail after unlink.
+    ordinary_browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), Redirects())
+    status, location, _ = request(ordinary_browser, blue, "/oauth2/authorization/google")
+    assert status == 302
+    ordinary = {key: values[0] for key, values in urllib.parse.parse_qs(
+        urllib.parse.urlsplit(location["Location"]).query).items()}
+    status, location, _ = request(ordinary_browser, green, google(ordinary, "linked-account-fixture"))
+    assert status == 302 and location["Location"].endswith("/oauth/callback")
+    unlink = make(blue, "UNLINK", "GOOGLE")
+    proof(green, unlink)
+    assert confirm(blue, unlink)["stage"] == "DONE"
+    assert confirm(green, unlink)["stage"] == "DONE"
+    call(green, "/api/auth/social/token", {}, expected=401, owner=ordinary_browser)
+    assert sql("SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE provider_user_id='linked-account-fixture'") == "0"
+    assert sql(snapshot) == original
+    print("PASS: account security password and fresh Google proof, separate OAuth and PKCE, refresh, Google/NAVER link, unlink, stale login denial and preserved credits")
+
+
 def check_readiness(blue, green, mysql):
     browser = urllib.request.build_opener()
     for slot in (blue, green):
@@ -764,16 +907,22 @@ def main():
             until_ready(slots[0], pre_v23, expected=503)
             stop(pre_v23)
             assert run(*mysql, input=snapshot, capture_output=True) == before
+            pre_v24 = start_backend(jar, slots[0], {**env, "SPRING_FLYWAY_TARGET": "23"},
+                                    temp / "bootstrap-v23.log", shared=False)
+            cleanup.callback(stop, pre_v24)
+            until_ready(slots[0], pre_v24, expected=503)
+            stop(pre_v24)
+            assert run(*mysql, input=snapshot, capture_output=True) == before
             bootstrap = start_backend(jar, slots[0], env, temp / "bootstrap.log", shared=False)
             cleanup.callback(stop, bootstrap)
             until_ready(slots[0], bootstrap)
             stop(bootstrap)
             assert run(*mysql, input=snapshot, capture_output=True) == before
-            assert run(*mysql, input="SELECT success FROM flyway_schema_history WHERE version='23';",
+            assert run(*mysql, input="SELECT success FROM flyway_schema_history WHERE version='24';",
                        capture_output=True).strip() == "1"
             assert run(*mysql, input="SELECT CONCAT(source,':',remaining,':',daily_limited) FROM CREDIT_GRANT WHERE member_no=98001;",
                        capture_output=True).strip() == "LEGACY:10:0"
-            print("PASS: V20/V21/V22 readiness rejected; V23 preserves credentials, links, legacy credit and history")
+            print("PASS: V20/V21/V22/V23 readiness rejected; V24 preserves credentials, links, legacy credit and history")
             check_or_apply(mysql)
             check_or_apply(mysql)
             processes = []
@@ -804,7 +953,9 @@ def main():
             closed_turnstile = {**naver_env, "AUTH_SIGNUP_MODE": "CLOSED", "TURNSTILE_ENABLED": "true",
                                "TURNSTILE_VERIFICATION_ENABLED": "true", "TURNSTILE_GRANT_ENABLED": "true",
                                "TURNSTILE_SITE_KEY": "isolated-site-key", "TURNSTILE_SECRET": "isolated-siteverify-secret",
-                               "TURNSTILE_HOSTNAMES": "app.example.test", "TURNSTILE_RESPONSE_TIMEOUT": "8s"}
+                               "TURNSTILE_HOSTNAMES": "app.example.test", "TURNSTILE_RESPONSE_TIMEOUT": "8s",
+                               "ACCOUNT_SECURITY_ENABLED": "true", "ACCOUNT_SECURITY_UNLINK_ENABLED": "true",
+                               "ACCOUNT_SECURITY_GOOGLE_REAUTHENTICATION_ENABLED": "true"}
             closed_naver = start_backend(jar, slots[1], closed_turnstile,
                                          temp / "backend-closed-naver.log", shared=True, fixture_classpath=fixture_classpath)
             cleanup.callback(stop, closed_naver)
@@ -817,6 +968,7 @@ def main():
             until_ready(slots[0], second_closed)
             naver_checks(*slots, issuer, naver_codes, naver_requests, mysql)
             verification_checks(*slots, mysql, env["JWT_SECRET"], verification)
+            account_security_checks(*slots, mysql, issuer, codes, naver_codes)
         except Exception:
             for log in temp.glob("*.log"):
                 print(log.name, "\n".join(log.read_text().splitlines()[-30:]), flush=True)

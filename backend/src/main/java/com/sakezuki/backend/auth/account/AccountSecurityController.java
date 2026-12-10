@@ -1,0 +1,87 @@
+package com.sakezuki.backend.auth.account;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping(AccountOAuth.BASE)
+@RequiredArgsConstructor
+class AccountSecurityController {
+    private final AccountSecurity account;
+    private final AccountOAuth oauth;
+    private final AccountSecurityRate limits;
+
+    record Begin(AccountSecurity.Operation operation, AccountSecurity.Provider provider) {}
+    record Password(String password) {
+        @Override public String toString() { return "Password[redacted]"; }
+    }
+    record Flow(boolean reauth, AccountSecurity.Provider provider) {}
+    record Confirmation(boolean consent) {}
+    record Start(String path) {}
+
+    @GetMapping
+    ResponseEntity<?> summary(@AuthenticationPrincipal Jwt jwt, HttpServletRequest request) {
+        var session = caller(jwt, request, AccountSecurityRate.Operation.READ);
+        return body(account.summary(session, oauth.available(AccountSecurity.Provider.GOOGLE),
+                oauth.available(AccountSecurity.Provider.NAVER)));
+    }
+
+    @PostMapping("/intents")
+    ResponseEntity<?> create(@AuthenticationPrincipal Jwt jwt, HttpServletRequest request, @RequestBody Begin begin) {
+        var session = caller(jwt, request, AccountSecurityRate.Operation.CREATE);
+        return body(account.create(session, begin.operation, begin.provider, oauth.available(begin.provider)));
+    }
+
+    @PostMapping("/intents/{id}/password")
+    ResponseEntity<?> password(@AuthenticationPrincipal Jwt jwt, HttpServletRequest request, @PathVariable UUID id,
+                               @RequestBody Password password) {
+        var session = caller(jwt, request, AccountSecurityRate.Operation.PASSWORD);
+        var current = account.credential(session);
+        return body(account.password(session, id, current, account.matches(current, password.password)));
+    }
+
+    @PostMapping("/intents/{id}/oauth")
+    ResponseEntity<?> start(@AuthenticationPrincipal Jwt jwt, HttpServletRequest request, @PathVariable UUID id,
+                            @RequestBody Flow flow) {
+        var session = caller(jwt, request, AccountSecurityRate.Operation.OAUTH_PREPARE);
+        account.prepare(session, id, flow.reauth, flow.provider, oauth.available(flow.provider));
+        return body(new Start(AccountOAuth.BASE + "/oauth/start/" + id));
+    }
+
+    @GetMapping("/oauth/start/{id}")
+    void redirect(@PathVariable UUID id, HttpServletRequest request, HttpServletResponse response) throws IOException {
+        oauth.dispatch(id, request, response);
+    }
+
+    @PostMapping("/intents/{id}/confirm")
+    ResponseEntity<?> confirm(@AuthenticationPrincipal Jwt jwt, HttpServletRequest request, @PathVariable UUID id,
+                              @RequestBody Confirmation confirmation) {
+        var session = caller(jwt, request, AccountSecurityRate.Operation.CHANGE);
+        return body(account.confirm(session, id, confirmation.consent, oauth.available(AccountSecurity.Provider.GOOGLE),
+                oauth.available(AccountSecurity.Provider.NAVER)));
+    }
+
+    @DeleteMapping("/intents/{id}")
+    ResponseEntity<?> cancel(@AuthenticationPrincipal Jwt jwt, HttpServletRequest request, @PathVariable UUID id) {
+        var session = caller(jwt, request, AccountSecurityRate.Operation.CHANGE);
+        return body(account.cancel(session, id));
+    }
+
+    private AccountSecurity.Session caller(Jwt jwt, HttpServletRequest request, AccountSecurityRate.Operation operation) {
+        var session = account.authenticate(jwt, AccountOAuth.cookie(request));
+        limits.check(session.member(), operation);
+        return session;
+    }
+
+    private static ResponseEntity<?> body(Object value) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(value);
+    }
+}

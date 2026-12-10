@@ -15,7 +15,13 @@ public interface MemberMapper {
     public List<MemberAuthorityVO> getAuthorities(@Param("memberNo") Long memberNo);
     public SocialAccountVO findSocialAccount(@Param("provider") String provider, @Param("providerUserId") String providerUserId);
 
+    @org.apache.ibatis.annotations.Select("SELECT status FROM MEMBER WHERE no=#{member} FOR UPDATE")
+    String lockStatus(Long member);
+
     public int insertMember(MemberVO member);
+    @org.apache.ibatis.annotations.Select("SELECT EXISTS(SELECT 1 FROM SOCIAL_ACCOUNT WHERE member_no=#{member} AND no=#{connection})")
+    boolean hasSocialConnection(@Param("member") Long member, @Param("connection") Long connection);
+
     public int insertSocialAccount(SocialAccountVO socialAccount);
     public int insertAuthority(@Param("memberNo") Long memberNo,@Param("authority") String authority);
     public int insertGrade(@Param("memberNo") Long memberNo,@Param("grade") String grade);

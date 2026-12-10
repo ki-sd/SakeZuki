@@ -23,7 +23,7 @@ public class AuthController {
     private final com.sakezuki.backend.identity.IdentityProperties identityPolicy;
     private final com.sakezuki.backend.auth.SignupPolicy signupPolicy;
     private final com.sakezuki.backend.security.oauth.NaverOAuth naver;
-    private static final String REFRESH_COOKIE = "sakezuki_refresh";
+    public static final String REFRESH_COOKIE = "sakezuki_refresh";
 
     @GetMapping("/signup-policy")
     public ResponseEntity<?> signupPolicy() {
@@ -104,9 +104,10 @@ public class AuthController {
 
     @PostMapping("/social/token")
     public ResponseEntity<LoginResponseDTO> socialToken(HttpServletRequest request) {
-        Long member = SocialLoginState.read(request, true).memberNo();
-        if (member == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인 정보가 없습니다.");
-        var result = aService.socialLogin(member);
+        var login = SocialLoginState.read(request, true);
+        if (login.memberNo() == null || login.connectionNo() == null)
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인 정보가 없습니다.");
+        var result = aService.socialLogin(login.memberNo(), login.connectionNo());
         revokePrevious(request);
         return complete(result, request);
     }

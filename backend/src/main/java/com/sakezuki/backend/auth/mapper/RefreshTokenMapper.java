@@ -22,6 +22,9 @@ public interface RefreshTokenMapper {
     @Select("SELECT id, member_no, expires_at_epoch AS expires_at, revoked FROM AUTH_TOKEN_FAMILY WHERE id=#{id} FOR UPDATE")
     Family lockFamily(String id);
 
+    @Select("SELECT id, member_no, expires_at_epoch AS expires_at, revoked FROM AUTH_TOKEN_FAMILY WHERE id=#{id}")
+    Family findFamily(String id);
+
     @Update("UPDATE AUTH_REFRESH_TOKEN SET used=TRUE WHERE token_hash=#{hash}")
     void useToken(String hash);
 

@@ -194,7 +194,10 @@ class Deployment:
         require(isinstance(verification, str)
                 and re.fullmatch(r"auth-next-06:v23:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", verification),
                 "Slot onboarding verification contract is incompatible")
-        return policy, oauth, identity, onboarding, credit, verification
+        account = ready.get("accountSecurityContract")
+        require(isinstance(account, str) and re.fullmatch(r"auth-next-07:v24:(?:(?:true|false):){2}(?:true|false)", account),
+                "Slot account security contract is incompatible")
+        return policy, oauth, identity, onboarding, credit, verification, account
 
     def slot_ready(self, release):
         self.slot_policy(release)
