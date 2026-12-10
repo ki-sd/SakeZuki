@@ -146,8 +146,9 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public LoginResponseDTO socialLogin(Long memberNo, Long connectionNo) {
-        if (connectionNo == null || !"ACTIVE".equals(mService.lockStatus(memberNo))
-                || !mService.hasSocialConnection(memberNo, connectionNo))
+        if (!"ACTIVE".equals(mService.lockStatus(memberNo)))
+            throw new org.springframework.security.authentication.DisabledException("사용할 수 없는 계정입니다.");
+        if (connectionNo == null || !mService.hasSocialConnection(memberNo, connectionNo))
             throw new org.springframework.security.authentication.BadCredentialsException("소셜 로그인 정보를 다시 확인해 주세요.");
         CustomUserDetails userDetails=userDetailsService.loadUserByMemberNo(memberNo);
 

@@ -84,8 +84,7 @@ class AuthServiceTests {
         when(members.getLoginData("member@example.com")).thenReturn(member);
         when(members.getLoginData(1L)).thenReturn(member);
         assertThrows(org.springframework.security.core.AuthenticationException.class, () -> service().login(credentials("correct")));
-        when(members.lockStatus(1L)).thenReturn("ACTIVE");
-        when(members.hasSocialConnection(1L, 2L)).thenReturn(true);
+        when(members.lockStatus(1L)).thenReturn("BLOCKED");
         assertThrows(DisabledException.class, () -> service().socialLogin(1L, 2L));
     }
 

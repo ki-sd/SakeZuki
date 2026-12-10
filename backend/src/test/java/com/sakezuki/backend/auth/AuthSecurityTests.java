@@ -58,6 +58,9 @@ class AuthSecurityTests {
             var p = new JwtProperties(); p.setSecret(Base64.getEncoder().encodeToString(new byte[32]));
             p.setAccessTokenExpiration(Duration.ofMinutes(15)); return p;
         }
+        @Bean com.sakezuki.backend.auth.account.AccountOAuth accountOAuth() {
+            return mock(com.sakezuki.backend.auth.account.AccountOAuth.class);
+        }
         @Bean AuthService authService() { return mock(AuthService.class); }
         @Bean com.sakezuki.backend.identity.IdentityProperties identityPolicy() { return new com.sakezuki.backend.identity.IdentityProperties(); }
         @Bean com.sakezuki.backend.credit.CreditMapper credits() {
