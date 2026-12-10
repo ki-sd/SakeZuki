@@ -177,7 +177,7 @@ def main():
     env.update(AUTH_TEST_DB_PASSWORD=secrets.token_urlsafe(32), AUTH_TEST_DB_USER="auth_it",
                AUTH_TEST_JDBC_URL="jdbc:mysql://127.0.0.1:3308/sakezuki_auth_it?serverTimezone=UTC&characterEncoding=UTF-8")
     env.update(AUTH_TEST_LOGIN_EMAIL=secrets.token_hex(12) + "@example.invalid", AUTH_TEST_LOGIN_PASSWORD=secrets.token_urlsafe(24),
-               AUTH_TEST_BASE_URL="http://localhost:3001", BACKEND_ORIGIN="http://127.0.0.1:8081", AUTH_TEST_DIST_DIR=".next-auth-e2e")
+               AUTH_TEST_BASE_URL="http://localhost:3001", BACKEND_ORIGIN="http://127.0.0.1:8316", AUTH_TEST_DIST_DIR=".next-auth-e2e")
     env.update(AUTH_TEST_SECOND_EMAIL=secrets.token_hex(12) + "@example.invalid", AUTH_TEST_SECOND_PASSWORD=secrets.token_urlsafe(24))
     for role in ("ADMIN", "OTHER_ADMIN"):
         env[f"AUTH_TEST_{role}_EMAIL"] = secrets.token_hex(12) + "@example.invalid"
@@ -238,9 +238,10 @@ def main():
             children.append(process)
             return process
         backend = start(["java", "@" + str(java_args)], ROOT / "backend", "auth-e2e-backend.log")
-        wait_http("http://127.0.0.1:8081/api/sake/list", backend)
+        wait_http("http://127.0.0.1:8316/api/sake/list", backend)
         # The fixture insertion occurs immediately after the HTTP server starts.
-        for _ in range(100):
+        fixture_deadline = time.monotonic() + 60
+        while backend.poll() is None and time.monotonic() < fixture_deadline:
             backend_log = (ROOT / "backend/build/auth-e2e-backend.log").read_text(encoding="utf-8", errors="replace")
             food = re.search(r"AUTH_E2E_FOOD=(.+)", backend_log)
             if "AUTH_E2E_READY" in backend_log and food:
