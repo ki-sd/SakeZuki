@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.*;
 class OnboardingVerificationController {
     private final OnboardingVerification verification;
 
-    record Issue(Long version, boolean renew) {}
+    record Issue(Long version, Boolean renew) {}
     record Token(Long version, String token) {}
     record Complete(Long version, UUID attemptId) {}
 
@@ -35,7 +35,7 @@ class OnboardingVerificationController {
 
     @PostMapping("/verification")
     ResponseEntity<?> issue(@AuthenticationPrincipal Jwt jwt, @RequestBody Issue input) {
-        return response(verification.issue(member(jwt), version(input.version()), input.renew()));
+        return response(verification.issue(member(jwt), version(input.version()), Boolean.TRUE.equals(input.renew())));
     }
 
     @PostMapping("/verification/{id}/submit")
