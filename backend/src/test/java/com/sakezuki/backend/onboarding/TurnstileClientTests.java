@@ -33,12 +33,10 @@ class TurnstileClientTests {
         server.createContext("/", exchange -> {
             try (exchange) {
                 request.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-                if (status.get() == 408) {
-                    try { Thread.sleep(1300); }
-                    catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
-                }
+                if (status.get() == 408) slow();
                 byte[] response = body.get().getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(status.get(), response.length);
+                if (status.get() == 206) slow();
                 exchange.getResponseBody().write(response);
             }
         });
@@ -49,6 +47,11 @@ class TurnstileClientTests {
                 {"success":true,"hostname":"app.example.test","action":"onboarding_grant",
                 "cdata":"%s","challenge_ts":"2026-12-10T07:59:58Z"}
                 """.formatted(ATTEMPT));
+    }
+
+    private static void slow() {
+        try { Thread.sleep(1600); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
     }
 
     private static TurnstileProperties config() {
@@ -112,6 +115,11 @@ class TurnstileClientTests {
         status.set(503);
         assertEquals(HTTP_ERROR, verify());
         status.set(408);
+        assertEquals(TIMEOUT, verify());
+    }
+
+    @Test void responseDeadlineIncludesAnAnnouncedButStalledBody() {
+        status.set(206);
         assertEquals(TIMEOUT, verify());
     }
 
