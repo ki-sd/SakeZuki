@@ -104,9 +104,7 @@ public class AuthController {
 
     @PostMapping("/social/token")
     public ResponseEntity<LoginResponseDTO> socialToken(HttpServletRequest request) {
-        var login = SocialLoginState.read(request, true);
-        if (login.memberNo() == null || login.connectionNo() == null)
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인 정보가 없습니다.");
+        var login = SocialLoginState.consumeLogin(request);
         var result = aService.socialLogin(login.memberNo(), login.connectionNo());
         revokePrevious(request);
         return complete(result, request);

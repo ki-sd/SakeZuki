@@ -43,6 +43,16 @@ class SharedSessionSerializationTests {
             // Identical streams also verify that the previous slot can read the new slot's bytes.
             assertArrayEquals(fixtures.getFirst(), converter.convert(signup, byte[].class));
             assertArrayEquals(fixtures.getLast(), converter.convert(login, byte[].class));
+
+            var request = new org.springframework.mock.web.MockHttpServletRequest();
+            var session = request.getSession();
+            var fresh = new SocialLoginState(null, login.memberNo(), Instant.now().plusSeconds(60));
+            session.setAttribute(SocialLoginState.KEY, fresh);
+            assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> SocialLoginState.consumeLogin(request));
+            session.setAttribute(SocialLoginState.KEY, fresh);
+            session.setAttribute(SocialLoginState.CONNECTION_KEY, converter.convert(converter.convert(2L, byte[].class), Object.class));
+            assertEquals(new SocialLoginState.Login(42L, 2L), SocialLoginState.consumeLogin(request));
+            assertNull(session.getAttribute(SocialLoginState.CONNECTION_KEY));
         }
     }
 

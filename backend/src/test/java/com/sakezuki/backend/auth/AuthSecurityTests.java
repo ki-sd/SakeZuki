@@ -181,7 +181,8 @@ class AuthSecurityTests {
         var tokens = new LoginResponseDTO(jwt("ROLE_USER"), 900L); tokens.setRefreshToken("a".repeat(43));
         when(service.socialLogin(1L, 2L)).thenReturn(tokens);
         var session = csrfSession();
-        session.setAttribute(SocialLoginState.KEY, new SocialLoginState(null, 1L, 2L, Instant.now().plusSeconds(60)));
+        session.setAttribute(SocialLoginState.KEY, new SocialLoginState(null, 1L, Instant.now().plusSeconds(60)));
+        session.setAttribute(SocialLoginState.CONNECTION_KEY, 2L);
         mvc.perform(post("/api/auth/social/token").session(session).header("X-CSRF-TOKEN", csrf(session)))
                 .andExpect(status().isOk());
         verify(service, times(1)).socialLogin(1L, 2L);
@@ -203,9 +204,9 @@ class AuthSecurityTests {
         var request = new MockHttpServletRequest();
         assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> SocialLoginState.read(request, true));
         assertNull(request.getSession(false));
-        request.getSession().setAttribute(SocialLoginState.KEY, new SocialLoginState(null, 1L, 2L, Instant.now().minusSeconds(1)));
+        request.getSession().setAttribute(SocialLoginState.KEY, new SocialLoginState(null, 1L, Instant.now().minusSeconds(1)));
         assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> SocialLoginState.read(request, true));
-        request.getSession().setAttribute(SocialLoginState.KEY, new SocialLoginState(null, 1L, 2L, Instant.now().plusSeconds(60)));
+        request.getSession().setAttribute(SocialLoginState.KEY, new SocialLoginState(null, 1L, Instant.now().plusSeconds(60)));
         assertEquals(1L, SocialLoginState.read(request, true).memberNo());
         assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> SocialLoginState.read(request, true));
         mvc.perform(get("/api/auth/social/signup-info")).andExpect(status().isUnauthorized());
