@@ -681,7 +681,7 @@ def account_security_checks(blue, green, mysql, issuer, codes, naver_codes):
     jar = http.cookiejar.CookieJar()
     browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), Redirects())
     auth = {}
-    credentials = {"email": "member@example.test", "password": "FixturePassword123!"}
+    credentials = {"email": "link-fixture@example.test", "password": "FixturePassword123!"}
 
     def sql(statement):
         return run(*mysql, input=statement, capture_output=True).strip()
@@ -734,6 +734,15 @@ def account_security_checks(blue, green, mysql, issuer, codes, naver_codes):
     def account_stage(slot, intent):
         return next(i["stage"] for i in call(slot, prefix)["intents"] if i["id"] == intent)
 
+    sql("""
+        INSERT INTO MEMBER(email,password,name)
+        SELECT 'link-fixture@example.test',password,'Account link fixture'
+        FROM MEMBER WHERE email='member@example.test';
+        SET @member=(SELECT no FROM MEMBER WHERE email='link-fixture@example.test');
+        INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES (@member,'ROLE_USER');
+        INSERT INTO CREDIT_ACCOUNT(member_no,balance) VALUES (@member,0);
+        INSERT INTO CREDIT_RECONCILIATION(member_no,baseline_balance,baseline_ledger_id) VALUES (@member,0,0);
+        """)
     login = call(blue, "/api/auth/login", credentials)
     auth["Authorization"] = "Bearer " + login["accessToken"]
     member = call(green, "/api/user/me")["memberNo"]

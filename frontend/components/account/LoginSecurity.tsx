@@ -48,8 +48,8 @@ export default function LoginSecurity({ memberNo }: { memberNo: number }) {
 
     const data = query.data;
     const active = data?.intents.filter(intent => !terminal.has(intent.stage)) ?? [];
-    const selected = data?.intents.find(intent => intent.id === chosen) ?? active[0];
-    const current = selected && !terminal.has(selected.stage) ? selected : undefined;
+    const current = active.find(intent => intent.id === chosen) ?? active[0];
+    const expired = !current && data?.intents.some(intent => intent.stage === "EXPIRED");
     const disabled = busy || retryUntil !== 0;
     const label = (intent: Intent) => names[intent.provider] + (intent.operation === "LINK" ? " 연결" : " 해제");
 
@@ -126,6 +126,7 @@ export default function LoginSecurity({ memberNo }: { memberNo: number }) {
                     </li>)}
                 </ul>
                 {!data.enabled && <p role="status">현재 로그인 수단 변경을 이용할 수 없습니다.</p>}
+                {expired && !notice && <p role="status">재인증 시간이 지났습니다. 새 작업을 시작해 주세요.</p>}
                 <p className="break-keep text-sm text-stone-600">마지막 수단은 해제할 수 없습니다. 모든 수단을 잃으면 자동으로 계정을 복구할 수 없습니다.</p>
                 {active.length > 1 && <div className="flex flex-wrap gap-2" aria-label="대기 중 작업">
                     {active.map(intent => <button key={intent.id} className="ui-button-secondary" type="button"
