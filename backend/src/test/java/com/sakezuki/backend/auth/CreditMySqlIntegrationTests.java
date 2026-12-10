@@ -160,7 +160,12 @@ class CreditMySqlIntegrationTests {
         assertEquals("COMPLETE", db.queryForObject("SELECT stage FROM MEMBER_ONBOARDING WHERE member_no=?", String.class, member));
         assertTrue(db.queryForObject("SELECT consumed FROM IDENTITY_CHALLENGE WHERE id=?", Boolean.class, attempt.toString()));
         org.mockito.Mockito.verify(attempts, times(1)).consume(member, attempt, 4);
-        assertTrue(Set.of(403, 404).contains(http("/api/user/onboarding/complete", member, null, "{}").statusCode()));
+        assertEquals(400, http("/api/user/onboarding/complete", member, null, "{}").statusCode());
+        var replay = http("/api/user/onboarding/complete", member, null,
+                "{\"version\":4,\"attemptId\":\"" + attempt + "\"}");
+        assertEquals(200, replay.statusCode());
+        assertEquals(10L, new tools.jackson.databind.ObjectMapper().readTree(replay.body()).path("balance").asLong());
+        assertEquals(1, mapper.entries(member, 0).size());
     }
 
     @Test void completionRollsBackConsumedAttemptOnReconciliationFailureAndBlocksChangedExamples() {
