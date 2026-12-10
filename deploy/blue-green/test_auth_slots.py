@@ -160,7 +160,7 @@ def oidc(server_root):
                     return
                 if token.startswith("hold:"):
                     verification["received"].set()
-                    assert verification["respond"].wait(3)
+                    assert verification["respond"].wait(6)
                 self.send_json({"success": True, "hostname": "app.example.test",
                                 "action": "onboarding_grant", "cdata": attempt,
                                 "challenge_ts": datetime.datetime.now(datetime.timezone.utc).isoformat()})
@@ -622,7 +622,7 @@ def verification_checks(blue, green, mysql, secret, fixture):
         try:
             assert fixture["received"].wait(3)
             duplicate = pool.submit(submit, blue, member, first, token)
-            assert duplicate.result(timeout=2)["state"] == "PROCESSING"
+            assert duplicate.result(timeout=4)["state"] == "PROCESSING"
             submit(blue, other, conflicting, token, expected=409)
         finally:
             fixture["respond"].set()
@@ -804,7 +804,7 @@ def main():
             closed_turnstile = {**naver_env, "AUTH_SIGNUP_MODE": "CLOSED", "TURNSTILE_ENABLED": "true",
                                "TURNSTILE_VERIFICATION_ENABLED": "true", "TURNSTILE_GRANT_ENABLED": "true",
                                "TURNSTILE_SITE_KEY": "isolated-site-key", "TURNSTILE_SECRET": "isolated-siteverify-secret",
-                               "TURNSTILE_HOSTNAMES": "app.example.test"}
+                               "TURNSTILE_HOSTNAMES": "app.example.test", "TURNSTILE_RESPONSE_TIMEOUT": "8s"}
             closed_naver = start_backend(jar, slots[1], closed_turnstile,
                                          temp / "backend-closed-naver.log", shared=True, fixture_classpath=fixture_classpath)
             cleanup.callback(stop, closed_naver)

@@ -68,7 +68,7 @@ for (const width of [320, 390, 768, 1440]) {
 
         await page.goto("/onboarding");
         await page.getByRole("button", { name: "보안 검증 시작" }).click();
-        await expect(page.getByRole("alert")).toContainText("불러오지 못했습니다");
+        await expect(page.getByRole("main").getByRole("alert")).toContainText("불러오지 못했습니다");
         await page.getByRole("button", { name: "보안 확인 다시 불러오기" }).click();
         const widget = page.getByRole("button", { name: "모의 보안 확인" });
         await widget.focus();
@@ -76,7 +76,7 @@ for (const width of [320, 390, 768, 1440]) {
         await page.keyboard.press("Enter");
         const submit = page.getByRole("button", { name: "검증 제출", exact: true });
         await submit.click();
-        await expect(page.getByRole("alert")).toContainText("요청이 많습니다");
+        await expect(page.getByRole("main").getByRole("alert")).toContainText("요청이 많습니다");
         await submit.click();
         const pay = page.getByRole("button", { name: "최초 크레딧 받기" });
         await expect(pay).toBeVisible();
