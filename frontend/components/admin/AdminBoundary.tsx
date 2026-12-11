@@ -5,7 +5,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { accessDenied, checkAdminAccess, reviewError, statusCode } from "@/app/api/admin-review";
-import { watchAccountChanges } from "@/app/api/auth";
 import { useAuth } from "@/components/auth/AuthProvider";
 
 const Deny = createContext<(error: unknown) => void>(() => {});
@@ -55,7 +54,6 @@ function VerifyAdmin({ member, generation, children }: { member: number; generat
 export default function AdminBoundary({ children }: { children: ReactNode }) {
     const { status, member, generation } = useAuth();
     const path = usePathname();
-    useEffect(watchAccountChanges, []);
     if (status === "loading") return <p className="ui-state" role="status">로그인 상태를 확인하고 있습니다…</p>;
     if (!member) return <div className="ui-state"><p>관리자 화면은 로그인이 필요합니다.</p>
         <Link className="ui-button mt-3" href={`/login?returnTo=${encodeURIComponent(path)}`}>로그인</Link></div>;

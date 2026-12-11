@@ -60,7 +60,8 @@ class AuthServiceTests {
     @Test void normalLoginUsesBcryptAndIssuesTokens() {
         when(members.getLoginData("member@example.com")).thenReturn(member(passwords.encode("correct")));
         when(jwt.createAccessToken(any(), anyString())).thenReturn("jwt");
-        when(refresh.issue(1L)).thenReturn(new RefreshTokenService.Issued(1L, "opaque", "test-family"));
+        when(refresh.issue(1L, RefreshTokenService.LoginMethod.PASSWORD, null, com.sakezuki.backend.auth.service.ClientDevice.UNKNOWN))
+                .thenReturn(new RefreshTokenService.Issued(1L, "opaque", "test-family"));
         var result = service().login(credentials("correct"));
         assertEquals("jwt", result.getAccessToken()); assertEquals("opaque", result.getRefreshToken());
         assertEquals(900L, result.getExpiresIn());
@@ -92,10 +93,12 @@ class AuthServiceTests {
         var saved = member(null);
         when(members.createSocialMember(any(), any())).thenAnswer(call -> {
             call.<MemberVO>getArgument(0).setNo(1L);
+            call.<SocialAccountVO>getArgument(1).setNo(2L);
             return 1L;
         });
         when(members.getLoginData(1L)).thenReturn(saved);
-        when(refresh.issue(1L)).thenReturn(new RefreshTokenService.Issued(1L, "opaque", "test-family"));
+        when(refresh.issue(1L, RefreshTokenService.LoginMethod.GOOGLE, 2L, com.sakezuki.backend.auth.service.ClientDevice.UNKNOWN))
+                .thenReturn(new RefreshTokenService.Issued(1L, "opaque", "test-family"));
         var dto = signup(); dto.setPhone("010-1234-5678");
         assertNotNull(service().socialSignup(new SocialSignupDTO("GOOGLE", "sub", "member@example.com", "이름"), dto));
         verify(members).createSocialMember(argThat(m -> m.getPassword() == null && "01012345678".equals(m.getPhone())),

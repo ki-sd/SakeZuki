@@ -40,8 +40,14 @@ public class MemberServiceImpl implements MemberService{
     public String lockStatus(Long member) { return mMapper.lockStatus(member); }
 
     @Override
-    public boolean hasSocialConnection(Long member, Long connection) {
-        return mMapper.hasSocialConnection(member, connection);
+    public void markSuspended(Long member) { mMapper.markSuspended(member); }
+
+    @Override
+    public MemberVO getSessionMember(long member, String family) { return mMapper.findSessionMember(member, family); }
+
+    @Override
+    public String socialConnectionProvider(Long member, Long connection) {
+        return mMapper.socialConnectionProvider(member, connection);
     }
 
     @Override

@@ -50,3 +50,5 @@ V15 원본 WebP MIME 확장 및 V16 개인 이용 실행·작업 모델을 적�
 [AUTH-NEXT-06 Turnstile 및 어뷰징 방어](AUTH-NEXT-06_TURNSTILE.md)의 변경 경계는 onboarding API, V23, 검증 정책, Blue/Green과 검증 UI다. 보존 기간과 운영 임계값은 승인 대기다.
 
 [AUTH-NEXT-07 계정 연결·해제 및 복구](AUTH-NEXT-07_ACCOUNT_SECURITY.md)에 V24, 로그인 수단 변경, 독립 QA 및 운영 승인 조건을 기록한다.
+
+AUTH-NEXT-08은 Refresh·JWT·계정 보안·마이페이지와 V25의 공유 인증 계약을 변경한다. 운영 보존 및 계정 해제 활성화는 승인 대기다. [변경 범위](AUTH-NEXT-08_SESSION_MANAGEMENT.md)

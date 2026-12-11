@@ -51,6 +51,7 @@ class CreditMySqlIntegrationTests {
     @Autowired CreditMaintenance maintenance;
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Autowired com.sakezuki.backend.security.jwt.JwtTokenProvider tokens;
+    @Autowired com.sakezuki.backend.auth.service.RefreshTokenService sessions;
     @org.springframework.boot.test.web.server.LocalServerPort int port;
     @Autowired PublicRecommendationExamples examples;
     @Autowired FixtureClock clock;
@@ -491,7 +492,7 @@ class CreditMySqlIntegrationTests {
     }
     String bearer(Long no) {
         return tokens.createAccessToken(new com.sakezuki.backend.security.CustomUserDetails(no,"test@example.invalid",null,
-                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_USER"))));
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_USER"))), sessions.issue(no).familyId());
     }
     @Test void duplicateLookupUsesOwnedNewestUnexpiredSnapshotWithoutCharging() throws Exception {
         verify(member,UUID.randomUUID().toString());
@@ -538,8 +539,11 @@ class CreditMySqlIntegrationTests {
         assertNull(mapper.latestMatching(member,"failed-condition",Instant.now().getEpochSecond()));
     }
     java.net.http.HttpResponse<String> http(String path, Long no, String key, String body) throws Exception {
+        return httpWithToken(path, no == null ? null : bearer(no), key, body);
+    }
+    private java.net.http.HttpResponse<String> httpWithToken(String path, String token, String key, String body) throws Exception {
         var builder=java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:"+port+path));
-        if(no!=null)builder.header("Authorization","Bearer "+bearer(no));
+        if(token!=null)builder.header("Authorization","Bearer "+token);
         if(key!=null)builder.header("Idempotency-Key",key);
         if(body!=null)builder.header("Content-Type","application/json").POST(java.net.http.HttpRequest.BodyPublishers.ofString(body));else builder.GET();
         builder.timeout(java.time.Duration.ofSeconds(15));
@@ -563,7 +567,8 @@ class CreditMySqlIntegrationTests {
         spendUntil(0);
         assertEquals(200,http("/api/recommend/sake",member,key,body).statusCode());
         assertEquals(402,http("/api/recommend/sake",member,UUID.randomUUID().toString(),body).statusCode());
+        String tokenBeforeBlock = bearer(member);
         db.update("UPDATE MEMBER SET status='BLOCKED' WHERE no=?",member);
-        assertEquals(401,http("/api/user/account",member,null,null).statusCode());
+        assertEquals(401,httpWithToken("/api/user/account",tokenBeforeBlock,null,null).statusCode());
     }
 }

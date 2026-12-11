@@ -63,6 +63,7 @@ class UgcMySqlTests {
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
     @Autowired JwtTokenProvider tokens;
+    @Autowired com.sakezuki.backend.auth.service.RefreshTokenService sessions;
     @Autowired com.sakezuki.backend.auth.service.AuthService auth;
     @Autowired @org.springframework.beans.factory.annotation.Qualifier("uploadFixtureStore") FakeStore staging;
     @Autowired @org.springframework.beans.factory.annotation.Qualifier("deliveryFixtureStore") FakeStore delivery;
@@ -2736,7 +2737,8 @@ class UgcMySqlTests {
         db.update("INSERT INTO MEMBER(email,name,address1,phone) VALUES(?,?,?,?)", email, "테스트", "테스트", id.substring(0, 20));
         long no = db.queryForObject("SELECT no FROM MEMBER WHERE email=?", Long.class, email);
         db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES(?,?)", no, role);
-        String jwt = tokens.createAccessToken(new CustomUserDetails(no, email, null, List.of(new SimpleGrantedAuthority(role))));
+        String jwt = tokens.createAccessToken(new CustomUserDetails(no, email, null, List.of(new SimpleGrantedAuthority(role))),
+                sessions.issue(no).familyId());
         return new Member(no, jwt);
     }
 

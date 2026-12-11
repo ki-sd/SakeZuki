@@ -3,7 +3,11 @@ import api from "./axios";
 
 export type Member = { memberNo: number; email: string | null; roles: string[]; onboardingRequired?: boolean };
 type Tokens = { accessToken: string; tokenType: string; expiresIn: number };
-export type AuthState = { status: "loading" | "authenticated" | "anonymous"; member: Member | null; generation: number };
+export type AuthState = {
+    status: "loading" | "authenticated" | "anonymous"; member: Member | null; generation: number;
+    logoutUnconfirmed?: boolean;
+    sessionRevoked?: boolean;
+};
 type Session = { generation: number; memberNo: number | null };
 let state: AuthState = { status: "loading", member: null, generation: 0 };
 let accessToken: string | null = null;
@@ -16,6 +20,18 @@ let localLock: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 const transport = axios.create({ baseURL: "/api/auth", timeout: 10000, withCredentials: true });
 const serverState = state;
+const pendingLogoutKey = "sakezuki-logout-unconfirmed";
+
+// A reload in this tab must not restore a cookie whose revocation is unconfirmed.
+function pendingLogout(update?: "set" | "clear") {
+    try {
+        if (update === "set") sessionStorage.setItem(pendingLogoutKey, "1");
+        if (update === "clear") sessionStorage.removeItem(pendingLogoutKey);
+        return !update && sessionStorage.getItem(pendingLogoutKey) === "1";
+    } catch {
+        return false;
+    }
+}
 
 export function captureSession(): Session {
     return { generation: state.generation, memberNo: state.member?.memberNo ?? null };
@@ -40,17 +56,17 @@ declare module "axios" {
     }
 }
 
-function publish(member: Member | null, generation = state.generation) {
-    state = { status: member ? "authenticated" : "anonymous", member, generation };
+function publish(member: Member | null, generation = state.generation, logoutUnconfirmed = false, sessionRevoked = false) {
+    state = { status: member ? "authenticated" : "anonymous", member, generation, logoutUnconfirmed, sessionRevoked };
     listeners.forEach(listener => listener());
 }
 
-function endSession(expired = false) {
+function endSession(expired = false, revoked = false) {
     expiredFrom = expired ? state.generation : null;
     accessToken = null;
     const previous = sessionAbort;
     sessionAbort = new AbortController();
-    publish(null, state.generation + 1);
+    publish(null, state.generation + 1, false, revoked);
     previous.abort();
     return state.generation;
 }
@@ -61,14 +77,22 @@ function accountChannel() {
         return accountChanges ??= new BroadcastChannel("sakezuki-account-change");
 }
 
-// Admin views discard their private state as soon as another application tab changes accounts.
+// Other tabs close private views when a tab starts changing the shared authentication cookie.
 export function watchAccountChanges() {
     const channel = accountChannel();
     const invalidate = (event: MessageEvent) => {
         if (event.data === "account-change") endSession();
+        if (event.data === "session-revoked") endSession(false, true);
     };
     channel?.addEventListener("message", invalidate);
     return () => channel?.removeEventListener("message", invalidate);
+}
+
+export function watchSessionListChanges(update: () => void) {
+    const channel = accountChannel();
+    const receive = (event: MessageEvent) => { if (event.data === "sessions-changed") update(); };
+    channel?.addEventListener("message", receive);
+    return () => channel?.removeEventListener("message", receive);
 }
 
 function requireGeneration(generation: number) {
@@ -138,8 +162,9 @@ function refreshSession(session: Session, initializing: boolean): Promise<void> 
 
 export function bootstrap(): Promise<void> {
     if (!bootstrapRequest) {
-        if (state.generation !== 0 || ["/oauth/callback", "/signup/social"].includes(window.location.pathname)) {
-            if (state.status === "loading") publish(null);
+        const logoutUnconfirmed = pendingLogout();
+        if (state.generation !== 0 || logoutUnconfirmed || ["/oauth/callback", "/signup/social"].includes(window.location.pathname)) {
+            if (state.status === "loading") publish(null, state.generation, logoutUnconfirmed);
             bootstrapRequest = Promise.resolve();
         } else bootstrapRequest = refreshSession(captureSession(), true).catch(() => undefined);
     }
@@ -152,6 +177,7 @@ function authenticate(path: string, data?: unknown) {
     const session = captureSession();
     return locked(async () => {
         await accept(await post<Tokens>(path, data, () => requireGeneration(generation)), session);
+        if (state.generation === generation) pendingLogout("clear");
     });
 }
 
@@ -182,9 +208,38 @@ export function socialSignup(data: { name: string; phone?: string; termsVersion:
 }
 
 export function logout() {
-    endSession();
+    const generation = endSession();
+    pendingLogout("set");
     accountChannel()?.postMessage("account-change");
-    return locked(async () => { await post("/logout"); });
+    return locked(async () => {
+        try {
+            await post("/logout", undefined, () => requireGeneration(generation));
+            if (state.generation === generation) pendingLogout("clear");
+        } catch (error) {
+            if (state.generation === generation) publish(null, generation, true);
+            throw error;
+        }
+    });
+}
+
+// These responses may clear the shared cookie. Keep them under the auth lock and never replay a mutation.
+export function changeLoginSessions<T extends { currentRevoked?: boolean }>(path: string, data?: object, method = "POST") {
+    const session = captureSession();
+    return locked(async () => {
+        requireSession(session);
+        const csrf = (await transport.get<{ token: string; headerName: string }>("/csrf")).data;
+        requireSession(session);
+        if (!accessToken || session.memberNo === null) throw new SessionEnded();
+        const result = (await transport.request<T>({
+            method, url: path, data, headers: { [csrf.headerName]: csrf.token, Authorization: `Bearer ${accessToken}` },
+        })).data;
+        requireSession(session);
+        if (result.currentRevoked) {
+            endSession(false, true);
+            accountChannel()?.postMessage("session-revoked");
+        } else accountChannel()?.postMessage("sessions-changed");
+        return result;
+    });
 }
 
 export async function signupInfo() {

@@ -197,7 +197,9 @@ class Deployment:
         account = ready.get("accountSecurityContract")
         require(isinstance(account, str) and re.fullmatch(r"auth-next-07:v24:(?:(?:true|false):){2}(?:true|false)", account),
                 "Slot account security contract is incompatible")
-        return policy, oauth, identity, onboarding, credit, verification, account
+        sessions = ready.get("sessionManagementContract")
+        require(sessions == "auth-next-08:v25:family-required", "Slot session management contract is incompatible")
+        return policy, oauth, identity, onboarding, credit, verification, account, sessions
 
     def slot_ready(self, release):
         self.slot_policy(release)

@@ -58,7 +58,7 @@ class GuideCatalogMySqlTests {
                 execute(db, "UPDATE flyway_schema_history SET success=0 WHERE version='14'");
                 assertThrows(SQLException.class, () -> GuideWritePreflight.verify(db));
                 db.rollback();
-                execute(db, "UPDATE flyway_schema_history SET version='25' WHERE version='24'");
+                execute(db, "UPDATE flyway_schema_history SET version='26' WHERE version='25'");
                 assertThrows(SQLException.class, () -> GuideWritePreflight.verify(db));
                 db.rollback();
                 execute(db, "DELETE FROM GUIDE_CATALOG_WRITE_MUTEX WHERE id=1");

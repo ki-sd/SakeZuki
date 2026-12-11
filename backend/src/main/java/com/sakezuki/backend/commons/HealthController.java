@@ -46,6 +46,8 @@ public class HealthController {
             database.queryForList("SELECT id,family_id,state_hash,proof_until_epoch FROM ACCOUNT_SECURITY_INTENT LIMIT 0");
             database.queryForList("SELECT operation,outcome FROM ACCOUNT_SECURITY_AUDIT LIMIT 0");
             database.queryForList("SELECT member_no,operation,hits FROM ACCOUNT_SECURITY_RATE LIMIT 0");
+            database.queryForList("SELECT login_method,login_connection_no,created_at_epoch,last_refresh_at_epoch,browser,operating_system,revoked_at_epoch,revoke_reason FROM AUTH_TOKEN_FAMILY LIMIT 0");
+            database.queryForList("SELECT session_id FROM ACCOUNT_SECURITY_AUDIT LIMIT 0");
             String creditContract = "auth-next-05:v22:" + com.sakezuki.backend.credit.CreditTransactions.SERVICE_ZONE
                     + ":" + credits.getOnboardingGrant() + ":" + credits.getOnboardingValidity().getSeconds()
                     + ":" + credits.getOnboardingDailyLimit() + ":" + credits.getInitialGrant();
@@ -53,7 +55,8 @@ public class HealthController {
                     "oauthProviderContract", "auth-next-03:" + naver.contract(),
                     "memberIdentityContract", "auth-next-03a:v20",
                     "onboardingContract", "auth-next-04:v21:" + examples.contract(), "creditContract", creditContract,
-                    "verificationContract", turnstile.contract(), "accountSecurityContract", accountSecurity.contract()));
+                    "verificationContract", turnstile.contract(), "accountSecurityContract", accountSecurity.contract(),
+                    "sessionManagementContract", "auth-next-08:v25:family-required"));
         } catch (RuntimeException error) {
             return ResponseEntity.status(503).header("Cache-Control", "no-store").body(Map.of("status", "DOWN"));
         }

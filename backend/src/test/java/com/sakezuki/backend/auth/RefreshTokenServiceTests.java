@@ -3,6 +3,8 @@ package com.sakezuki.backend.auth;
 import com.sakezuki.backend.auth.mapper.RefreshTokenMapper;
 import com.sakezuki.backend.auth.service.InvalidRefreshTokenException;
 import com.sakezuki.backend.auth.service.RefreshTokenService;
+import com.sakezuki.backend.member.service.MemberService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import java.time.Instant;
@@ -11,8 +13,16 @@ import static org.mockito.Mockito.*;
 
 class RefreshTokenServiceTests {
     private final RefreshTokenMapper mapper = mock(RefreshTokenMapper.class);
-    private final RefreshTokenService service = new RefreshTokenService(mapper, new AuthProperties());
+    private final MemberService members = mock(MemberService.class);
+    private final RefreshTokenService service = new RefreshTokenService(mapper, new AuthProperties(), members);
     private final String raw = "a".repeat(43);
+
+    @BeforeEach void activeMember() {
+        var family = new RefreshTokenMapper.Family("family", 1L, Instant.now().plusSeconds(60).getEpochSecond(), false);
+        when(members.lockStatus(1L)).thenReturn("ACTIVE");
+        when(mapper.findFamily("family")).thenReturn(family);
+        when(mapper.lockFamily("family")).thenReturn(family);
+    }
 
     @Test void storesHashAndRotatesOnlyOnce() {
         var issued = service.issue(1L);
@@ -29,7 +39,7 @@ class RefreshTokenServiceTests {
         verify(mapper).useToken(anyString());
         when(mapper.lockToken(anyString())).thenReturn(new RefreshTokenMapper.Token("hash", "family", true));
         assertThrows(InvalidRefreshTokenException.class, () -> service.rotate(raw));
-        verify(mapper).revokeFamily("family");
+        verify(mapper).revokeFamily(eq("family"), anyLong(), eq("REFRESH_REUSE_DETECTED"));
     }
 
     @Test void rejectsMissingUnknownExpiredAndRevokedTokens() {
@@ -48,7 +58,7 @@ class RefreshTokenServiceTests {
         when(mapper.findToken(anyString())).thenReturn(new RefreshTokenMapper.Token("hash", "family", true));
         service.revoke(raw);
         verify(mapper).lockFamily("family");
-        verify(mapper).revokeFamily("family");
+        verify(mapper).revokeFamily(eq("family"), anyLong(), eq("SESSION_REVOKED"));
         service.revoke(null);
         service.revoke("malformed-cookie");
     }
@@ -68,7 +78,7 @@ class RefreshTokenServiceTests {
         when(mapper.lockFamily("family")).thenReturn(new RefreshTokenMapper.Family("family", 1L, Instant.now().plusSeconds(60).getEpochSecond(), false));
         when(mapper.lockToken(anyString())).thenReturn(new RefreshTokenMapper.Token("hash", "family", true));
         assertThrows(InvalidRefreshTokenException.class, () -> proxied.rotate(raw));
-        verify(mapper).revokeFamily("family");
+        verify(mapper).revokeFamily(eq("family"), anyLong(), eq("REFRESH_REUSE_DETECTED"));
         verify(manager).commit(status);
         verify(manager, never()).rollback(any());
     }

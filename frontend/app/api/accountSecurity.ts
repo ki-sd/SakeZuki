@@ -1,5 +1,5 @@
 import api from "./axios";
-import { captureSession, requireSession } from "./auth";
+import { captureSession, changeLoginSessions, requireSession } from "./auth";
 
 export type Provider = "GOOGLE" | "NAVER";
 export type Intent = {
@@ -36,4 +36,6 @@ export const provePassword = (id: string, password: string) => change<Intent>("/
 export const prepareSocial = (id: string, reauth: boolean, provider: Provider) =>
     change<{ path: string }>("/intents/" + id + "/oauth", { reauth, provider });
 export const confirmAccountIntent = (id: string) => change<Intent>("/intents/" + id + "/confirm", { consent: true });
+export const confirmUnlink = (id: string) => changeLoginSessions<Intent & { currentRevoked?: boolean }>(
+    "/account-security/intents/" + id + "/confirm", { consent: true });
 export const stopAccountIntent = (id: string) => change<Intent>("/intents/" + id, undefined, "DELETE");

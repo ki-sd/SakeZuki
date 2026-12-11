@@ -19,6 +19,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
@@ -30,7 +32,7 @@ class AccountSecurity {
     record Session(long member, String family) {}
     record Method(Provider provider, int connected, boolean available, boolean unlinkAllowed) {}
     record Summary(boolean enabled, boolean password, boolean googleReauthentication, List<Method> methods, List<View> intents) {}
-    record View(UUID id, Operation operation, Provider provider, Stage stage, long expiresAt) {}
+    record View(UUID id, Operation operation, Provider provider, Stage stage, long expiresAt, boolean currentRevoked) {}
     record OAuthWork(Session session, UUID id, Provider provider, boolean reauth, long dispatched,
                      String nonce, String verifier) {}
     private record Member(boolean active, boolean demo, String email, String password) {
@@ -46,7 +48,7 @@ class AccountSecurity {
         View view(long now) {
             boolean terminal = stage == Stage.DONE || stage == Stage.CANCELLED;
             boolean expired = !terminal && (expires <= now || proofUntil != null && proofUntil <= now);
-            return new View(id, operation, provider, expired ? Stage.EXPIRED : stage, expires);
+            return new View(id, operation, provider, expired ? Stage.EXPIRED : stage, expires, false);
         }
     }
 
@@ -61,6 +63,7 @@ class AccountSecurity {
     private final RefreshTokenMapper families;
     private final PasswordEncoder passwords;
     private final AccountSecurityProperties config;
+    private final PlatformTransactionManager transactions;
 
     Session authenticate(Jwt jwt, String cookie) {
         var session = browser(cookie);
@@ -115,7 +118,7 @@ class AccountSecurity {
                 VALUES (?,?,?,?,?,'REAUTH_REQUIRED',?,?)
                 """, id.toString(), session.member, session.family, operation.name(), provider.name(), expires, target);
         audit(session, operation.name(), provider, "STARTED");
-        return new View(id, operation, provider, Stage.REAUTH_REQUIRED, expires);
+        return new View(id, operation, provider, Stage.REAUTH_REQUIRED, expires, false);
     }
 
     MemberPassword credential(Session session) {
@@ -254,6 +257,7 @@ class AccountSecurity {
                 connections.stream().anyMatch(c -> Objects.equals(intent.proofConnection, c.no)
                     && c.provider == Provider.GOOGLE && google && config.googleReauthenticationEnabled());
         if (!proof) throw failure(HttpStatus.FORBIDDEN, "다시 재인증해 주세요.");
+        boolean currentRevoked = false;
         if (intent.operation == Operation.LINK) {
             if (!(intent.provider == Provider.GOOGLE ? google : naver))
                 throw failure(HttpStatus.CONFLICT, "현재 이 제공자에 연결할 수 없습니다.");
@@ -265,11 +269,13 @@ class AccountSecurity {
                 throw failure(HttpStatus.CONFLICT, "연결 정보가 변경됐습니다.");
             requireAlternative(session, member, connections.stream()
                     .filter(c -> c.provider == Provider.GOOGLE ? google : naver).toList(), target, intent.provider);
-            db.update("DELETE FROM SOCIAL_ACCOUNT WHERE no=? AND member_no=?", target, session.member);
+            currentRevoked = refresh.revokeByConnection(session.member, target, intent.provider.name(), session.family);
+            if (db.update("DELETE FROM SOCIAL_ACCOUNT WHERE no=? AND member_no=?", target, session.member) != 1)
+                throw new IllegalStateException("Locked social connection no longer exists");
         }
         clear(id, Stage.DONE);
         audit(session, intent.operation.name(), intent.provider, "SUCCESS");
-        return intent(session, id).view(now());
+        return new View(id, intent.operation, intent.provider, Stage.DONE, intent.expires, currentRevoked);
     }
 
     private void link(Session session, Intent intent, List<Connection> connections) {
@@ -374,27 +380,39 @@ class AccountSecurity {
     }
 
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 300000)
-    @Transactional
     public void expirePendingIntents() {
-        if (!config.enabled()) return;
+        var batch = new TransactionTemplate(transactions);
+        long cutoff = now();
+        while (Boolean.TRUE.equals(batch.execute(status -> expireBatch(cutoff) == 100))) {
+            // Commit each batch before taking more MEMBER locks.
+        }
+    }
+
+    private int expireBatch(long cutoff) {
         var expired = db.query("""
-                SELECT id,member_no,operation,provider FROM ACCOUNT_SECURITY_INTENT
-                WHERE expires_epoch<=? AND status NOT IN ('DONE','CANCELLED','EXPIRED')
-                ORDER BY member_no,id LIMIT 100
-                """, (row, index) -> new Expired(row.getString(1), row.getLong(2), row.getString(3), row.getString(4)), now());
+                SELECT i.id,i.member_no,i.operation,i.provider FROM ACCOUNT_SECURITY_INTENT i
+                LEFT JOIN AUTH_TOKEN_FAMILY f ON f.id=i.family_id AND f.member_no=i.member_no
+                WHERE (i.expires_epoch<=? OR i.proof_until_epoch<=? OR f.id IS NULL OR f.revoked OR f.expires_at_epoch<=?)
+                    AND i.status NOT IN ('DONE','CANCELLED','EXPIRED')
+                ORDER BY i.member_no,i.id LIMIT 100
+                """, (row, index) -> new Expired(row.getString(1), row.getLong(2), row.getString(3), row.getString(4)), cutoff, cutoff, cutoff);
         for (var work : expired) {
             db.queryForObject("SELECT no FROM MEMBER WHERE no=? FOR UPDATE", Long.class, work.member);
             if (db.update("""
-                    UPDATE ACCOUNT_SECURITY_INTENT SET status='EXPIRED',target_subject=NULL,state_hash=NULL,
-                        nonce=NULL,verifier=NULL,proof_password_stamp=NULL
-                    WHERE id=? AND status NOT IN ('DONE','CANCELLED','EXPIRED') AND expires_epoch<=?
-                    """, work.id, now()) == 1) {
+                    UPDATE ACCOUNT_SECURITY_INTENT i LEFT JOIN AUTH_TOKEN_FAMILY f ON f.id=i.family_id AND f.member_no=i.member_no
+                    SET i.status='EXPIRED',i.target_subject=NULL,i.state_hash=NULL,i.nonce=NULL,i.verifier=NULL,
+                        i.proof_until_epoch=NULL,i.proof_provider=NULL,i.proof_connection=NULL,i.proof_password_stamp=NULL,
+                        i.oauth_provider=NULL,i.dispatched_epoch=NULL
+                    WHERE i.id=? AND i.status NOT IN ('DONE','CANCELLED','EXPIRED')
+                        AND (i.expires_epoch<=? OR i.proof_until_epoch<=? OR f.id IS NULL OR f.revoked OR f.expires_at_epoch<=?)
+                    """, work.id, cutoff, cutoff, cutoff) == 1) {
                 db.update("""
                         INSERT INTO ACCOUNT_SECURITY_AUDIT(member_no,operation,provider,outcome,event_epoch)
                         VALUES (?,?,?,'EXPIRED',?)
                         """, work.member, work.operation, work.provider, now());
             }
         }
+        return expired.size();
     }
 
     private record Expired(String id, long member, String operation, String provider) {}

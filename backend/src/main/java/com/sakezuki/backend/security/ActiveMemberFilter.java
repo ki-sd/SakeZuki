@@ -1,6 +1,7 @@
 package com.sakezuki.backend.security;
 
 import com.sakezuki.backend.member.service.MemberService;
+import com.sakezuki.backend.security.jwt.JwtTokenProvider;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import lombok.RequiredArgsConstructor;
@@ -8,6 +9,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
+import java.util.regex.Pattern;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
@@ -17,6 +19,7 @@ import org.springframework.security.web.util.matcher.RequestMatcher;
 public class ActiveMemberFilter extends OncePerRequestFilter {
     public static final String ONBOARDING_REQUIRED = "onboardingRequired";
     public static final String CURRENT_MEMBER = "currentActiveMember";
+    private static final Pattern FAMILY_ID = Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private static final PathPatternRequestMatcher.Builder PATHS = PathPatternRequestMatcher.withDefaults();
     private static final RequestMatcher ONBOARDING_ACCESS = new OrRequestMatcher(
             PATHS.matcher(HttpMethod.GET, "/api/sake/**"),
@@ -27,6 +30,10 @@ public class ActiveMemberFilter extends OncePerRequestFilter {
             PATHS.matcher(HttpMethod.GET, "/api/auth/signup-policy"),
             PATHS.matcher(HttpMethod.POST, "/api/auth/refresh"),
             PATHS.matcher(HttpMethod.POST, "/api/auth/logout"),
+            PATHS.matcher(HttpMethod.GET, "/api/auth/sessions"),
+            PATHS.matcher(HttpMethod.DELETE, "/api/auth/sessions/*"),
+            PATHS.matcher(HttpMethod.POST, "/api/auth/sessions/revoke-others"),
+            PATHS.matcher(HttpMethod.POST, "/api/auth/sessions/revoke-all"),
             PATHS.matcher(HttpMethod.GET, "/api/user/me"),
             PATHS.matcher(HttpMethod.GET, "/api/user/account"),
             PATHS.matcher(HttpMethod.GET, "/api/auth/account-security"),
@@ -55,14 +62,16 @@ public class ActiveMemberFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication instanceof JwtAuthenticationToken jwt) {
-            // 서명된 역할은 발급 시점의 정보다. 비활성화는 Access Token 만료까지 기다리지 않고 차단한다.
-            var member = members.getLoginData(Long.valueOf(jwt.getToken().getSubject()));
+            // A pre-family JWT can recover through the cookie Refresh endpoint.
+            var claim = jwt.getToken().getClaims().get(JwtTokenProvider.FAMILY_CLAIM);
+            var member = claim instanceof String family && FAMILY_ID.matcher(family).matches()
+                    ? members.getSessionMember(Long.parseLong(jwt.getToken().getSubject()), family) : null;
             if (member == null || !"ACTIVE".equals(member.getStatus())
                     || member.getDemoExpiresAtEpoch() != null && !auth.allowsDemo(member.getDemoExpiresAtEpoch())) {
                 response.setStatus(401);
                 response.setContentType("application/json;charset=UTF-8");
                 response.setHeader("Cache-Control", "no-store");
-                response.getWriter().write("{\"message\":\"사용할 수 없는 계정입니다.\"}");
+                response.getWriter().write("{\"message\":\"로그인 세션이 종료되었습니다. 다시 로그인해 주세요.\"}");
                 return;
             }
             request.setAttribute(CURRENT_MEMBER, member);

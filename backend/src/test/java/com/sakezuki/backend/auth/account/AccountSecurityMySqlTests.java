@@ -101,10 +101,14 @@ class AccountSecurityMySqlTests {
     }
 
     @Test void freshGoogleProofForUnlinkKeepsLastMethodAgainstConcurrentRequests() throws Exception {
-        var member = member(false).session;
+        long memberNo = member(false).session.member();
         var google = UUID.randomUUID().toString();
         db.update("INSERT INTO SOCIAL_ACCOUNT(member_no,provider,provider_user_id) VALUES (?,'GOOGLE',?), (?,'NAVER',?)",
-                member.member(), google, member.member(), UUID.randomUUID().toString());
+                memberNo, google, memberNo, UUID.randomUUID().toString());
+        var googleConnection = db.queryForObject("SELECT no FROM SOCIAL_ACCOUNT WHERE member_no=? AND provider='GOOGLE'", Long.class, memberNo);
+        var issued = refresh.issue(memberNo, RefreshTokenService.LoginMethod.GOOGLE, googleConnection,
+                com.sakezuki.backend.auth.service.ClientDevice.UNKNOWN);
+        var member = new AccountSecurity.Session(memberNo, issued.familyId());
         UUID first = provedUnlink(member, google);
         UUID second = provedUnlink(member, google);
         var start = new CountDownLatch(1);

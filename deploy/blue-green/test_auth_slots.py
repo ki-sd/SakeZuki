@@ -243,18 +243,24 @@ def auth_checks(blue, green, codes, exchanges, issuer):
     assert status == 200, ("cross-slot CSRF/login", status)
     token = json.loads(body)["accessToken"]
     authorization = {"Authorization": "Bearer " + token}
+    queued_headers = csrf(green)
+    first_session = next(cookie.value for cookie in jar if cookie.name == "JSESSIONID")
     assert request(browser, blue, "/api/user/me", headers=authorization)[0] == 200
     assert request(browser, green, "/api/user/me", headers=authorization)[0] == 200
     first_refresh = next(cookie.value for cookie in jar if cookie.path == "/api/auth")
-    assert post(blue, "/api/auth/refresh", csrf(green))[0] == 200
+    assert post(blue, "/api/auth/refresh", queued_headers)[0] == 200
+    rotated = next(cookie.value for cookie in jar if cookie.path == "/api/auth")
+    assert rotated != first_refresh
+    assert post(green, "/api/auth/refresh", queued_headers)[0] == 200
     refresh = next(cookie for cookie in jar if cookie.path == "/api/auth")
-    assert refresh.value != first_refresh
+    assert refresh.value != rotated
+    assert next(cookie.value for cookie in jar if cookie.name == "JSESSIONID") == first_session
     assert post(green, "/api/auth/logout", csrf(blue))[0] == 204
     headers = csrf(green)
     session = next(cookie for cookie in jar if cookie.name == "JSESSIONID")
     headers["Cookie"] = f"{session.name}={session.value}; {refresh.name}={refresh.value}"
     assert post(blue, "/api/auth/refresh", headers)[0] == 401
-    assert request(browser, blue, "/api/user/me", headers=authorization)[0] == 200
+    assert request(browser, blue, "/api/user/me", headers=authorization)[0] == 401
     print("PASS: cross-slot CSRF, standard login/JWT, refresh rotation, logout and rejected refresh replay")
 
     def begin(slot):
@@ -282,7 +288,9 @@ def auth_checks(blue, green, codes, exchanges, issuer):
     assert callback(green, begun["state"][0], "code-green-to-blue")[1]["Location"].endswith("/login?error=oauth")
     assert exchanges == ["code-blue-to-green", "code-green-to-blue"], exchanges
     print("PASS: simulated Google OIDC Blue→Green and Green→Blue, forged state and callback replay rejected")
-    return authorization
+    status, _, body = post(blue, "/api/auth/login", csrf(green), credentials)
+    assert status == 200, status
+    return {"Authorization": "Bearer " + json.loads(body)["accessToken"]}
 
 
 def credit_checks(blue, green, mysql, headers):
@@ -570,13 +578,15 @@ def schema_checks(mysql, limited):
 
 def verification_checks(blue, green, mysql, secret, fixture):
     base = "/api/user/onboarding"
+    families = {}
 
     def sql(statement):
         return run(*mysql, input=statement, capture_output=True).strip()
 
     def authorize(member):
         now = int(time.time())
-        claims = {"sub": str(member), "iss": "sakezuki", "iat": now, "exp": now + 900, "roles": ["ROLE_USER"]}
+        claims = {"sub": str(member), "iss": "sakezuki", "iat": now, "exp": now + 900, "roles": ["ROLE_USER"],
+                  "refresh_family": families[member]}
         content = b64(b'{"alg":"HS256"}') + "." + b64(json.dumps(claims).encode())
         token = content + "." + b64(hmac.digest(base64.b64decode(secret), content.encode(), hashlib.sha256))
         return {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
@@ -589,9 +599,11 @@ def verification_checks(blue, green, mysql, secret, fixture):
         return (json.loads(body) if body and result == 200 else None), headers
 
     def prepare(member):
+        family = families[member] = str(uuid.uuid4())
         sql(f"""
             INSERT INTO MEMBER(no,email,password,name,onboarding_signup)
             VALUES ({member},NULL,NULL,'Verification fixture',TRUE);
+            INSERT INTO AUTH_TOKEN_FAMILY(id,member_no,expires_at_epoch) VALUES ('{family}',{member},UNIX_TIMESTAMP()+3600);
             INSERT INTO CREDIT_ACCOUNT(member_no,balance) VALUES ({member},0);
             INSERT INTO CREDIT_RECONCILIATION(member_no,baseline_balance,baseline_ledger_id) VALUES ({member},0,0);
             INSERT INTO MEMBER_VERIFICATION(member_no,terms_version,privacy_version,consented_at_epoch)
@@ -696,7 +708,7 @@ def account_security_checks(blue, green, mysql, issuer, codes, naver_codes):
             headers.update({csrf["headerName"]: csrf["token"], "Content-Type": "application/json"})
             data = json.dumps(value).encode() if value is not None else None
         result, received, body = request(owner, slot, path, data=data, headers=headers, method=method)
-        assert result == expected, (path, expected, result, body.decode())
+        assert result == expected, (path, expected, result)
         return json.loads(body) if result == 200 and body else received
 
     def refresh(slot):
@@ -805,14 +817,39 @@ def account_security_checks(blue, green, mysql, issuer, codes, naver_codes):
         urllib.parse.urlsplit(location["Location"]).query).items()}
     status, location, _ = request(ordinary_browser, green, google(ordinary, "linked-account-fixture"))
     assert status == 302 and location["Location"].endswith("/oauth/callback")
+    live_google = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), Redirects())
+    status, location, _ = request(live_google, green, "/oauth2/authorization/google")
+    assert status == 302
+    query = {key: values[0] for key, values in urllib.parse.parse_qs(
+        urllib.parse.urlsplit(location["Location"]).query).items()}
+    assert request(live_google, blue, google(query, "linked-account-fixture"))[0] == 302
+    google_tokens = call(green, "/api/auth/social/token", {}, owner=live_google)
+    google_headers = {"Authorization": "Bearer " + google_tokens["accessToken"]}
+    assert request(live_google, blue, "/api/user/me", headers=google_headers)[0] == 200
+    current = call(blue, "/api/auth/sessions")
+    google_session = next(family["id"] for family in current["others"] if family["loginMethod"] == "GOOGLE")
+    legacy = str(uuid.uuid4())
+    sql(f"INSERT INTO AUTH_TOKEN_FAMILY(id,member_no,expires_at_epoch) VALUES ('{legacy}',{member},UNIX_TIMESTAMP()+3600);")
     unlink = make(blue, "UNLINK", "GOOGLE")
     proof(green, unlink)
+    sql("CREATE TRIGGER test_unlink_rollback BEFORE DELETE ON SOCIAL_ACCOUNT FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture rollback';")
+    try:
+        confirm(blue, unlink, expected=500)
+        assert account_stage(green, unlink) == "PROVED"
+        assert request(live_google, green, "/api/user/me", headers=google_headers)[0] == 200
+        assert sql(f"SELECT COUNT(*) FROM ACCOUNT_SECURITY_AUDIT WHERE session_id='{google_session}'") == "0"
+        assert sql("SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE provider_user_id='linked-account-fixture'") == "1"
+    finally:
+        sql("DROP TRIGGER test_unlink_rollback;")
     assert confirm(blue, unlink)["stage"] == "DONE"
     assert confirm(green, unlink)["stage"] == "DONE"
+    assert request(live_google, green, "/api/user/me", headers=google_headers)[0] == 401
+    assert sql(f"SELECT COUNT(*) FROM AUTH_TOKEN_FAMILY WHERE id IN ('{google_session}','{legacy}') AND revoked=TRUE") == "2"
+    assert call(green, "/api/auth/sessions")["current"]["id"] == current["current"]["id"]
     call(green, "/api/auth/social/token", {}, expected=401, owner=ordinary_browser)
     assert sql("SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE provider_user_id='linked-account-fixture'") == "0"
     assert sql(snapshot) == original
-    print("PASS: account security password and fresh Google proof, separate OAuth and PKCE, refresh, Google/NAVER link, unlink, stale login denial and preserved credits")
+    print("PASS: account proof, Google/NAVER link, atomic Google unlink, related session revocation and preserved credits")
 
 
 def check_readiness(blue, green, mysql):
@@ -922,6 +959,17 @@ def main():
             until_ready(slots[0], pre_v24, expected=503)
             stop(pre_v24)
             assert run(*mysql, input=snapshot, capture_output=True) == before
+            before_sessions = start_backend(jar, slots[0], {**env, "SPRING_FLYWAY_TARGET": "24"},
+                                            temp / "bootstrap-v24.log", shared=False)
+            cleanup.callback(stop, before_sessions)
+            until_ready(slots[0], before_sessions, expected=503)
+            stop(before_sessions)
+            run(*mysql, input="""
+                INSERT INTO AUTH_TOKEN_FAMILY(id,member_no,expires_at_epoch)
+                VALUES ('00000000-0000-0000-0000-000000000025',98001,UNIX_TIMESTAMP()+3600);
+                INSERT INTO AUTH_REFRESH_TOKEN(token_hash,family_id)
+                VALUES (REPEAT('a',64),'00000000-0000-0000-0000-000000000025');
+                """)
             bootstrap = start_backend(jar, slots[0], env, temp / "bootstrap.log", shared=False)
             cleanup.callback(stop, bootstrap)
             until_ready(slots[0], bootstrap)
@@ -929,9 +977,14 @@ def main():
             assert run(*mysql, input=snapshot, capture_output=True) == before
             assert run(*mysql, input="SELECT success FROM flyway_schema_history WHERE version='24';",
                        capture_output=True).strip() == "1"
+            assert run(*mysql, input="""
+                SELECT COUNT(*) FROM AUTH_TOKEN_FAMILY f JOIN AUTH_REFRESH_TOKEN t ON t.family_id=f.id
+                WHERE f.id='00000000-0000-0000-0000-000000000025' AND f.login_method='LEGACY_UNKNOWN'
+                    AND f.created_at_epoch IS NULL AND NOT f.revoked AND NOT t.used AND t.token_hash=REPEAT('a',64);
+                """, capture_output=True).strip() == "1"
             assert run(*mysql, input="SELECT CONCAT(source,':',remaining,':',daily_limited) FROM CREDIT_GRANT WHERE member_no=98001;",
                        capture_output=True).strip() == "LEGACY:10:0"
-            print("PASS: V20/V21/V22/V23 readiness rejected; V24 preserves credentials, links, legacy credit and history")
+            print("PASS: V20 through V24 readiness rejected; V25 preserves credentials, links, legacy credit, sessions and history")
             check_or_apply(mysql)
             check_or_apply(mysql)
             processes = []

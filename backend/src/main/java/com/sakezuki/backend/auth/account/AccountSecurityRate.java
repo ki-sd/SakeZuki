@@ -13,7 +13,8 @@ import org.springframework.web.server.ResponseStatusException;
 @RequiredArgsConstructor
 class AccountSecurityRate {
     enum Operation {
-        READ(60), CREATE(8), PASSWORD(5), OAUTH_PREPARE(8), OAUTH_START(8), CALLBACK(16), CHANGE(10);
+        READ(60), CREATE(8), PASSWORD(5), OAUTH_PREPARE(8), OAUTH_START(8), CALLBACK(16), CHANGE(10),
+        SESSION_READ(60), SESSION_CHANGE(10);
 
         final int limit;
 
@@ -26,7 +27,7 @@ class AccountSecurityRate {
 
     @Transactional(noRollbackFor = RateLimited.class)
     public void check(long member, Operation operation) {
-        if (!config.enabled()) return;
+        if (!config.enabled() && operation != Operation.SESSION_READ && operation != Operation.SESSION_CHANGE) return;
         long now = clock.instant().getEpochSecond();
         long window = now - Math.floorMod(now, 60);
         db.update("""

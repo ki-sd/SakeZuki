@@ -65,3 +65,5 @@ Google·NAVER 소셜 신규 가입과 온보딩 지급을 승인 정책으로 �
 [AUTH-NEXT-06 Turnstile 및 어뷰징 방어](AUTH-NEXT-06_TURNSTILE.md)에서 신규 검증 스키마·격리 QA·별도 운영 승인 항목을 확인한다.
 
 [AUTH-NEXT-07 계정 연결·해제 및 복구](AUTH-NEXT-07_ACCOUNT_SECURITY.md)에 V24, 로그인 수단 변경, 독립 QA 및 운영 승인 조건을 기록한다.
+
+AUTH-NEXT-08 변경에는 Refresh CSRF 수정, 본인 세션 조회·폐기, JWT 차단 및 V25가 포함된다. 운영 전환 조건은 [세션 관리](AUTH-NEXT-08_SESSION_MANAGEMENT.md)에 기록한다.

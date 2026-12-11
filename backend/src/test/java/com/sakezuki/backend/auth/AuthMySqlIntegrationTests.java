@@ -56,6 +56,7 @@ class AuthMySqlIntegrationTests {
     @Autowired AuthService auth;
     @Autowired MemberService members;
     @Autowired JwtTokenProvider jwt;
+    @Autowired com.sakezuki.backend.auth.service.RefreshTokenService sessions;
     @Autowired JwtProperties jwtProperties;
     @Autowired com.sakezuki.backend.identity.IdentityProperties identityPolicy;
     @Autowired AuthProperties authPolicy;
@@ -192,11 +193,12 @@ class AuthMySqlIntegrationTests {
         }
     }
 
-    @Test void flywayV4V20AndV24AndActualTablesAreValid() {
-        assertEquals(24, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1", Integer.class));
+    @Test void flywayAuthHistoryAndActualTablesAreValid() {
+        assertEquals(25, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='20' AND success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='4' AND success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='23' AND success=1", Integer.class));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='25' AND success=1", Integer.class));
         assertNotNull(db.queryForList("SELECT token_hash,provider_key,consumed_epoch FROM ONBOARDING_VERIFICATION_ATTEMPT LIMIT 0"));
         assertNotNull(db.queryForList("SELECT token_hash,family_id,used FROM AUTH_REFRESH_TOKEN LIMIT 1"));
     }
@@ -368,7 +370,10 @@ class AuthMySqlIntegrationTests {
                 org.springframework.security.oauth2.jwt.JwsHeader.with(org.springframework.security.oauth2.jose.jws.MacAlgorithm.HS256).build(), claims)).getTokenValue();
         var browser = new Browser(); assertEquals(401, browser.get("/api/user/me", expired).statusCode());
         assertEquals(before, jwtProperties.getAccessTokenExpiration());
-        String admin = jwt.createAccessToken(new CustomUserDetails(memberNo, email, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+        var legacy = jwt.createAccessToken(new CustomUserDetails(memberNo, email, null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+        assertEquals(401, browser.get("/api/user/me", legacy).statusCode());
+        String admin = jwt.createAccessToken(new CustomUserDetails(memberNo, email, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))),
+                sessions.issue(memberNo).familyId());
         assertEquals(200, browser.get("/api/user/me", admin).statusCode());
     }
 
