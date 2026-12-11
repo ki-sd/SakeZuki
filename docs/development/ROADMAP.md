@@ -1,6 +1,15 @@
 # 개발 로드맵
 
-우선순위는 작업 순서 제안이다. PARTIALLY READY는 일부 환경 제약을 기록한 상태다. PLANNED는 착수 전, BLOCKED는 명시된 조건 대기, IN_REVIEW는 PR 검토 중이다. DONE과 운영 적용을 별도로 기록한다. 연결된 Issue/PR가 없는 작업은 미등록이다.
+2026-12-12 KST. 우선순위는 다음 작업의 순서를 제안한다. 병합과 격리 검증, 운영 적용은 각 근거에 따라 표시한다.
+
+| 다음 작업 | 상태 | 착수·완료 기준 |
+| --- | --- | --- |
+| OPS / OCI A1 사전점검 | 저장소 검토 완료 · 운영 확인 BLOCKED | 전체 인벤토리, 당월 사용량, 한도, 자동화, 기준선 및 복구 증적 확보. [콘솔 확인 절차](../operations/OCI_A1_PREFLIGHT.md) |
+| OPS / A1 순차 증설 및 검증 | BLOCKED | 사전점검과 사용자 승인 후 한 대씩 진행. 첫 서버 기동·서비스·볼륨을 확인한 뒤 두 번째 서버를 진행한다. [증설 ADR](../adr/oci-a1-resource-scaling.md) |
+| AUTH-NEXT-10 / 회원 탈퇴·관리자 회원 관리 | 착수 예정 | 07·08의 세션/계정 경계를 재사용한다. 보존·탈퇴·재가입 정책 확정 후 설계와 검증을 진행한다. [완료 기준](AUTH-NEXT-01_DELIVERY.md#작업-순서와-완료-기준) |
+| AUTH-NEXT-11 / 종합 QA 및 공개 활성화 검토 | 착수 예정 · 공개 승인 대기 | 관련 기능의 종합 격리 QA와 운영 조건 확인 후 기능별 승인. [검증 계획](AUTH-NEXT-01_DELIVERY.md) |
+
+## 구현 및 운영 항목
 
 | ID / 우선순위 | 작업·상태 | 선행·완료 기준 | Issue/PR·운영 |
 | --- | --- | --- | --- |
@@ -12,13 +21,13 @@
 | IMG-03B-1 / P1 | 카탈로그 출처·레거시 호환성 · DONE | 출처 FK, backfill, Tools 경계 | [전환 기록](IMG-03B-1_CATALOG_SOURCES.md) · 미적용 |
 | IMG-03B-2 / P1 | Tools·Backend 공통 이미지 처리 모듈 · DONE | IMG-03B-1 이후. Gradle·Docker 호환 검증 | [모듈 기록](IMG-03B-2_IMAGE_CORE.md) · 미적용 |
 | IMG-03B-3 / P1 | 이미지 자산 메타데이터·Backend 이미지 제공 · DONE | V10 자산·권리, 검증 저장 및 공개 제공 | [이미지 자산](IMG-03B-3_IMAGE_ASSETS.md) · 미적용 |
-| IMG-03C / P1 | 1 계획 · DONE (#25) / 2A WebP 입력 · DONE (#27) / 2B 실행·재개 · IN_REVIEW / IT 실제 이관·API · PASS / 브라우저 추가 확인 · IN_REVIEW / 3 운영 이관 · PLANNED | V10 WebP 원본 MIME 및 신뢰 승인 원장 선행 | [IMG-03C-2B 개인 실행기](IMG-03C-2B_CATALOG_IMAGE_EXECUTION.md) |
-| AUTH-01 / P0 | Google 가입 최소화 · IN_REVIEW | V17, 가입 약관 검증 및 운영자의 문서 승인 | [가입·배포 안내](AUTH-01_SIGNUP_POLICY.md) |
-| AUTH-01B / P0 | 첫 운영자 일반 계정 · IN_REVIEW | V17과 운영자 실행 승인, IMG-03D 소유자 확인 | [운영 절차](AUTH-01B_INITIAL_OWNER.md) |
-| AUTH-02 / P1 | 이메일 가입과 방문자별 체험 · IN_REVIEW | 운영 약관 확정, V18 배포, 필요 시 체험 활성화 | [가입·배포 런북](AUTH-02_SIGNUP_AND_DEMO.md) |
-| AUTH-NEXT-01 / P1 | 정책·상세 설계 · 문서 검토 | AUTH-NEXT-02 신규 가입 게이트부터 분리 구현. 신규 공개 가입은 02–06 공동 검증과 승인 후 활성화 | [승인 정책](AUTH-NEXT-01_POLICY.md) · [구현 순서](AUTH-NEXT-01_DELIVERY.md) |
-| IMG-03D / P1 | 운영 카탈로그 개인 이미지 병렬 이관 · IN_REVIEW | PR #32 병합, 운영 CA·권한 및 복구 검증, 별도 실행 승인 | [운영 런북](IMG-03D_OPERATING_IMAGE_MIGRATION.md) |
-| IMG-04 / P0 | 기존 검증 이미지 공개 제공 · IN_REVIEW | 공개 승인 증빙, 기존 PRIVATE_DELIVERY 읽기 연결, 운영 승인 | [공개 전환 런북](IMG-04_PUBLIC_CATALOG_IMAGES.md) |
+| IMG-03C / P1 | 계획·WebP·개인 실행기 병합 (#25·#27·#28), 파일럿 기록 병합 (#32) | 사용자 OCI 이관·API 각 20/20 및 브라우저 소유권 확인 | [실행기](IMG-03C-2B_CATALOG_IMAGE_EXECUTION.md) · [파일럿](IMG-03C_IT_OCI_PREFLIGHT.md) |
+| AUTH-01 / P0 | Google 가입 최소화 · 병합 (#34) | 승인 약관과 V17 | [가입·배포 안내](AUTH-01_SIGNUP_POLICY.md) |
+| AUTH-01B / P0 | 초기 운영자 일반 계정 · 병합 (#35) | 사용자 제공 이전 기록에서 V17 및 초기 계정 준비 확인 | [운영 절차](AUTH-01B_INITIAL_OWNER.md) |
+| AUTH-02 / P1 | 이메일 가입과 방문자별 체험 · 병합 (#37) | V18의 당시 가입·체험 정책. 현재 신규 가입 기본값은 AUTH-NEXT-02를 따른다. | [가입·배포 런북](AUTH-02_SIGNUP_AND_DEMO.md) |
+| AUTH-NEXT-01~09 / P1 | 정책·설계부터 개인화까지 병합 (#43, #45–#53) | V25 구현, 병합 후 격리 CI 통과. 공개 가입·최초 지급 및 개인화 운영 활성화는 승인 대기 | [승인 정책](AUTH-NEXT-01_POLICY.md) · [개인화](AUTH-NEXT-09_PERSONALIZED_RECOMMENDATION.md) |
+| IMG-03D / P1 | 운영 카탈로그 개인 이미지 이관 도구 · 병합 (#33) | 사용자 제공 이전 운영 기록에서 4,036건 검증 및 원본 404 1건 | [운영 런북](IMG-03D_OPERATING_IMAGE_MIGRATION.md) · [운영 기록](PROJECT_STATE.md#auth-01-운영-가입) |
+| IMG-04 / P0 | 기존 검증 이미지 공개 제공 · 구현 병합 (#36) | 공개 승인 증빙과 기존 PRIVATE_DELIVERY 읽기 연결. 현재 운영 적용은 미확인 | [공개 전환 런북](IMG-04_PUBLIC_CATALOG_IMAGES.md) |
 | UGC-01 / P1 | 사용자 제보 스키마 및 Backend API · DONE | IMG-03B-3. 제출, 리비전, 첨부, 소유자 API 및 제한 | [제보 API](UGC-01_SUBMISSIONS.md) · 미적용 |
 | UGC-02A / P1 | 관리자 제보 검수 Backend · DONE | 역할 재검증·후보·리비전·반려·보완 | [QA·병합](UGC-02A_QA_PR17.md#최종-독립-qa와-병합) · 미적용 |
 | UGC-02B / P1 | 이미지 없는 카탈로그 승인 · DONE | 02A 및 공개 쓰기 선행 조건. 식별자·원자적 등록 | [공개 승인](UGC-02B_CATALOG_APPROVAL.md) · 미적용 |
@@ -28,11 +37,11 @@
 | UGC-04A / P1 | 카탈로그 정합성 및 안전장치 · MERGED | 역방향 충돌·DB 역할·통합 테스트 격리 | [UGC-04A](UGC-04A_CATALOG_SAFETY.md) |
 | UGC-04B / P1 | 운영 전 통합 재검증 · DONE | 장시간 교차 Writer 부하, Windows 종료, 운영 전환 리허설 | [UGC-04B](UGC-04B_OPERATIONAL_READINESS.md) |
 | UI-01 / P1 | 기존 사케 검색 메인 페이지 복원 · DONE | 기존 목록·검색·상세·이미지와 인증 계약 검증 | [UI-01](UI-01_SEARCH_HOME.md) |
-| OPS-01 / P2 | OCI ARM64 재배포 · PLANNED | 적용 후보·백업/복원 확인·사용자 승인. 운영 SHA, health, 볼륨과 데이터 보존 기록. 운영 점검 SQL·덤프 리베이스 P3 검토 | 미등록 · 기존 내부 기동만 사용자 확인 |
-| OPS-02 / P2 | 도메인·HTTPS·Google OAuth 운영 검증 · BLOCKED | 도메인·인증서·redirect URI 승인 후 실제 왕복과 쿠키·프록시 확인 | 미등록 · 미적용 |
-| OPS-03 / P2 | Jenkins Agent·자동 배포 · PLANNED | 환경 연결·권한·실패 시 복구·배포 승인 조건 검증 | 미등록 · 미연결 |
+| OPS-01 / P2 | OCI ARM64 배포와 Blue/Green 전환 · 운영 승인 대기 | A1 증설 후 실측, 운영 후보·DB 호환·백업과 롤백 확인. 운영 점검 SQL·덤프 리베이스는 후속 검토 | [운영 런북](../operations/JENKINS_BLUE_GREEN.md) |
+| OPS-02 / P2 | 도메인·HTTPS·Google OAuth 운영 검증 · 운영 상태 미확인 | 승인된 도메인·인증서·redirect URI 및 실제 왕복, 쿠키와 프록시 확인 | [OCI 배포 절차](../oci-public-deployment.md) |
+| OPS-03 / P2 | Jenkins Agent·자동 배포 · 구현 병합 (#42), 실제 구축 승인 대기 | 증설 후 승인된 Controller·Agent 연결, ARM64 빌드·기동, 권한과 실패 복구 검증 | [Blue/Green 런북](../operations/JENKINS_BLUE_GREEN.md) |
 
-운영 준비 범위와 제약은 [현재 상태](PROJECT_STATE.md)와 [OCI 절차](../oci-public-deployment.md)를 참조한다. 이번 문서 PR은 이미지·UI·인프라 신규 구현을 포함하지 않는다.
+운영 준비 범위와 제약은 [현재 상태](PROJECT_STATE.md)와 [OCI 절차](../oci-public-deployment.md)를 참조한다.
 
 ## IMG-SOURCE 후속 조사
 

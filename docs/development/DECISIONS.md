@@ -1,6 +1,6 @@
 # 결정 기록
 
-기존 구현은 main과 연결된 근거를 기준으로 기록했다. 확인 날짜는 2026-11-27 KST이며 과거 결정일이 확인된 경우 관련 PR에서 확인한다. Accepted는 구현 또는 사용자 확정, Proposed는 검토 중이다. 대체 시 원래 기록을 Superseded로 남기고 후속 결정 ID를 연결한다.
+개별 결정의 시점과 적용 범위는 연결된 PR 또는 상세 문서를 따른다. Accepted는 사용자 승인 또는 채택한 구현을 뜻한다. 운영 적용 상태는 [현재 상태](PROJECT_STATE.md)에 기록한다. 대체한 결정은 Superseded로 남기고 후속 근거를 연결한다.
 
 | ID | 상태 | 배경·결정·대안과 이유 | 영향·근거·재검토 조건 |
 | --- | --- | --- | --- |
@@ -27,6 +27,12 @@ DEC-014의 온보딩 진행은 V19 cohort와 분리한다. 두 방향 중 승인
 AUTH-NEXT-09는 음식→사케의 공용 생성 결과에서 동의한 취향으로 순서만 보정한다. 후보와 1위를 유지하고 외부 요청에 프로필 데이터를 추가하지 않는다. [개인화의 적용 근거와 캐시](AUTH-NEXT-09_PERSONALIZED_RECOMMENDATION.md)
 
 - UGC-02B는 승인 입력과 반려·보완 결정을 별도 API 및 원장으로 관리한다. V9 잠금 아래 기존 카탈로그까지 검사하고, 양조장과 정규화한 일본어 이름의 충돌은 현재 검수 단계로 반환한다. [승인 식별·원장 계약](UGC-02B_CATALOG_APPROVAL.md)
+
+## 운영 배포와 A1 증설
+
+PR #42에서 Jenkins·Nginx Blue/Green 구성을 채택했다. 인증 상태는 기존 MySQL의 Spring Session JDBC로 공유하며 실제 Jenkins 연결과 운영 전환은 별도 승인 대상이다. [구현과 전환 절차](../operations/JENKINS_BLUE_GREEN.md)
+
+[OCI Ampere A1 증설 ADR](../adr/oci-a1-resource-scaling.md)은 Oracle Support의 비용 정책 회신과 두 대의 순차 증설안을 기록한다. 실제 사양, 당월 테넌시 사용량과 복구 준비는 [사전점검](../operations/OCI_A1_PREFLIGHT.md)에서 확인한다. 증설 및 운영 검증 대기다.
 
 ## 관리자 검수 화면의 세션과 읽기 응답
 

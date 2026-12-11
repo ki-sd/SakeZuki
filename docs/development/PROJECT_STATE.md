@@ -1,16 +1,23 @@
 # 현재 프로젝트 상태
 
-2026-11-30 KST 기록. 저장소 기준 `main@5eb51245dd542627d13f52ac983e04d52bd600ee`. 세션 시작 시 다시 확인한다.
+2026-12-12 KST 기준 원격 `main`은 `c1946a2a867fd8206fd6afe7ffb6ee0396d7347e`다. AUTH-NEXT-09가 [PR #53](https://github.com/ki-sd/SakeZuki/pull/53)으로 병합됐다. [병합 후 CI](https://github.com/ki-sd/SakeZuki/actions/runs/48787095209)와 [PR HEAD CI](https://github.com/ki-sd/SakeZuki/actions/runs/48737034440)가 통과했다. Antigravity 독립 QA 판정은 사용자 제공 기준 READY다.
 
-| 영역 | main 구현 및 상태 |
+| 영역 | main 구현 |
 | --- | --- |
-| backend | Java 21, Spring Boot 4.1.2, Spring AI 2.0.1, Spring Security, MyBatis. 사케 검색·상세, 양방향 추천, 본인확인·크레딧·기록 API |
-| frontend | Next.js App Router, React 19, TypeScript, TanStack Query. 검색 홈, 상세·추천·마이페이지·무료 편집 예시 4건 |
-| DB | MySQL 8.4, main의 Flyway V1–V14. 초기·회원·크레딧, 카탈로그 출처, 이미지 자산, 제보·관리자 결정 및 공개 승인 원장. V14 이미지 승인 작업은 기본 비활성 |
-| 추천 | DB 후보를 Gemini가 재랭킹하고 공용 캐시를 활용. 유료 추천은 개인 스냅샷과 분리. 같은 조건의 유효한 개인 기록을 먼저 제시하고 무료 재열람 또는 새 추천 선택 |
-| 권한·크레딧 | Google OAuth2·JWT, refresh 회전과 재사용 탐지. 본인·성인확인 완료 시 최초 10크레딧, 캐시 여부와 무관하게 새 추천 1크레딧. 예약·확정·실패 복구와 멱등성 유지. 개인 기록 30일 무료 재열람 |
-| 외부 연동 | 본인확인 실제 사업자·PG 미연동. 공개 예시는 수동 편집 데이터이며 생성/차감 없음 |
-| 이미지 및 수집 | 이미지 URL과 실패 시 대체 UI 사용. tools의 수집·파싱·번역은 별도 Gradle 모듈. 기존 외부 URL 로딩 장애 보고. Tools의 R2 저장 파이프라인이 main에 반영됐으며 Windows 개발 버킷 핵심 검증을 통과했다. IMG-03B-1 출처 구조는 main에 병합됐다. 공통 이미지 모듈은 main에 병합됐다. IMG-03B-3 자산 기반은 PR #15로 main에 병합됐다. 사용자 제보 Backend는 PR #16, 관리자 검수 Backend는 최종 독립 QA 후 PR #17에서 병합됐다. [IMG-03A-IT](IMG-03A_IT_R2_SMOKE.md) · [카탈로그 설계](UGC_CATALOG_ARCHITECTURE.md) |
+| 백엔드·프런트엔드 | Java 21, Spring Boot, Spring Security, MyBatis와 Next.js App Router, React, TypeScript. 사케 검색·상세, 양방향 추천, 편집 추천 예시, 마이페이지와 제보·검수 화면 |
+| 데이터베이스 | MySQL 8.4. [Flyway 구현 V1–V25](../../backend/src/main/resources/db/migration). V19–V25는 가입 cohort, 회원 식별, 온보딩, 지급분, Turnstile, 계정 연결과 로그인 세션을 다룬다. |
+| 회원·세션 | 기존 로그인과 Google·NAVER 신규 가입 게이트, 온보딩, 계정 연결·해제와 세션 조회·폐기 구현. 두 슬롯의 공유 인증 상태는 MySQL JDBC를 사용한다. [가입 게이트](AUTH-NEXT-02_SIGNUP_GATE.md) · [세션과 V25 전환](AUTH-NEXT-08_SESSION_MANAGEMENT.md) |
+| 크레딧·추천 | 새 추천 1크레딧, 멱등성·실패 복구, 기존 기록 30일 무료 열람. DB 후보를 Gemini가 재랭킹하며 공용 캐시를 사용한다. 선택형 음식→사케 개인화도 병합됐다. 공개 가입·신규 최초 지급·개인화의 코드 기본값은 비활성이다. [지급분](AUTH-NEXT-05_CREDIT_LIFECYCLE.md) · [개인화](AUTH-NEXT-09_PERSONALIZED_RECOMMENDATION.md) |
+| 이미지·제보 | 이미지 정규화·R2 저장·카탈로그 공개 제공, 제보 승인과 복구 도구 병합. 운영 전환·복구 리허설은 격리 완료. [이미지 공개](IMG-04_PUBLIC_CATALOG_IMAGES.md) · [UGC 리허설](UGC-04B_OPERATIONAL_READINESS.md) |
+| 배포 | Jenkins·Nginx Blue/Green 구현은 [PR #42](https://github.com/ki-sd/SakeZuki/pull/42)로 병합됐다. GitHub Actions의 격리 전환과 공유 인증 검증은 통과했다. [운영 런북](../operations/JENKINS_BLUE_GREEN.md) |
+
+## 운영 상태와 다음 단계
+
+- 최신 운영 배포 SHA, 운영 Flyway 적용 버전, 현재 회원 수, 기능 플래그, 서비스 배치와 백업 복원 상태는 **UNKNOWN**이다. 이전 사용자 제공 운영 기록은 아래에 보존한다.
+- 2026-12-11 Oracle Support 회신을 받았다. OCI 실측·당월 사용량·자동 생성 작업·복구 확인이 남아 있어 증설은 **BLOCKED**다. [OCI 사전점검](../operations/OCI_A1_PREFLIGHT.md)
+- 순차 증설과 후속 검증을 마친 뒤 실제 Jenkins 연결과 배포를 별도 승인으로 진행한다. 회원 탈퇴·관리자 기능(AUTH-NEXT-10)과 종합 QA·공개 활성화 검토(AUTH-NEXT-11)는 [로드맵](ROADMAP.md)을 따른다.
+
+## 이전 검증과 운영 기록
 
 PR #2 인증·크레딧은 main에 병합됐다. PR #3은 선행 브랜치에 병합됐고, PR #4가 그 결과를 main에 반영했다. 아래 CI는 PR #4 head `70710bb5964f4e42ae56be02f22ff82a1377907b` 대상이다. main 병합 커밋과 SHA는 다르며 Git tree는 동일하다. backend 28 + MySQL 24, frontend 16, Chromium 9 및 Linux Docker HTTP/HTTPS 통과가 기록돼 있다. [PR #2](https://github.com/ki-sd/SakeZuki/pull/2) · [PR #3](https://github.com/ki-sd/SakeZuki/pull/3) · [PR #4](https://github.com/ki-sd/SakeZuki/pull/4) · [CI](https://github.com/ki-sd/SakeZuki/actions/runs/44987630641)
 
@@ -26,11 +33,11 @@ IMG-03C-1은 PR #25로 main에 병합됐다. 읽기 전용 이미지 인벤토�
 
 [AUTH-NEXT-09](AUTH-NEXT-09_PERSONALIZED_RECOMMENDATION.md)는 음식→사케의 기존 추천 순서에 선택형 취향 보정을 추가한다. 이 구현은 운영 기본 비활성이며 공개 가입과 최초 지급 정책은 기존 승인 범위를 따른다.
 
-## 사용자 제공 운영 기록
+### 초기 내부 기동 기록 (사용자 제공)
 
 OCI AlwaysFree-A1-2, Ubuntu 24.04 LTS ARM64, 1 OCPU / RAM 6GB / swap 2GB. Docker와 Compose, MySQL·Spring Boot·Next.js·Nginx가 기동했고 Flyway V1-V5 및 MySQL 영속 볼륨이 확인됐다. Backend HTTP 200/UP, frontend HTTP 200, SSH 터널로 내부 접근 가능하다고 사용자가 확인했다. 사케 10,337건 중 이미지 URL 보유 4,037건, 미보유 6,300건이다.
 
-운영 배포 SHA는 미확인이다. 이미지 URL 보유 수는 실제 표시 성공 수가 아니다. IMG-01에서 Flyway 시드의 URL 보유 수를 재현했다. 원본 응답은 Cloud 프록시에서 차단돼 개편·권리 여부는 미확인이다. [IMG-01 조사](IMG-01_IMAGE_SOURCES.md) 공개 도메인·HTTPS·운영 OAuth·Jenkins 연결은 미완료다. 운영 서버를 이번 개발 인수인계 작업에서 다시 검사하지 않았다. [OCI 배포 절차](../oci-public-deployment.md) · [후속 계획](ROADMAP.md)
+당시 운영 배포 SHA는 확인되지 않았다. URL 보유 수는 시드 데이터의 집계다. IMG-01에서 Flyway 시드의 URL 보유 수를 재현했다. 원본 응답은 Cloud 프록시에서 차단돼 개편·권리 여부는 미확인이다. [IMG-01 조사](IMG-01_IMAGE_SOURCES.md) 당시 공개 도메인·HTTPS·운영 OAuth·Jenkins 연결은 미완료로 기록됐다. [OCI 배포 절차](../oci-public-deployment.md) · [후속 계획](ROADMAP.md)
 
 ## IMG-SOURCE 후속 조사
 
@@ -46,7 +53,7 @@ PR #28 독립 QA의 R14 조건부 판정과 대량 CLI·R16·혼합 로그아웃
 
 IMG-03C-IT는 사용자 OCI 실측에서 실제 이관과 소유자 API가 각각 20/20 PASS다. 실제 브라우저의 소유자 표시·비소유자 미표시까지 확인했다. [PR #32](https://github.com/ki-sd/SakeZuki/pull/32)는 main 커밋 `d82a678225e4b01aa2a0103289dad39932d6f227`에 병합됐다. [실측 및 최종 QA](IMG-03C_IT_OCI_PREFLIGHT.md#oci-api-실측과-pr-32-최종-qa)
 
-IMG-03D는 실제 운영 카탈로그를 1개 Run과 기본 2스레드로 처리하는 [운영 이관 도구와 런북](IMG-03D_OPERATING_IMAGE_MIGRATION.md)을 추가한다. 운영 데이터의 범위와 계정·TLS·백업 복구 및 실행 승인 확인이 남아 있다.
+IMG-03D는 1개 Run과 기본 2스레드로 처리하는 [운영 이관 도구와 런북](IMG-03D_OPERATING_IMAGE_MIGRATION.md)을 PR #33으로 추가했다. 당시 사용자 제공 운영 결과는 아래 AUTH-01 기록을 참조한다.
 
 ## AUTH-01 운영 가입
 
@@ -55,10 +62,6 @@ IMG-03D는 실제 운영 카탈로그를 1개 Run과 기본 2스레드로 처리
 AUTH-01이 PR #34로 병합됐다. 사용자는 정식 약관·PASS·SMS·이메일 가입을 보류했다. V17 운영 적용과 초기 계정 생성, MySQL TLS 및 이관 역할 준비는 [AUTH-01B 런북](AUTH-01B_INITIAL_OWNER.md)을 따른다.
 
 사용자 제공 운영 기록 기준 PR #35 배포, V17, 운영 회원 1번, MySQL TLS·이관 역할 준비 및 IMG-03D 전체 실행이 완료됐다. 검증 객체 4,036건의 공개 전환은 [IMG-04](IMG-04_PUBLIC_CATALOG_IMAGES.md)에서 다룬다.
-
-## AUTH-NEXT-01 승인 정책과 현재 동작
-
-Google·NAVER 소셜 신규 가입과 온보딩 지급을 승인 정책으로 기록했다. 현재 main 동작과 후속 구현을 구분한다. 최신 운영 가입 플래그·회원 수·배포 SHA는 UNKNOWN이다. Oracle Support 회신을 기다리는 동안 운영 CI/CD와 배포는 보류한다. [승인 정책](AUTH-NEXT-01_POLICY.md)
 
 ## AUTH-02 일반 가입과 체험
 

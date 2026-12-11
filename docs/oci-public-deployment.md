@@ -1,10 +1,10 @@
 # OCI 공개 배포 준비
 
-실서비스에 배포하거나 main에 병합하지 않았다. 현재 변경은 검증과 외부 계약을 마친 뒤 적용할 준비 구성이다.
+이 문서는 초기 OCI Compose 공개 구성과 당시 검증 경계를 남긴다. 현재 운영 SHA, 적용 스키마와 기능 플래그는 [프로젝트 상태](development/PROJECT_STATE.md)를 참조한다. 실제 Jenkins 연동과 현재 릴리스 전환은 [Blue/Green 런북](operations/JENKINS_BLUE_GREEN.md), 인스턴스 증설은 [A1 사전점검](operations/OCI_A1_PREFLIGHT.md)을 따른다.
 
 ## 데이터와 프로젝트 이름
 
-기존 Compose 프로젝트 이름·실제 MySQL 볼륨 이름을 먼저 `docker compose ls`, `docker volume ls`, `docker inspect sakezuki-mysql`로 확인한다. 같은 프로젝트 이름을 유지하고 기존 DB 백업 및 복원 검증 후 V5를 적용한다. `down -v`, volume 삭제, Flyway clean, 기존 migration 수정으로 초기화하지 않는다. 새 테이블이 추가되는 MySQL DDL이므로 적용 중 실패하면 데이터 삭제 대신 history와 실제 DDL 상태를 조사한다.
+기존 Compose 프로젝트 이름·실제 MySQL 볼륨 이름을 먼저 `docker compose ls`, `docker volume ls`, `docker inspect sakezuki-mysql`로 확인한다. 초기 릴리스는 같은 프로젝트 이름을 유지하고 기존 DB 백업 및 복원 검증 후 V5를 적용하는 절차였다. 후속 릴리스는 운영 Flyway 이력과 대상 버전의 전환 절차를 먼저 대조한다. `down -v`, volume 삭제, Flyway clean, 기존 migration 수정으로 초기화하지 않는다. 새 테이블이 추가되는 MySQL DDL이므로 적용 중 실패하면 데이터 삭제 대신 history와 실제 DDL 상태를 조사한다.
 
 ## 설정
 
