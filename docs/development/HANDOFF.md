@@ -2,21 +2,12 @@
 
 저장소는 `ki-sd/SakeZuki`, 기준은 원격 `main`이다. [공통 규칙](../../AGENTS.md)의 시작 순서에 따라 필요한 문서를 읽고, 실제 브랜치·HEAD·작업 트리·원격 PR을 확인한다.
 
-- IMG-03C-2B의 기준 main은 PR #27 병합 커밋 `5eb51245dd542627d13f52ac983e04d52bd600ee`다. UGC-04B는 사용자 제공 최종 독립 QA PASS 후 [PR #23](https://github.com/ki-sd/SakeZuki/pull/23)으로 병합됐다. UGC 개발 및 격리 리허설을 마쳤으며 운영 전환은 OPS에서 별도 승인한다. [검증 근거](UGC-04B_OPERATIONAL_READINESS.md#최종-독립-qa와-병합)
-- DEV-01은 게시된 Cloud 환경의 복원과 개발 기준선을 확인했다. 실제 명령·대상 SHA·Cloud Docker 빌드 제약 및 CI 결과는 [Cloud 기준선 기록](CLOUD_SETUP.md#dev-01-cloud-기준선)을 참조한다.
-- [IMG-01](IMG-01_IMAGE_SOURCES.md)에서 기존 이미지 구조와 시드, 표본을 정리했다. 승인된 접속 환경에서 원본 응답과 공식 약관 확인을 이어간다. [IMG-02 dry-run](IMG-02_PRODUCT_MAPPING.md)은 합성 입력으로 검증했다. 실제 후보 검수와 이용 조건 확인이 남아 있다. IMG-02와 IMG-03A는 PR #9를 통해 main에 반영됐다.
-- [IMG-03A](IMG-03A_IMAGE_STORAGE.md)는 Tools에서 합성 이미지를 검증·변환하고 모의 저장 응답의 무결성을 확인했다. IMG-03B는 [출처·호환성](IMG-03B-1_CATALOG_SOURCES.md), 공통 이미지 처리 모듈, 이미지 자산·Backend 제공으로 나뉜다. 실이미지 처리는 이용 허가와 상품 승인 확인이 필요하다.
-- [IMG-03A-IT](IMG-03A_IT_R2_SMOKE.md)의 핵심 검증은 사용자의 Windows 실행에서 통과했다. 읽기 전용 권한 검증은 미실행이고 테스트 객체 정리 여부는 확인 대기다.
-- [카탈로그 제보·IMG-03B 설계](UGC_CATALOG_ARCHITECTURE.md)에서 제보와 공개 카탈로그 분리, IMG-03C와 UGC의 공통 자산 계약, UGC-01/02/03의 구현 범위를 제안했다. [IMG-03B-2 공통 모듈](IMG-03B-2_IMAGE_CORE.md)은 병합됐다. [IMG-03B-3](IMG-03B-3_IMAGE_ASSETS.md)은 V10, 검증 저장, 공개 게이트웨이와 URL 호환을 구현했다. [독립 QA PASS](IMG-03B-3_QA_PR15.md#최종-독립-qa-및-병합)를 확인했다. [UGC-01 제보 API](UGC-01_SUBMISSIONS.md)는 병합됐다. [UGC-02A 관리자 검수](UGC-02A_ADMIN_REVIEW.md)는 [최종 독립 QA PASS 후 병합](UGC-02A_QA_PR17.md#최종-독립-qa와-병합)됐다. [UGC-02B 공개 승인](UGC-02B_CATALOG_APPROVAL.md)은 이미지 없이 공개할 수 있는 리비전의 승인 원장과 V9 카탈로그 쓰기 계약을 구현한다.
-- 운영 장애, 본인확인/PG·이미지 권리, 운영 SHA는 [현재 상태](PROJECT_STATE.md)에서 확인한다. 실키, 외부 API 호출, R2 실제 업로드, 배포 등은 [승인 범위](../../AGENTS.md)를 따른다.
+## 이어서 할 일
 
-- [UGC-03B 관리자 화면](UGC-03B_ADMIN_REVIEW_UI.md)의 경로·API·독립 검증 절차를 확인한다. [PR #21 독립 QA 후속](UGC-03B_QA_PR21.md)에서 권한 재확인과 빈 polling을 재현한다. 별도 승인 전까지 운영 선행 조건과 이미지 Worker 기본 비활성 정책을 유지한다.
-
-- [IMG-03C-IT 역할별 R2 사전점검](IMG-03C_IT_R2_ROLE_PREFLIGHT.md)의 사용자 Windows 실행이 통과했다. GET 28회·PUT 17회·DELETE 6회, 8,139바이트 저장 및 이번 실행의 객체 6개 정리를 확인했다. [PR #31](https://github.com/ki-sd/SakeZuki/pull/31)에 깨끗한 체크아웃의 클래스패스 준비 수정과 검증 근거를 기록한다. 직접 공개 설정, 격리 DB 및 파일럿 실행 승인은 확인 대기다.
-
-[IMG-03C-IT 파일럿](IMG-03C_IT_REAL_CATALOG_PILOT.md)의 실제 OCI 이관과 API는 사용자 실측 각 20/20 PASS다. 소유자 이미지 표시·비소유자 미표시를 브라우저에서 확인했다. [최종 QA와 OCI 추가 확인](IMG-03C_IT_OCI_PREFLIGHT.md#oci-api-실측과-pr-32-최종-qa) 이후 PR #32는 `d82a678`로 병합됐다. `ui stop`은 격리 앱만 종료하며 원장과 객체는 보존한다.
-
-[AUTH-NEXT-09 개인화 추천](AUTH-NEXT-09_PERSONALIZED_RECOMMENDATION.md)의 예약 시점 취향과 기록 보존 경계를 확인한다. AUTH-NEXT-10은 회원 프로필·추천 이력의 보존 정책, AUTH-NEXT-11은 위험 기반 검증과 운영 품질·비용 평가를 이어받는다.
+1. [현재 상태](PROJECT_STATE.md)와 [작업 범위](WORKSTREAMS.md)에서 현재 원격 기준과 작업 충돌을 확인한다. AUTH-NEXT-09까지 병합됐다. 최신 구현 스키마는 V25이며 운영 적용 버전은 확인이 필요하다.
+2. OPS는 [OCI 사전점검](../operations/OCI_A1_PREFLIGHT.md)에서 차단된 인벤토리·비용·자동 생성·복구 항목을 확인한다. 2026-12-11 Oracle Support 회신은 [ADR](../adr/oci-a1-resource-scaling.md)에 요약했다. 사전점검과 사용자 승인 뒤 두 대를 순차 증설한다. 실제 Jenkins 구축과 Blue/Green 운영 전환은 [운영 런북](../operations/JENKINS_BLUE_GREEN.md)을 따르는 별도 작업이다.
+3. AUTH-NEXT-10은 세션 폐기, 회원 프로필과 추천 이력의 보존 경계에서 이어간다. 탈퇴·재가입·보존 정책은 승인 후 확정한다. AUTH-NEXT-11은 공개 가입·최초 지급·계정 기능·개인화의 종합 QA와 승인 조건을 확인한다. [세션 관리](AUTH-NEXT-08_SESSION_MANAGEMENT.md) · [개인화와 과금](AUTH-NEXT-09_PERSONALIZED_RECOMMENDATION.md) · [기존 QA 기준](../qa/README.md)
+4. [Cloud 설정](CLOUD_SETUP.md)에 따라 공유 도구를 재사용하고 전체 회귀 및 이미지 검증은 GitHub Actions에서 확인한다. UGC 운영 전환은 [격리 리허설](UGC-04B_OPERATIONAL_READINESS.md#최종-독립-qa와-병합)과 [복구 런북](../operations/UGC_BACKUP_RECOVERY_RUNBOOK.md)을 참조한다.
 
 ## 중단 시 체크포인트
 
@@ -26,9 +17,9 @@
 - 완료·미완료 범위, 수정 파일, 중요한 결정과 승인 대기 항목
 - 마지막 검증 SHA·명령·관찰 결과·실패 원인·다음 명령
 
-## 새 에이전트에 전달할 시작 문장
+## 이전 작업 인수인계
 
-> [UGC-04B 리허설](UGC-04B_OPERATIONAL_READINESS.md)의 실제 검증과 차이를 확인한다. [UI-01 기존 사케 검색 메인 페이지 복원](UI-01_SEARCH_HOME.md)의 라우팅과 검증을 확인한다. [IMG-03C 계획과 실행기 인수인계](IMG-03C_CATALOG_IMAGE_MIGRATION.md)에서 IMG-03C-1을 확인한다. [IMG-03C-2A WebP 입력](IMG-03C-2A_WEBP_INPUT_COMPATIBILITY.md)는 V10 원본 MIME 제약과 IMG-03C-2B 인수인계를 기록한다. OPS는 승인된 환경에서 두 런북을 대조하고 운영 점검 SQL과 덤프 리베이스를 개선한다. Windows Job Object는 [별도 실기](UGC-04B_WINDOWS_VALIDATION.md)로 남긴다.
+UGC-04B는 사용자 제공 독립 QA PASS 후 PR #23으로 병합됐다. UI-01은 [라우팅 및 QA](UI-01_SEARCH_HOME.md)를 참조한다. IMG-03A-IT Windows 핵심 검증은 통과했고 읽기 전용 검증과 테스트 객체 정리는 미확인이다. IMG-03C-IT는 [PR #31 역할별 사전점검](IMG-03C_IT_R2_ROLE_PREFLIGHT.md)과 [PR #32 OCI 실측](IMG-03C_IT_OCI_PREFLIGHT.md#oci-api-실측과-pr-32-최종-qa)에 기록했다. 후자는 실제 이관·API 각 20/20과 소유자·비소유자 표시를 확인했다. `ui stop`은 격리 앱을 종료하며 원장과 객체는 보존한다.
 
 ## IMG-SOURCE 후속 조사
 
@@ -44,7 +35,7 @@ PR #28 독립 QA의 R14 조건부 판정과 대량 CLI·R16·혼합 로그아웃
 
 ## IMG-03D 운영 이미지 이관
 
-PR #32 병합 이후 [IMG-03D 운영 런북](IMG-03D_OPERATING_IMAGE_MIGRATION.md)에 2스레드 처리, 원본 제한, 사전점검·백업·승인과 같은 Run의 재개를 기록한다. 운영 인증서·계정과 백업 복구를 확인하고 최종 PR 검증 후 운영자가 명시적으로 실행한다. 실제 운영 실행은 미실행이다.
+PR #32 병합 이후 [IMG-03D 운영 런북](IMG-03D_OPERATING_IMAGE_MIGRATION.md)에 2스레드 처리, 원본 제한, 사전점검·백업·승인과 같은 Run의 재개를 기록한다. 운영 인증서·계정과 백업 복구를 확인하고 최종 PR 검증 후 운영자가 명시적으로 실행한다. 이 문단은 구현 당시의 진행 상태다. 이후 사용자 제공 전체 이관 결과는 아래 IMG-04 항목에 기록했다.
 
 PR #33의 `1856088841a76f98b805ae6828436e6533389d4f`에서 Antigravity Hydrogen 독립 QA는 PASS였다. P0/P1은 0건이고, P2 1건은 STAGING 이벤트가 매니페스트에서 `UNKNOWN`으로 기록되는 문제였다. 로그 필터 수정 및 회귀 검증은 [운영 런북의 독립 QA 후속](IMG-03D_OPERATING_IMAGE_MIGRATION.md#pr-33-독립-qa-후속)에 기록했다.
 
@@ -54,7 +45,7 @@ Google 신규 가입에서 주소를 제거하고 전화번호를 선택 사항�
 
 ## AUTH-01B 초기 운영 소유자
 
-PR #34는 병합됐으며 사용자 제공 운영은 PR #33/V16 기준이다. 정식 가입을 닫은 상태에서 V17 적용 후 운영자 콘솔로 초기 일반 회원을 만든다. [Bootstrap 및 IMG-03D 운영 절차](AUTH-01B_INITIAL_OWNER.md)를 사용한다.
+PR #34 병합 당시 사용자 제공 운영은 PR #33/V16 기준이었다. 이후 PR #35/V17 적용 및 초기 회원 생성은 [이전 운영 기록](PROJECT_STATE.md#auth-01-운영-가입)에 남겼다. [Bootstrap 및 IMG-03D 운영 절차](AUTH-01B_INITIAL_OWNER.md)를 사용한다.
 
 ## IMG-04 공개 카탈로그 이미지
 
@@ -62,7 +53,7 @@ PR #34는 병합됐으며 사용자 제공 운영은 PR #33/V16 기준이다. �
 
 ## AUTH-NEXT-05 크레딧 생명주기
 
-[V22 지급분·예약·복구 및 06 인수인계](AUTH-NEXT-05_CREDIT_LIFECYCLE.md)를 읽는다. 공개 가입과 신규 지급 활성화는 닫힌 상태다. 06의 서버 검증 기록은 지급 트랜잭션에서 소비한다.
+[V22 지급분·예약·복구 및 06 인수인계](AUTH-NEXT-05_CREDIT_LIFECYCLE.md)를 읽는다. 공개 가입과 신규 지급의 코드 기본값은 비활성이다. 06의 서버 검증 기록은 지급 트랜잭션에서 소비한다.
 
 ## AUTH-NEXT-04 온보딩
 
@@ -74,7 +65,7 @@ V20, 이메일 없는 회원, 배포 계약과 독립 QA 재현은 [AUTH-NEXT-03
 
 ## AUTH-NEXT-03 네이버 OAuth
 
-[구현 및 독립 QA](AUTH-NEXT-03_NAVER_OAUTH.md)에서 제공자 식별, 격리 가입, 등록·콜백 설정, Blue/Green 전환 및 AUTH-NEXT-04 인수인계 계약을 확인한다. 공개 가입은 계속 닫는다.
+[구현 및 독립 QA](AUTH-NEXT-03_NAVER_OAUTH.md)에서 제공자 식별, 격리 가입, 등록·콜백 설정, Blue/Green 전환 및 AUTH-NEXT-04 인수인계 계약을 확인한다. 공개 가입의 코드 기본값은 닫힘이다.
 
 ## AUTH-NEXT-02 신규 가입 게이트
 
@@ -82,7 +73,7 @@ V20, 이메일 없는 회원, 배포 계약과 독립 QA 재현은 [AUTH-NEXT-03
 
 ## AUTH-NEXT-01 인수인계
 
-인증 후속 작업은 [승인 정책](AUTH-NEXT-01_POLICY.md) → [상세 설계와 UI/UX](AUTH-NEXT-01_DESIGN.md) → [구현·QA 순서](AUTH-NEXT-01_DELIVERY.md)를 읽는다. 첫 구현은 AUTH-NEXT-02의 신규 가입 게이트다. 가입·온보딩·지급·Turnstile이 함께 검증되기 전 신규 공개 가입을 열지 않는다.
+인증 후속 작업은 [승인 정책](AUTH-NEXT-01_POLICY.md) → [상세 설계와 UI/UX](AUTH-NEXT-01_DESIGN.md) → [구현·QA 순서](AUTH-NEXT-01_DELIVERY.md)를 읽는다. AUTH-NEXT-02의 신규 가입 게이트부터 AUTH-NEXT-09의 개인화까지 병합됐다. 가입·온보딩·지급·Turnstile이 함께 검증되기 전 신규 공개 가입을 열지 않는다.
 
 ## AUTH-02 일반 가입과 체험
 

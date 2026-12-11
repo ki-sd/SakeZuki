@@ -2,7 +2,7 @@
 
 ## 구성
 
-전용 Jenkins Job이 GitHub `main`을 감시한다. OCI의 기존 Controller는 스케줄링과 배포 상태를 관리하고, `sakezuki-release-agent` 라벨이 붙은 교체 가능한 Agent가 GitHub 검증 확인, 이미지 생성, GHCR Push와 제한된 SSH 호출을 담당한다. Nginx, 기존 MySQL과 R2, HTTPS 인증서와 도메인은 OCI A1-2에 둔다. A1-1은 이 구성의 대상 밖이다.
+저장소에 Jenkins Job과 Nginx Blue/Green 배포 구성을 구현했고 격리 CI에서 검증했다. 실제 Jenkins 연결과 운영 전환은 [OCI 사전점검](OCI_A1_PREFLIGHT.md)과 사용자 승인 이후 진행한다. 설계상 OCI Controller는 스케줄링과 배포 상태를 관리하고, `sakezuki-release-agent` 라벨의 Agent는 GitHub 검증 확인, 이미지 생성, GHCR Push와 제한된 SSH 호출을 담당한다. A1-2는 앱 슬롯·MySQL·Nginx·TLS의 배치 대상이며 기존 외부 R2를 계속 사용한다. 실제 인스턴스별 서비스 배치는 사전점검에서 확인한다.
 
 1. GitHub Actions `verify.yml`은 기존 PR 검사와 정확한 `main` Push SHA의 검사를 실행한다. Jenkins는 같은 SHA의 해당 워크플로 최신 시도에서 `verify`와 Windows 사전점검이 모두 성공했는지 확인한다. PR 합성 SHA와 다른 임의의 체크는 인정하지 않는다.
 2. Jenkins는 배포된 SHA를 먼저 확인한다. 새 SHA이면 동일한 Git 스냅샷에서 Buildx로 Backend와 Frontend의 Linux ARM64 이미지를 생성한다. Jenkins에 보관하는 배포 JSON과 OCI는 태그 대신 GHCR digest와 OCI revision label을 사용한다.
@@ -32,7 +32,7 @@ SSH 접속은 핀으로 고정한 서버 키를 검증한다. Job에서는 동�
 
 ### OCI 사전점검 및 레거시에서 첫 전환
 
-1. 변경 승인 및 작업 시간을 확보한다. [기존 백업·복구 런북](UGC_BACKUP_RECOVERY_RUNBOOK.md)으로 복원이 검증된 백업을 준비하고 운영 Flyway 적용 버전, Compose 프로젝트명, MySQL 볼륨, 네트워크 `mysql` 별칭, TLS 인증서 및 기존 컨테이너 이미지 ID를 기록한다. 적어도 새 슬롯 1.2GB Backend와 384MB Frontend 및 Nginx·MySQL·OS 여유가 있어야 한다. 앱의 JVM 힙은 슬롯 컨테이너 제한의 60%에 상한을 둔다. 1 OCPU의 동시 기동 영향과 보수적인 1.9GiB·4GiB 시작 기준은 OCI에서 검량한다.
+1. 변경 승인을 받고 점검 시간대를 정한다. [기존 백업·복구 런북](UGC_BACKUP_RECOVERY_RUNBOOK.md)으로 복원이 검증된 백업을 준비하고 운영 Flyway 적용 버전, Compose 프로젝트명, MySQL 볼륨, 네트워크 `mysql` 별칭, TLS 인증서 및 기존 컨테이너 이미지 ID를 기록한다. 후보 슬롯은 Backend 1,200 MiB와 Frontend 384 MiB로 제한하며 Backend JVM 최대 힙 비율은 60%다. 공용 MySQL·Nginx와 호스트 리소스 여유는 별도로 확보한다. [설정 상한과 배포 전 여유 공간 기준](OCI_A1_PREFLIGHT.md#bluegreen-리소스-검토)을 실제 OCI 자원 사용량과 대조한다.
 2. 검증 SHA에 해당하는 배포 번들의 `release.py`, `slot.yaml`, `receive.sh`를 root 소유로 `/opt/sakezuki-release`에 설치한다. `/var/lib/sakezuki-release` 아래 `proxy/`와 설정을 준비한다. `config.example.json`을 참고하여 실제 호스트, 네트워크, Nginx 컨테이너명과 root 전용 Backend env 파일을 지정한다. 로컬 Docker Unix socket을 사용한다. 운영자가 공유 상태 테이블과 권한을 검토한 뒤 아래 공유 스키마 절차를 수행한다.
 3. 전용 SSH 계정은 Docker 그룹에 넣지 않는다. 별도 `authorized_keys` 키에 `restrict,command="/opt/sakezuki-release/receive.sh"`를 설정한다. sudoers는 정확히 `/opt/sakezuki-release/release.py deploy` 및 `/opt/sakezuki-release/release.py check`만 root로 허용하고 `visudo -c`로 검증한다. 배포 스크립트·Compose·설정 디렉터리는 해당 계정 쓰기를 금지한다. Docker socket, 임의 sudo, 상호작용 셸 및 포트 포워딩 접근을 부여하지 않는다.
 4. 최초 이미지 세트는 승인된 Agent에서 `RELEASE_SHA="$(git rev-parse HEAD)"`를 export한 뒤 Job과 같은 Credentials 바인딩으로 `python3 deploy/blue-green/github_gate.py "$RELEASE_SHA"`와 `bash deploy/blue-green/build_images.sh`를 실행해 확보한다. 생성된 `sakezuki-release.json`을 운영자에게 전달하고 Flyway tree가 승인된 기준선과 같은지 확인한다. 기존 Compose와 Nginx는 유지한 상태에서 `sudo /opt/sakezuki-release/release.py seed < release.json`으로 Blue를 내부에 기동한다. `prepare_proxy.py <승인된 저장소> <새 템플릿 경로>`로 HTTPS 템플릿을 생성한다. 원래 템플릿·정책·인증서를 보관하고 별도 Nginx 검증으로 인증서 읽기, named upstream과 정적 에셋을 확인한다.
@@ -97,13 +97,13 @@ V23은 검증 시도 및 회원별 속도 제한 테이블을 추가한다. read
 
 V24는 재인증·계정 작업 intent, 회원별 제한과 감사 테이블을 추가한다. readiness의 `accountSecurityContract`는 V24와 계정 변경·해제·Google 재인증 플래그의 일치를 확인한다. V23과 V24를 함께 활성 슬롯으로 사용하지 않는다. 기존 수동 스키마 변경 순서에서 쓰기를 배수하고 백업·복구와 기존 회원·연결·원장 보존을 확인한 뒤 기준선을 교체한다.
 
-운영 플래그는 기본 비활성이다. 승인된 Google 및 NAVER 콘솔에서 별도 계정 변경 콜백을 등록하고, Google 서명 `auth_time` 지원과 실제 보안 강도를 확인한다. 해제 활성화에는 AUTH-NEXT-08의 세션 폐기 정책 승인이 필요하다. 실제 CI/CD 구축은 Oracle 지원, ARM64 이미지 및 운영 자원 실측, DB 복구와 비밀 관리 준비에 의존한다. [계정 보안과 독립 QA](../development/AUTH-NEXT-07_ACCOUNT_SECURITY.md)
+운영 플래그는 기본 비활성이다. 승인된 Google 및 NAVER 콘솔에서 별도 계정 변경 콜백을 등록하고, Google 서명 `auth_time` 지원과 실제 보안 강도를 확인한다. 해제 활성화에는 AUTH-NEXT-08의 세션 폐기 정책 승인이 필요하다. Oracle Support는 비용 정책에 회신했다. 실제 CI/CD 구축은 ARM64 이미지·운영 자원 실측, DB 복구와 비밀 관리 준비를 확인한 뒤 진행한다. [계정 보안과 독립 QA](../development/AUTH-NEXT-07_ACCOUNT_SECURITY.md)
 
 ## V24에서 V25로 수동 전환
 
 V25는 기존 family와 Refresh 해시를 보존하고 출처 불명 기본값으로 메타데이터를 추가한다. 새 슬롯은 DB에서 회원과 family가 활성인지 확인하는 `auth-next-08:v25:family-required` 계약을 광고한다. V24 이하 슬롯에는 폐기된 JWT가 여전히 유효할 수 있으므로 운영 트래픽과 롤백 후보에서 배제한다.
 
-1. 승인된 변경 창에서 새 쓰기 유입을 막고 기존 슬롯을 배수한다. DB 백업 복구를 확인하고 회원·연결·세션·크레딧 데이터를 대사한다.
+1. 승인된 점검 시간대에 새 쓰기 유입을 막고 기존 슬롯을 배수한다. DB 백업 복구를 확인하고 회원·연결·세션·크레딧 데이터를 대사한다.
 2. 격리 사전점검에서 V24→V25를 재현한다. 운영에서는 승인된 마이그레이션 계정으로 V25를 적용하고 `AUTH_TOKEN_FAMILY` 메타데이터·인덱스와 `ACCOUNT_SECURITY_AUDIT.session_id`를 확인한다. MySQL DDL이 부분 실행되면 실제 객체와 Flyway 기록을 대조한다. `flyway repair`는 실행된 DDL을 되돌리지 않는다. 복구 또는 검토된 정합화 후에만 다시 진행한다.
 3. 두 슬롯을 같은 V25 보안 계약과 운영 플래그로 기동한다. 구 JWT는 유효한 Refresh 쿠키로 새 토큰을 발급받으며, 갱신이 불가능한 경우 재로그인한다. 교차 슬롯에서 폐기 후 인증이 거부되는지 확인하고 호환 롤백 기준선을 확보한 뒤 트래픽을 재개한다.
 4. 운영 계정 연결·해제, 보존 기간, 요청 제한 및 OCI 실측은 각각 별도의 승인 절차를 따른다. [세션 관리 및 QA](../development/AUTH-NEXT-08_SESSION_MANAGEMENT.md)
