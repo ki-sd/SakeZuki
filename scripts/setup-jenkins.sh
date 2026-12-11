@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Legacy EC2 build agent installer retained for existing installations. OPS-02 uses setup-jenkins-deploy-agent.sh.
 
 set +x
 set -Eeuo pipefail

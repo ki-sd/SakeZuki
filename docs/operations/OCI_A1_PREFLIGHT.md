@@ -2,7 +2,23 @@
 
 2026-12-12 KST. 기준 `main`은 `c1946a2a867fd8206fd6afe7ffb6ee0396d7347e`다. [증설 ADR](../adr/oci-a1-resource-scaling.md)의 목표는 A1 두 대를 각각 2 OCPU / 12 GB로 순차 증설하는 것이다. 기존 각 1 OCPU / 6 GB는 계획상 사양이다.
 
-## 점검 결과
+## 증설 후 사용자 제공 실측
+
+사용자는 A1-1·A1-2 각각 2 OCPU / 12 GB 증설과 A1-Creater 중지·부팅 자동 실행 비활성화를 확인했다. 아래 수치는 A1-2에서 2026-12-12 01:48 KST 부근에 채집한 유휴 상태의 사용자 SSH 기록이다.
+
+| 항목 | A1-2 실측 |
+| --- | --- |
+| CPU | aarch64 / Neoverse-N1 2코어, idle 98–100%, load 0.11 / 0.10 / 0.09 |
+| 메모리 | Docker 기준 약 11.65 GiB, 가용 약 10 GiB, Swap 2 GiB 중 사용 0 B, 최근 OOM 미발견 |
+| 디스크·도구 | 루트 48 GiB 중 여유 28 GiB, inode 사용률 8%, Docker 29.10.1, Compose v5.8.0 |
+| Backend / Frontend | 376.1 / 124.2 MiB, CPU 0.11% / 0.00% |
+| MySQL 8.4 / Nginx | 517.8 / 12.67 MiB, CPU 2.89% / 0.00% |
+
+네 컨테이너는 재기동 후 실행 중이었고 MySQL은 healthy였다. 프로젝트 `sakezuki`, 네트워크 `sakezuki_default`, MySQL 볼륨 `sakezuki_sakezuki-mysql-data`, Nginx 80/443, MySQL 루프백 3307을 확인했다. Redis·Jenkins는 A1-2에서 실행 중인 항목이 없었다. Build Cache 10.64 GB 중 9.313 GB가 회수 가능하다고 표시됐으며, 캐시와 IMG-03C 파일럿 컨테이너 7개 및 별도 DB 볼륨은 보존한다.
+
+A1-1과 Jenkins Controller 자원, 당월 테넌시 사용량, HTTP 응답, 운영 Flyway와 이미지 revision, 복구 증적 및 두 슬롯의 동시 기동·배포 피크는 확인 대기다.
+
+## 증설 전 점검 기록
 
 | 항목 | 판정 | 확인 범위 |
 | --- | --- | --- |
@@ -31,6 +47,6 @@
 
 [릴리스 사전점검](../../deploy/blue-green/release.py)은 후보 시작 전에 `MemAvailable`과 릴리스 경로·Docker 데이터 디렉터리의 가용 공간을 확인한다. [예시 설정](../../deploy/blue-green/config.example.json)은 가용 메모리 1,900 MiB, 각 경로의 가용 디스크 4,096 MiB를 요구한다. 이 수치는 저장소 예시 시작 기준이다. 2 OCPU / 12 GB 목표에서 공존을 검토할 수 있지만, 정상 시 활성 슬롯과 공용 서비스의 실제 자원 사용량, 배포 시 동시 기동과 이미지 풀·압축 해제의 피크를 실측해야 수용 여부를 판단할 수 있다. ARM64 이미지 빌드는 별도 Agent에서 계획한다. [Blue/Green 런북](JENKINS_BLUE_GREEN.md)
 
-## 증설 착수 조건과 후속 기록
+## 운영 전환 착수 조건과 후속 기록
 
-인벤토리·사용량·한도·자동 생성 상태·백업 복구·운영 자원 기준선이 확인되고 사용자 승인이 있기 전까지 **BLOCKED**다. 승인 후 한 대씩 변경하고 첫 서버의 Shape, SSH, 서비스 상태, 볼륨 및 복구 경로를 확인한 뒤 다음 서버를 진행한다. 변경 시각, 최종 사양, 비용 집계, 정상·배포 구간의 실측과 실패·복구 결과를 ADR에 추가한다. 실제 Jenkins 구축, Blue/Green 운영 전환 및 기능 공개 승인은 각 후속 작업에서 다룬다.
+운영 CI/CD 구축과 최초 전환은 당월 전체 사용량·비용, A1-1과 Controller 기준선, 운영 HTTP·Flyway·이미지 revision, 백업 복구와 승인 확인 이후에 진행한다. 격리 ARM64 검증과 별도로 A1-2의 전환 피크 및 실패·복구 결과를 기록한다. [하이브리드 운영 런북](JENKINS_BLUE_GREEN.md)
