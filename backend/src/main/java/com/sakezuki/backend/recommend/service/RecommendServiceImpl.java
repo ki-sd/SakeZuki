@@ -1,5 +1,7 @@
 package com.sakezuki.backend.recommend.service;
 
+import com.sakezuki.backend.onboarding.OnboardingService.Taste;
+import com.sakezuki.backend.recommend.RecommendationCondition;
 import com.sakezuki.backend.recommend.dto.*;
 import com.sakezuki.backend.recommend.mapper.RecommendMapper;
 import com.sakezuki.backend.sake.dto.SakeDetailResponse;
@@ -17,6 +19,7 @@ public class RecommendServiceImpl implements RecommendService {
     private final SakeService sService;
     private final GeminiRecommendService gService;
     private final GenerationGuard generationGuard;
+    private final PersonalizedSakeOrder personalizedOrder;
 
     // 같은 sakeNo의 추천을 먼저 DB에서 찾는다. 이미 생성된 결과가 있으면 Gemini 호출을 건너뛴다.
     @Override
@@ -47,6 +50,11 @@ public class RecommendServiceImpl implements RecommendService {
     // 음식명은 공백만 정리해 캐시 키로 쓰며, 최초 요청에서만 분석→DB 후보→재선정을 수행한다.
     @Override
     public SakeRecommendResponse sakeRecommendList(String food){
+        return sakeRecommendList(food, null);
+    }
+
+    @Override
+    public SakeRecommendResponse sakeRecommendList(String food, Taste taste) {
         if(food==null || food.isBlank() || food.trim().length()>200){
             throw new IllegalArgumentException("음식명이 비어있습니다.");
         }
@@ -88,9 +96,24 @@ public class RecommendServiceImpl implements RecommendService {
             throw new IllegalStateException("사케 추천 결과가 3개가 아닙니다.");
         }
 
+        boolean personalized = false;
+        if (taste == Taste.SWEET || taste == Taste.DRY) {
+            var second = recommendations.get(1);
+            var third = recommendations.get(2);
+            var evidence = rMapper.getTasteEvidence(second.getNo(), third.getNo());
+            if (evidence.size() == 2) {
+                var secondEvidence = evidence.getFirst();
+                var thirdEvidence = evidence.getLast();
+                var conditionHash = RecommendationCondition.of("SAKE", normalizedFood, null).hash();
+                personalized = personalizedOrder.promoteThird(conditionHash, taste, secondEvidence, thirdEvidence);
+                if (personalized) recommendations = List.of(recommendations.getFirst(), third, second);
+            }
+        }
+
         return SakeRecommendResponse.builder()
                 .food(normalizedFood)
                 .recommendations(recommendations)
+                .personalized(personalized ? true : null)
                 .build();
     }
 }

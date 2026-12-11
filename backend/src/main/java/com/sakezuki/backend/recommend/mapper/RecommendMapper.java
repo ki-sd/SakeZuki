@@ -14,6 +14,7 @@ public interface RecommendMapper {
     public List<SakeRecommendCandidate> getSakeRecommendCandidates(SakeRecommendCondition condition);
 
     public List<RecommendedSakeResponse> getSakeRecommendList(String food);
+    List<SakeTasteEvidence> getTasteEvidence(@Param("second") long second, @Param("third") long third);
     public void insertSakeRecommend(@Param("food") String food,
                                     @Param("list") List<SakeRerankItem> list);
 }

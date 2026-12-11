@@ -21,6 +21,7 @@ export interface RecommendedSake {
 export interface SakeRecommendResponse {
     food:string;
     recommendations:RecommendedSake[];
+    personalized?: boolean;
 }
 
 // 자유 입력 사케명 대신 선택된 제품의 no만 서버로 보낸다.

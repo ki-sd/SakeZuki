@@ -54,6 +54,8 @@ python3 deploy/blue-green/apply_shared_schema.py --verify-only --login-path "$RU
 
 ## 정상 배포, 복구, 정리
 
+개인화 추천은 공용 생성 캐시를 그대로 사용하며 추가 스키마 작업이 없다. 두 슬롯의 Backend env에서 `RECOMMEND_PERSONALIZATION_ENABLED`를 기본 `false`로 유지한다. 운영 검증과 승인 뒤에만 활성화하며, 해제 시 새 추천은 기본 순서를 사용하고 취향과 기록은 보존된다. [AUTH-NEXT-09 운영 조건](../development/AUTH-NEXT-09_PERSONALIZED_RECOMMENDATION.md)
+
 - Jenkins는 이미지 작업 전후에 GitHub의 같은 SHA가 여전히 최신 main인지 확인한다. 미완료 검사는 약 35분간 기다린다. 승인된 최신 SHA에서 다시 실행할 수 있다. SHA가 이미 활성일 때 이미지를 다시 빌드하지 않는다. 운영 로그에는 릴리스·단계·성공 여부를 남기고 인증 및 접속 비밀값은 기록하지 않는다.
 - `sudo /opt/sakezuki-release/release.py status`로 디스크와 실제 Nginx를 대조한다. 강제 종료나 연결 중단 이후 `recover`는 인식 가능한 미완료 전환을 정리한다. `rollback`은 보존된 이전 로컬 digest를 기동하고 똑같은 readiness, HTTPS, drain 절차를 거친다. 롤백 후 같은 오래된 자동 배포 작업은 차단된다. 표식 불명, 롤백 실패 또는 drain 보류 시 두 슬롯을 유지한다. 확인은 Nginx 표식, `nginx -t`, 상태 JSON, 슬롯 컨테이너 상태를 조합해 수행한다.
 - Flyway는 슬롯 시작 시 적용 이력만 검증한다. 자동 전환은 마이그레이션 디렉터리 Git tree 변경을 전부 차단한다. 변경이 필요한 경우 먼저 추가와 이중 호환을 검토해 승인된 유지보수에서 expand 스키마를 적용한다. 양쪽 버전으로 호환성을 검증한 뒤 새 기준선을 운영자가 설정한다. 삭제 및 비호환 변경은 이전 슬롯이 필요 없는 별도 contract 작업으로 진행한다. 애플리케이션 롤백은 DB를 역마이그레이션하지 않는다.

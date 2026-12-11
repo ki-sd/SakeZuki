@@ -58,7 +58,7 @@ for (const width of [320, 390, 768, 1440]) {
         await save.click();
         await page.getByLabel("좋아하는 맛").selectOption("NONE");
         await page.getByLabel("주로 이용하려는 목적").selectOption("UNSURE");
-        await expect(page.getByRole("checkbox", { name: "추후 개인화 추천에 이 설정 사용" })).not.toBeChecked();
+        await expect(page.getByRole("checkbox", { name: "개인화 추천에 이 취향 사용" })).not.toBeChecked();
         await save.click();
         await page.getByRole("button", { name: "음식 → 사케" }).click();
         await expect(page.getByText(examples.find(example => example.kind === "SAKE")!.title, { exact: true })).toBeVisible();

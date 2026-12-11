@@ -56,7 +56,7 @@ export default function AccountPage() {
                         {profile.data?.purpose && ` · ${purposes[profile.data.purpose]}`}
                     </p>
                     {profile.data?.taste && <p className="text-sm text-stone-600">
-                        {profile.data.personalization ? "향후 개인화 추천 사용에 동의함" : "개인화 추천 사용 안 함"}
+                        {profile.data.personalization ? "개인화 추천에 취향 사용 동의" : "개인화 추천 사용 안 함"}
                     </p>}
                     <Link href="/onboarding" className="ui-button-secondary">
                         {restricted ? "온보딩 계속하기" : "프로필과 취향 수정"}
@@ -83,6 +83,8 @@ export default function AccountPage() {
                     {!restricted && <Link href="/account/submissions" className="ui-button-secondary">내 사케 제보</Link>}
                     <Link href="/examples" className="ui-button-secondary">추천 예시</Link>
                     {!restricted && <Link href="/recommend" className="ui-button-secondary">추천받기</Link>}
+                    {!restricted && profile.data?.purpose === "EXPLORING" &&
+                        <Link href="/sake" className="ui-button-secondary">새로운 사케 둘러보기</Link>}
                 </div>
             </section>
             {member && account.data && !account.data.demo && <LoginSecurity key={member.memberNo} memberNo={member.memberNo} />}

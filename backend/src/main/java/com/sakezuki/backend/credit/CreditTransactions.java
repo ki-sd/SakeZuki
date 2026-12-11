@@ -39,7 +39,7 @@ public class CreditTransactions {
     private final IdentityProperties identityPolicy;
     private final ObjectProvider<VerifiedOnboardingAttempts> attempts;
 
-    public record Reservation(CreditMapper.Request request, boolean owner) {}
+    public record Reservation(CreditMapper.Request request, boolean owner, OnboardingService.Taste taste) {}
     public record Approval(String category, Integer cost) {
         public Approval {
             if ((!LEGACY.equals(category) && !FREE.equals(category)) || cost == null || cost < 1)
@@ -77,7 +77,7 @@ public class CreditTransactions {
                     || !Objects.equals(existing.debitCategory(), approval == null ? null : approval.category())
                     || !Objects.equals(existing.debitCost(), approval == null ? null : approval.cost()))
                 throw error(HttpStatus.CONFLICT, "동일 요청 키의 입력 또는 차감 조건이 다릅니다.");
-            return new Reservation(existing, false);
+            return new Reservation(existing, false, null);
         }
 
         var instant = clock.instant();
@@ -114,7 +114,8 @@ public class CreditTransactions {
                 approval == null ? null : approval.category(), approval == null ? null : approval.cost());
         mapper.reserve(request);
         if (!demo) ledger(request, "RESERVE", -COST, balance - COST, now);
-        return new Reservation(request, true);
+        var taste = !demo && "SAKE".equals(kind) ? onboarding.recommendationTaste(member) : null;
+        return new Reservation(request, true, taste);
     }
 
     @Transactional
