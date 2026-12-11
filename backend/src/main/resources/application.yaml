@@ -95,6 +95,10 @@ credits:
   reservation-timeout: ${CREDITS_RESERVATION_TIMEOUT:10m}
   daily-generation-limit: ${CREDITS_DAILY_GENERATION_LIMIT:100}
 
+recommend:
+  personalization:
+    enabled: ${RECOMMEND_PERSONALIZATION_ENABLED:false}
+
 identity:
   hash-key: ${IDENTITY_HASH_KEY:}
   terms-version: ${IDENTITY_TERMS_VERSION:}

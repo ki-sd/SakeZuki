@@ -16,6 +16,8 @@
 
 [IMG-03C-IT 파일럿](IMG-03C_IT_REAL_CATALOG_PILOT.md)의 실제 OCI 이관과 API는 사용자 실측 각 20/20 PASS다. 소유자 이미지 표시·비소유자 미표시를 브라우저에서 확인했다. [최종 QA와 OCI 추가 확인](IMG-03C_IT_OCI_PREFLIGHT.md#oci-api-실측과-pr-32-최종-qa) 이후 PR #32는 `d82a678`로 병합됐다. `ui stop`은 격리 앱만 종료하며 원장과 객체는 보존한다.
 
+[AUTH-NEXT-09 개인화 추천](AUTH-NEXT-09_PERSONALIZED_RECOMMENDATION.md)의 예약 시점 취향과 기록 보존 경계를 확인한다. AUTH-NEXT-10은 회원 프로필·추천 이력의 보존 정책, AUTH-NEXT-11은 위험 기반 검증과 운영 품질·비용 평가를 이어받는다.
+
 ## 중단 시 체크포인트
 
 안전한 변경을 커밋·push하고 필요한 경우 Draft PR을 만든다. 사용자 로컬 파일이나 민감 데이터가 섞이면 분리 전에는 커밋하지 않는다. 작업별 Issue/PR 또는 해당 문서에 아래 최소 정보만 적는다.

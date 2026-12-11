@@ -37,7 +37,7 @@ public class PaidRecommendationService {
         String snapshot;
         try {
             Object result;
-            if ("SAKE".equals(kind)) result = recommendations.sakeRecommendList(input);
+            if ("SAKE".equals(kind)) result = recommendations.sakeRecommendList(input, reservation.taste());
             else {
                 var recommended = recommendations.foodRecommendList(sakeNo);
                 // 음식 추천도 당시 선택한 제품 정보를 함께 저장해 이후 공용 DB 변경과 분리한다.

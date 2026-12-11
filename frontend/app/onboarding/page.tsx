@@ -94,7 +94,10 @@ function OnboardingForm({ memberNo }: { memberNo: number }) {
     if (state.stage === "COMPLETE" && state.displayName && !editing) return <section className="ui-panel mt-5 space-y-4 p-4 sm:p-8">
         <h2 className="text-2xl font-semibold">온보딩 완료</h2>
         <p role="status">최초 크레딧 지급을 마쳤습니다. 마이페이지에서 잔액을 확인할 수 있습니다.</p>
-        <button className="ui-button-secondary" onClick={() => setEditing("PROFILE")}>프로필 수정</button>
+        <div className="flex flex-wrap gap-3">
+            <button className="ui-button-secondary" onClick={() => setEditing("PROFILE")}>프로필 수정</button>
+            <button className="ui-button-secondary" onClick={() => setEditing("PREFERENCES")}>취향 수정</button>
+        </div>
     </section>;
     const displayName = name ?? state.displayName ?? state.suggestedName ?? "";
     const selectedTaste = taste ?? state.taste;
@@ -117,14 +120,19 @@ function OnboardingForm({ memberNo }: { memberNo: number }) {
                 className="ui-input w-full" aria-describedby="display-name-note"
                 onChange={event => setName(event.target.value)} />
             <p id="display-name-note" className="text-sm text-stone-600">마이페이지에 표시됩니다. 최대 32자까지 입력할 수 있습니다.</p>
-            <button disabled={busy || !displayName.trim()} className="ui-button">{optional ? "저장하고 다음" : "저장하고 계속"}</button>
+            <div className="flex flex-wrap gap-3">
+                <button disabled={busy || !displayName.trim()} className="ui-button">{optional ? "저장하고 다음" : "저장하고 계속"}</button>
+                {(optional || state.stage === "COMPLETE") && <button type="button" disabled={busy}
+                    className="ui-button-secondary" onClick={() => chooseStep("PREFERENCES")}>취향 수정</button>}
+            </div>
             {state.stage !== "PROFILE" && !optional && <button type="button" disabled={busy}
                 className="ui-button-secondary ml-2" onClick={() => chooseStep(resumeStep)}>진행 화면으로</button>}
         </form>}
         {step === "PREFERENCES" && <form className="space-y-5" onSubmit={event => {
             event.preventDefault();
             if (selectedTaste && selectedPurpose) {
-                void save(() => savePreferences(state.version, selectedTaste, selectedPurpose, applies), optional ? "PREFERENCES" : null, () => {
+                void save(() => savePreferences(state.version, selectedTaste, selectedPurpose, applies),
+                    optional || state.stage === "COMPLETE" ? "PREFERENCES" : null, () => {
                     setTaste(null);
                     setPurpose(null);
                     setPersonal(null);
@@ -147,12 +155,12 @@ function OnboardingForm({ memberNo }: { memberNo: number }) {
             </label>
             <label className="flex min-h-11 items-center gap-2 text-sm">
                 <input type="checkbox" checked={applies} onChange={event => setPersonal(event.target.checked)} />
-                추후 개인화 추천에 이 설정 사용
+                개인화 추천에 이 취향 사용
             </label>
-            <p className="break-keep text-sm text-stone-600">선택은 언제든지 바꿀 수 있습니다. 현재 추천 결과에는 적용되지 않습니다.</p>
+            <p className="break-keep text-sm text-stone-600">개인화가 지원되는 경우, 음식과 어울리는 사케의 추천 순서에 취향을 반영할 수 있습니다.</p>
             <div className="flex flex-wrap gap-3">
                 <button type="button" disabled={busy} className="ui-button-secondary" onClick={() => chooseStep("PROFILE")}>이전</button>
-                <button className="ui-button" disabled={busy || !selectedTaste || !selectedPurpose}>{optional ? "저장" : "저장하고 계속"}</button>
+                <button className="ui-button" disabled={busy || !selectedTaste || !selectedPurpose}>{optional || state.stage === "COMPLETE" ? "저장" : "저장하고 계속"}</button>
             </div>
         </form>}
         {step === "EXPERIENCE" && <div className="space-y-5">

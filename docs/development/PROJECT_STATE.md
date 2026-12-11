@@ -24,6 +24,8 @@ IMG-03C-1은 PR #25로 main에 병합됐다. 읽기 전용 이미지 인벤토�
 
 [IMG-03C-2A WebP 입력](IMG-03C-2A_WEBP_INPUT_COMPATIBILITY.md) 은 PR #27로 병합됐으며 합성 입력 기반 정규화와 V10 원본 MIME의 차단 근거를 제공한다.
 
+[AUTH-NEXT-09](AUTH-NEXT-09_PERSONALIZED_RECOMMENDATION.md)는 음식→사케의 기존 추천 순서에 선택형 취향 보정을 추가한다. 이 구현은 운영 기본 비활성이며 공개 가입과 최초 지급 정책은 기존 승인 범위를 따른다.
+
 ## 사용자 제공 운영 기록
 
 OCI AlwaysFree-A1-2, Ubuntu 24.04 LTS ARM64, 1 OCPU / RAM 6GB / swap 2GB. Docker와 Compose, MySQL·Spring Boot·Next.js·Nginx가 기동했고 Flyway V1-V5 및 MySQL 영속 볼륨이 확인됐다. Backend HTTP 200/UP, frontend HTTP 200, SSH 터널로 내부 접근 가능하다고 사용자가 확인했다. 사케 10,337건 중 이미지 URL 보유 4,037건, 미보유 6,300건이다.

@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -16,7 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RequiredArgsConstructor
 public class OnboardingService {
     enum Stage { OPTIONAL, PROFILE, PREFERENCES, EXPERIENCE, VERIFICATION_PENDING, COMPLETE }
-    enum Taste { SWEET, DRY, UMAMI, NONE, UNSURE }
+    public enum Taste { SWEET, DRY, UMAMI, NONE, UNSURE }
     enum Purpose { PAIRING, EXPLORING, NONE, UNSURE }
 
     record ProfileInput(Long version, String displayName) {}
@@ -35,6 +36,19 @@ public class OnboardingService {
     private static final long EXPERIENCE_SECONDS = 1800;
     private final JdbcTemplate db;
     private final PublicRecommendationExamples examples;
+
+    @Value("${recommend.personalization.enabled:false}")
+    private boolean personalizationEnabled;
+
+    // Credit reservation holds the same MEMBER lock as the preferences writer.
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public Taste recommendationTaste(long memberNo) {
+        if (!personalizationEnabled) return null;
+        return db.query("""
+                SELECT taste FROM MEMBER_ONBOARDING
+                WHERE member_no=? AND personalization=TRUE AND taste IN ('SWEET','DRY')
+                """, (rs, row) -> Taste.valueOf(rs.getString(1)), memberNo).stream().findFirst().orElse(null);
+    }
 
     public State read(long memberNo) {
         var member = member(memberNo, false);

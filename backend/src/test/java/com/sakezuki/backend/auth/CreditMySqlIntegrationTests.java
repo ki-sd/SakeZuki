@@ -3,6 +3,9 @@ package com.sakezuki.backend.auth;
 import com.sakezuki.backend.credit.*;
 import com.sakezuki.backend.identity.*;
 import com.sakezuki.backend.onboarding.VerifiedOnboardingAttempts;
+import com.sakezuki.backend.recommend.dto.SakeRecommendCandidate;
+import com.sakezuki.backend.recommend.dto.SakeRecommendCondition;
+import com.sakezuki.backend.recommend.dto.SakeRerankItem;
 import com.sakezuki.backend.recommend.examples.PublicRecommendationExamples;
 import com.sakezuki.backend.recommend.service.GeminiRecommendService;
 import java.time.Clock;
@@ -33,7 +36,8 @@ import static org.mockito.Mockito.*;
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT, properties={"spring.config.import=", "spring.ai.google.genai.api-key=test",
         "spring.security.oauth2.client.registration.google.client-id=test", "spring.security.oauth2.client.registration.google.client-secret=test",
         "jwt.secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "identity.hash-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "identity.terms-version=test-v1", "identity.privacy-version=test-v1", "logging.level.com.zaxxer.hikari=INFO"})
+        "identity.terms-version=test-v1", "identity.privacy-version=test-v1", "logging.level.com.zaxxer.hikari=INFO",
+        "recommend.personalization.enabled=true"})
 class CreditMySqlIntegrationTests {
     @DynamicPropertySource static void database(DynamicPropertyRegistry p) {
         p.add("spring.datasource.url", ()->System.getenv("AUTH_TEST_JDBC_URL"));
@@ -54,6 +58,7 @@ class CreditMySqlIntegrationTests {
     @Autowired com.sakezuki.backend.auth.service.RefreshTokenService sessions;
     @org.springframework.boot.test.web.server.LocalServerPort int port;
     @Autowired PublicRecommendationExamples examples;
+    @Autowired tools.jackson.databind.ObjectMapper json;
     @Autowired FixtureClock clock;
     @MockitoBean GeminiRecommendService gemini;
     @MockitoBean VerifiedOnboardingAttempts attempts;
@@ -467,6 +472,96 @@ class CreditMySqlIntegrationTests {
         assertEquals(10,mapper.balance(member));
         assertEquals(409,assertThrows(ResponseStatusException.class,()->paid.recommend(member,key,"SAKE",food,null)).getStatusCode().value());
         assertEquals(10,mapper.balance(member));
+    }
+
+    @Test void personalizedOrderUsesReservedConsentAndSharesGenerationWithoutSharingHistory() throws Exception {
+        long other = member();
+        verify(member, UUID.randomUUID().toString());
+        verify(other, UUID.randomUUID().toString());
+        String food = "personalization-" + UUID.randomUUID();
+        var sakes = List.of(tasteFixture(food, 0, 0, 15), tasteFixture(food, 1, 7, 16), tasteFixture(food, 2, -6, 14));
+        saveTaste(member, 0, "SWEET", true);
+        saveTaste(other, 0, "SWEET", true);
+        assertEquals(10, mapper.balance(member));
+        verifyNoInteractions(gemini);
+
+        var condition = new SakeRecommendCondition(List.of(food), null, null, null, null, null, null, "fixture");
+        when(gemini.analyzeFood(food)).thenAnswer(call -> {
+            // Preference writes can finish while the mock provider runs. The reserved choice stays fixed.
+            saveTaste(member, 1, "SWEET", false);
+            return condition;
+        });
+        when(gemini.rerankSake(eq(food), eq(condition), anyList())).thenAnswer(call -> {
+            List<SakeRecommendCandidate> candidates = call.getArgument(2);
+            assertEquals(sakes, candidates.stream().limit(3).map(SakeRecommendCandidate::getNo).toList());
+            return sakes.stream().map(no -> new SakeRerankItem(no, "fixture")).toList();
+        });
+
+        String key = UUID.randomUUID().toString();
+        String personalized = paid.recommend(member, key, "SAKE", " " + food + " ", null);
+        assertEquals(List.of(sakes.get(0), sakes.get(2), sakes.get(1)), recommendationIds(personalized));
+        assertTrue(json.readTree(personalized).path("personalized").asBoolean());
+        assertEquals(9, mapper.balance(member));
+        assertEquals(personalized, paid.recommend(member, key, "SAKE", food, null));
+        assertEquals(9, mapper.balance(member));
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> paid.recommend(member, key, "SAKE", "different input", null)).getStatusCode().value());
+
+        assertEquals(personalized, paid.recommend(other, UUID.randomUUID().toString(), "SAKE", food, null));
+        assertEquals(9, mapper.balance(other));
+        String history = mapper.byKey(member, key).id();
+        assertEquals(404, http("/api/user/recommendations/" + history, other, null, null).statusCode());
+        assertEquals(personalized, http("/api/user/recommendations/" + history, member, null, null).body());
+
+        String disabled = paid.recommend(member, UUID.randomUUID().toString(), "SAKE", food, null);
+        assertEquals(sakes, recommendationIds(disabled));
+        assertFalse(json.readTree(disabled).has("personalized"));
+        assertEquals(8, mapper.balance(member));
+        var tasteCodes = List.of("DRY", "NONE", "UNSURE", "UMAMI");
+        for (int i = 0; i < tasteCodes.size(); i++) {
+            saveTaste(other, i + 1, tasteCodes.get(i), true);
+            assertEquals(disabled, paid.recommend(other, UUID.randomUUID().toString(), "SAKE", food, null));
+        }
+        long unconfigured = member();
+        verify(unconfigured, UUID.randomUUID().toString());
+        assertEquals(disabled, paid.recommend(unconfigured, UUID.randomUUID().toString(), "SAKE", food, null));
+        assertEquals(personalized, paid.recommend(member, key, "SAKE", food, null));
+        assertEquals(3, db.queryForObject("SELECT COUNT(*) FROM RECOMMEND_SAKE WHERE food=?", Integer.class, food));
+        org.mockito.Mockito.verify(gemini).analyzeFood(food);
+        org.mockito.Mockito.verify(gemini).rerankSake(eq(food), eq(condition), anyList());
+        verifyNoMoreInteractions(gemini);
+    }
+
+    private long tasteFixture(String type, int index, int meter, int acidityTenths) {
+        String name = type + "-" + index;
+        db.update("""
+                INSERT INTO SAKE(brewery_no,name_ja,sake_type)
+                SELECT MIN(no),?,? FROM BREWERY
+                """, name, type);
+        long no = db.queryForObject("SELECT no FROM SAKE WHERE name_ja=?", Long.class, name);
+        var acidity = java.math.BigDecimal.valueOf(acidityTenths, 1);
+        db.update("""
+                INSERT INTO SAKE_RECOMMEND_PROFILE(sake_no,sake_meter_min,sake_meter_max,acidity_min,acidity_max)
+                VALUES (?,?,?,?,?)
+                """, no, meter, meter, acidity, acidity);
+        return no;
+    }
+
+    private void saveTaste(long no, long version, String taste, boolean personalization) throws Exception {
+        var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:" + port + "/api/user/onboarding/preferences"))
+                .header("Authorization", "Bearer " + bearer(no)).header("Content-Type", "application/json")
+                .timeout(java.time.Duration.ofSeconds(15))
+                .PUT(java.net.http.HttpRequest.BodyPublishers.ofString("""
+                        {"version":%d,"taste":"%s","purpose":"EXPLORING","personalization":%s}
+                        """.formatted(version, taste, personalization))).build();
+        try (var client = java.net.http.HttpClient.newHttpClient()) {
+            var response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode(), response.body());
+        }
+    }
+
+    private List<Long> recommendationIds(String raw) {
+        return json.readTree(raw).path("recommendations").valueStream().map(sake -> sake.path("no").asLong()).toList();
     }
     @Test void concurrentSameKeyHasExactlyOneReservationOwner() throws Exception {
         verify(member,UUID.randomUUID().toString());String key=UUID.randomUUID().toString();

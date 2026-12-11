@@ -152,6 +152,14 @@
         ORDER BY rs.no
     </select>
 
+    <select id="getTasteEvidence" resultType="com.sakezuki.backend.recommend.dto.SakeTasteEvidence">
+        SELECT sake_no AS sakeNo, sake_meter_min AS meterMin, sake_meter_max AS meterMax,
+               acidity_min AS acidityMin, acidity_max AS acidityMax
+        FROM SAKE_RECOMMEND_PROFILE
+        WHERE sake_no IN (#{second}, #{third})
+        ORDER BY CASE WHEN sake_no = #{second} THEN 0 ELSE 1 END
+    </select>
+
     <insert id="insertSakeRecommend">
         INSERT INTO RECOMMEND_SAKE(food,sake_no,reason)
         VALUES

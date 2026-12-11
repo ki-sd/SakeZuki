@@ -21,11 +21,20 @@ python3 --version
 | tools 검사 | tools에서 `bash ./gradlew test` | tools에서 `.\gradlew.bat test` |
 | frontend | frontend에서 `npm ci`, `npm run dev`, `npm run test:auth`, `npx tsc --noEmit`, `npm run lint`, `npm run build` | 동일 |
 | 격리 DB·브라우저 | frontend에서 `npx playwright install --with-deps chromium`, 루트에서 `python3 scripts/test_auth_integration.py --e2e` | frontend에서 `npx playwright install chromium`, 루트에서 `py -3 scripts/test_auth_integration.py --e2e` |
-| Linux 컨테이너 | 루트에서 `python3 scripts/test_public_containers.py` | Linux CI 또는 승인된 분리 Linux 환경 |
+| Linux 컨테이너 | GitHub Actions에서 이미지 빌드 및 기동 검증 | GitHub Actions에서 이미지 빌드 및 기동 검증 |
 
 개발 서버 수동 기동은 [README](../../README.md)의 로컬 설정과 [.env.example](../../.env.example)을 참조하고 분리 DB와 개발용 값만 넣는다. 통합 실행기는 별도 MySQL(3308)과 E2E 서버(8316/3001), 합성 캐시 및 테스트 자격증명을 사용한다. Docker·포트가 준비되지 않으면 E2E를 통과로 집계하지 않는다. 데이터 수집·번역 실행과 운영 OCI 접근은 별도 작업이다.
 
 Claude Code는 [공식 import](https://code.claude.com/docs/en/memory#import-additional-files), Gemini CLI는 [공식 GEMINI.md import](https://geminicli.com/docs/cli/gemini-md/)로 공통 지침을 읽는다. 다른 에이전트에는 AGENTS.md와 HANDOFF.md 경로를 직접 전달한다.
+
+## Cloud 디스크와 검증 정책
+
+- 작업 시작 시 `df -h`와 `df -i`로 여유 공간과 inode를 확인한다. Docker 검증이 필요하면 `docker info --format '{{.Driver}}'`로 스토리지 드라이버를 확인한다. Docker 데몬 설정이나 스토리지 드라이버를 임의로 변경하지 않는다.
+- 스토리지 드라이버가 `vfs`인 Cloud 환경에서는 전체 Docker 이미지 빌드를 기본 금지한다. 이미지 빌드와 컨테이너 기동 검증은 [GitHub Actions의 `verify`](../../.github/workflows/verify.yml)에 위임한다.
+- 예외적으로 Cloud에서 직접 빌드해야 할 때는 CI에서 충족할 수 없는 검증 필요성과 예상 최대 디스크 사용량을 먼저 확인한다. 풀린 이미지 레이어, 빌드 중간 결과물과 캐시를 포함해 최대 사용량을 추산하고 현재 여유 공간과 비교한다. 예상 사용량을 확인할 수 없거나 여유가 부족하면 GitHub Actions에서 검증한다.
+- 작업에 적합한 기존 체크아웃과 공유 Gradle·npm·Playwright·JDK 환경을 재사용한다. `node_modules` 등 작업공간별 의존성은 설치가 필요한 경우에만 설치해 중복을 줄인다.
+- 작업 종료 후 QA 증적과 벤치마크 결과의 보존 여부를 확인하고, 해당 작업에서 더 이상 필요하지 않은 재생성 가능한 빌드·테스트 생성물을 정리한다. 소스, Git worktree, 사용자 작업과 공유 개발 환경은 보존한다.
+- Cloud에서는 변경 범위에 필요한 검사를 실행하고 전체 회귀 테스트는 GitHub Actions에 위임한다.
 
 ## DEV-01 Cloud 기준선
 
@@ -44,4 +53,4 @@ Claude Code는 [공식 import](https://code.claude.com/docs/en/memory#import-add
 | `python3 scripts/test_auth_integration.py --e2e` | 격리 MySQL에서 Backend 기본 28개, MySQL 통합 24개, 관리 Chromium E2E 9개 통과. |
 | `python3 scripts/test_public_containers.py` | Cloud Docker의 Backend 이미지 빌드에서 Gradle Wrapper가 `services.gradle.org`를 해석하지 못했다. 공개 HTTP/HTTPS 응답 검증에 도달하지 못했다. |
 
-GitHub Actions `verify`는 PR #5 head `e52938a72a34ebfc500074346c9f5e22694b477e`에 연결된 실행에서 통과했다. PR head와 검증 대상 main의 Git tree가 동일함을 확인했다. CI의 프론트 정적 검사·빌드, 격리 MySQL·Chromium, Linux Docker HTTP/HTTPS 단계가 성공했다. main SHA 자체의 별도 실행은 확인되지 않았다. Cloud Docker에서 공개 컨테이너 빌드가 막히면 같은 소스의 GitHub Actions 실행을 확인한다. [CI 실행](https://github.com/ki-sd/SakeZuki/actions/runs/45968711820/job/140403581647)
+GitHub Actions `verify`는 PR #5 head `e52938a72a34ebfc500074346c9f5e22694b477e`에 연결된 실행에서 통과했다. PR head와 검증 대상 main의 Git tree가 동일함을 확인했다. CI의 프론트 정적 검사·빌드, 격리 MySQL·Chromium, Linux Docker HTTP/HTTPS 단계가 성공했다. main SHA 자체의 별도 실행은 확인되지 않았다. [CI 실행](https://github.com/ki-sd/SakeZuki/actions/runs/45968711820/job/140403581647)

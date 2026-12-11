@@ -8,6 +8,7 @@ export default function PairingResult({ result }: { result: PairingView }) {
     const selected = result.selectedSake;
     return <section aria-label="추천 결과" className="space-y-5">
         <h2 className="break-words text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">{result.inputLabel}</h2>
+        {result.personalized && <p className="break-keep text-sm text-stone-600">추천 순서에 저장한 맛 취향을 반영했어요.</p>}
         {selected && <section className="ui-panel flex gap-4 p-5" aria-label="선택한 사케">
             <div className="relative h-24 w-16 shrink-0 rounded bg-stone-50">
                 <SakeImage src={selected.imageUrl ?? null} alt={selected.nameKo || selected.nameJa} />
