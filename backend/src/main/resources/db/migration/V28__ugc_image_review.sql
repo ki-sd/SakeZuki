@@ -27,7 +27,7 @@ CREATE TABLE SUBMISSION_MATERIAL_LICENSE (
     scope_flags INT NOT NULL CHECK (scope_flags BETWEEN 1 AND 63),
     accepted_at DATETIME(6) NOT NULL DEFAULT (UTC_TIMESTAMP(6)),
     valid_until DATETIME(6) NULL,
-    PRIMARY KEY (submission_id, revision_no, material),
+    PRIMARY KEY (submission_id, revision_no, material, policy_version),
     FOREIGN KEY (submission_id, revision_no) REFERENCES SUBMISSION_REVISION(submission_id, revision_no),
     CHECK ((material='IMAGE') = (source_asset_id IS NOT NULL)),
     CHECK (valid_until IS NULL OR valid_until > accepted_at)

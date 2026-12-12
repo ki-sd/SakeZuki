@@ -1784,11 +1784,18 @@ class UgcMySqlTests {
         String root=fixture.asset();
         String review=adminPath(submission)+"/review-image";
         var edit=Map.of("expectedVersion",0,"sourceAsset",root,"rotation",90,"reason","회전 정정");
+        db.update("""
+                INSERT INTO SUBMISSION_MATERIAL_LICENSE (submission_id,revision_no,material,source_asset_id,policy_version,scope_flags)
+                VALUES (?,1,'IMAGE',?,'older-policy',55)
+                """,submission,root);
         assertEquals(409,post(fixture.admin(),review+"/edits",UUID.randomUUID(),edit).statusCode());
         var consent=Map.of("expectedVersion",0,"sourceAsset",root,"material","IMAGE","accepted",true,"policyVersion","ugc-dev-v1");
         String consentPath=ROOT+"/"+submission+"/material-licenses";
         assertEquals(404,post(fixture.admin(),consentPath,null,consent).statusCode());
-        assertEquals(200,post(fixture.owner(),consentPath,null,consent).statusCode());
+        var accepted=post(fixture.owner(),consentPath,null,consent);
+        assertEquals(200,accepted.statusCode());
+        assertEquals("ugc-dev-v1",node(accepted).path("policy").asString());
+        assertEquals(2,db.queryForObject("SELECT COUNT(*) FROM SUBMISSION_MATERIAL_LICENSE WHERE submission_id=?",Integer.class,submission));
         assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM IMAGE_RIGHTS_EVENT WHERE asset_id=?",Integer.class,root));
         UUID key=UUID.randomUUID();
         staging.afterWrite=() -> { throw new IOException("synthetic lost staging response"); };
@@ -1825,6 +1832,10 @@ class UgcMySqlTests {
         assertArrayEquals(preview.body(),served.body());
         String stop=ADMIN+"/image-rights/stop";
         assertEquals(204,post(fixture.admin(),stop,null,Map.of("asset",root,"reason","RIGHTS")).statusCode());
+        assertEquals(404,get(null,publicPath).statusCode());
+        // 독립 정지 원장을 재적용한 복구본은 이전 링크와 grant가 살아 있어도 공개하지 않는다.
+        db.update("DELETE FROM IMAGE_RIGHTS_EVENT WHERE asset_id=? AND decision='REVOKED'",root);
+        db.update("UPDATE SAKE_IMAGE SET withdrawn_at=NULL WHERE sake_no=? AND asset_id=?",sake,asset);
         assertEquals(404,get(null,publicPath).statusCode());
         assertTrue(node(get(null,"/api/sake/"+sake)).path("imageUrl").isNull());
     }

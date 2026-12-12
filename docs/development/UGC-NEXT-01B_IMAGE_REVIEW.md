@@ -15,7 +15,7 @@
 | `POST /selection` | JSON `expectedVersion`, `mode`, `reason`. `SELECT`에는 후보 `asset`. `KEEP`은 기존 사용자 첨부를 선택, `EXCLUDE`는 현재 선택과 사용자 첨부를 제외. 셋 모두 관리자 리비전을 만들므로 저장 후 상세와 중복 후보를 다시 조회한다. 텍스트 수정은 별도 `EXCLUDE`가 없는 한 선택본을 다음 관리자 리비전에 유지한다. |
 | 기존 `POST /image-approvals` | 기존 JSON의 `attachmentId`에 선택한 자산의 UUID를 넣는다. 현재 리비전에서 선택한 정확한 UUID, 버전, 확인 사유, `rights`를 보낸다. 202 이후 기존 작업 폴링 및 영수증 경로를 사용한다. |
 | `POST /api/admin/sake-submissions/image-rights/stop` | JSON `asset`, 선택 `sakeNo`, `reason` (`RIGHTS`, `PRIVACY`, `REPORT`). 상품 번호가 있으면 해당 링크 범위, 생략하면 원천과 모든 파생 범위. 같은 범위의 재시도는 최초 정지 레코드를 보존한다. |
-| `POST /api/user/sake-submissions/{id}/material-licenses` | 제보자 본인의 `expectedVersion`, 서버 문구의 `policyVersion`, `accepted=true`, `material=IMAGE` 또는 `INFORMATION`. IMAGE는 현재 사용자 첨부 UUID를 `sourceAsset`으로 보낸다. 응답은 문구 버전·동의/만료 시각·범위이며 자체적으로 공개 grant를 만들지 않는다. |
+| `POST /api/user/sake-submissions/{id}/material-licenses` | 제보자 본인의 `expectedVersion`, 서버 문구의 `policyVersion`, `accepted=true`, `material=IMAGE` 또는 `INFORMATION`. IMAGE는 현재 사용자 첨부 UUID를 `sourceAsset`으로 보낸다. 응답은 문구 버전·동의/만료 시각·범위이며 자체적으로 공개 grant를 만들지 않는다. 같은 리비전의 다른 정책 버전은 별도의 동의로 기록한다. |
 
 JSON은 기존 엄격 검증과 16KiB 정책을 쓴다. 관리자 업로드만 Nginx·Spring 11MiB multipart, 파일 10MiB를 적용한다. 기존 IP 속도 제한과 JVM multipart/이미지 처리 허용량을 재사용한다. 저장 시도는 제보당 24개, 관리자는 분당 8개까지 예약한다. 409/503이면 현재 상세를 확인하고 같은 입력의 저장 재시도는 기존 요청 키를 재사용한다. 같은 제보·소스·해시·설정에는 기존 후보를 반환한다. 422에서는 편집 좌표와 출력 용량을 확인한다. 미리보기 URL은 역할·회원 세대·리비전 변경 시 Blob과 요청을 폐기한다.
 

@@ -115,8 +115,8 @@ class ReviewImageState {
                 """).params(submission,revision,material,source==null ? null : source.toString(),policy,scope,validDays,validDays).update();
         return sql.sql("""
                 SELECT policy_version,accepted_at,valid_until,scope_flags FROM SUBMISSION_MATERIAL_LICENSE
-                WHERE submission_id=? AND revision_no=? AND material=?
-                """).params(submission,revision,material).query(ReviewImageState::license).single();
+                WHERE submission_id=? AND revision_no=? AND material=? AND policy_version=?
+                """).params(submission,revision,material,policy).query(ReviewImageState::license).single();
     }
 
     Optional<License> imageLicense(String submission, int revision, UUID root, String policy) {
