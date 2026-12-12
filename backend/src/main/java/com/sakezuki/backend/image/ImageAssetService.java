@@ -92,16 +92,24 @@ public class ImageAssetService {
             var output = ImageTransform.convert(mime, bytes, Set.of());
             var asset = new ImageAssetRepository.Asset(source.name(), evidence, output.original(),
                     output.transformed(), ImageTransform.VERSION);
-            var work = transaction.execute(status -> {
-                assets.ensureAsset(id, asset);
-                return prepare(id, ImageStores.Area.STAGING, asset);
+            assets.transfer(id, () -> {
+                var work = transaction.execute(status -> {
+                    if (source == Source.USER_SUBMISSION && assets.coordinateErasure()) assets.verifySubmissionOwner(id);
+                    assets.ensureAsset(id, asset);
+                    return prepare(id, ImageStores.Area.STAGING, asset);
+                });
+                execute(work, () -> VerifiedImageStorage.store(storage, work.key(), output));
+                return null;
             });
-            execute(work, () -> VerifiedImageStorage.store(storage, work.key(), output));
         }
 
         public ObjectVersion promote(UUID id, Promotion promotion) throws IOException {
             requireOpen();
-            return promoteSubmission(id,promotion);
+            try {
+                return assets.transfer(id, () -> promoteSubmission(id,promotion));
+            } catch (ImageFailure impossible) {
+                throw new IOException("Image transfer failed");
+            }
         }
 
         private void requireOpen() {
@@ -264,7 +272,7 @@ public class ImageAssetService {
         try {
             var storage = storage(area);
             var work = transaction.execute(status -> {
-                var asset = assets.lockAsset(id);
+                var asset = area == ImageStores.Area.DELIVERY ? assets.lockRetainedAsset(id) : assets.lockAsset(id);
                 if (area == ImageStores.Area.DELIVERY) assets.requireGrant(id);
                 var original = existing(id, area, asset);
                 if (!"PERMANENT_FAILURE".equals(original.object().state())) {

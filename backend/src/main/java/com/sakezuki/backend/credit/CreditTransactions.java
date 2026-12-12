@@ -1,6 +1,7 @@
 package com.sakezuki.backend.credit;
 
 import com.sakezuki.backend.auth.AuthProperties;
+import com.sakezuki.backend.auth.withdrawal.InitialBenefit;
 import com.sakezuki.backend.identity.IdentityMapper;
 import com.sakezuki.backend.identity.IdentityProperties;
 import com.sakezuki.backend.onboarding.OnboardingService;
@@ -38,6 +39,7 @@ public class CreditTransactions {
     private final IdentityMapper identity;
     private final IdentityProperties identityPolicy;
     private final ObjectProvider<VerifiedOnboardingAttempts> attempts;
+    private final InitialBenefit initialBenefit;
 
     public record Reservation(CreditMapper.Request request, boolean owner, OnboardingService.Taste taste) {}
     public record Approval(String category, Integer cost) {
@@ -89,7 +91,7 @@ public class CreditTransactions {
         if (!demo) {
             var usage = grants.usage(member, date);
             String category = approval == null ? LEGACY : approval.category();
-            var summary = summarize(balance, options, usage, date, now, false);
+            var summary = summarize(balance, options, usage, date, now, false, mapper.initialBenefitLimited(member));
             if (approval == null && (cohort || options.stream().anyMatch(grant -> FREE.equals(grant.source()))))
                 throw new CreditApprovalChanged(summary);
             if (!summary.eligibleCategories().contains(category) || approval != null && approval.cost() != COST) {
@@ -120,7 +122,7 @@ public class CreditTransactions {
 
     @Transactional
     public String complete(Long member, String id, String snapshot) {
-        mapper.lockMember(member);
+        String status = mapper.lockMember(member);
         boolean demo = mapper.demoExpiry(member) != null;
         Long balance = demo ? null : mapper.lockBalance(member);
         var request = mapper.lockRequest(member, id);
@@ -128,7 +130,8 @@ public class CreditTransactions {
             throw error(HttpStatus.CONFLICT, "처리가 종료된 요청입니다. 기록을 확인해 주세요.");
         if (!demo) attributed(request, reconciled(member, balance));
         long now = clock.instant().getEpochSecond();
-        requireChange(mapper.complete(id, snapshot, now, now + properties.getHistoryRetention().getSeconds()), "complete");
+        requireChange(mapper.complete(id, "WITHDRAWN".equals(status) ? null : snapshot,
+                now, now + properties.getHistoryRetention().getSeconds()), "complete");
         if (!demo) ledger(request, "COMMIT", 0, balance, now);
         return snapshot;
     }
@@ -179,7 +182,7 @@ public class CreditTransactions {
         Long balance = mapper.balance(member);
         boolean pending = mapper.onboardingSignup(member) && !mapper.onboardingCreditComplete(member);
         return summarize(balance, reconciled(member, balance), grants.usage(member, date), date,
-                instant.getEpochSecond(), pending);
+                instant.getEpochSecond(), pending, mapper.initialBenefitLimited(member));
     }
 
     @Transactional
@@ -204,7 +207,7 @@ public class CreditTransactions {
                 || !mapper.onboardingSignup(member))
             throw error(HttpStatus.FORBIDDEN, "이 계정에는 최초 크레딧을 지급할 수 없습니다.");
         mapper.lockBalance(member);
-        if (mapper.hasInitialGrant(member)) {
+        if (mapper.hasInitialGrant(member) || mapper.initialBenefitLimited(member)) {
             if (mapper.onboardingCreditComplete(member)
                     && attemptId.toString().equals(mapper.completedAttempt(member, version))) return summary(member);
             throw error(HttpStatus.CONFLICT, "최초 지급 이력이 이미 있습니다.");
@@ -225,7 +228,7 @@ public class CreditTransactions {
 
     private void grant(Long member, boolean onboarding) {
         Long balance = mapper.lockBalance(member);
-        if (mapper.hasInitialGrant(member)) return;
+        if (mapper.hasInitialGrant(member) || mapper.initialBenefitLimited(member)) return;
         if (balance == null) {
             createAccount(member);
             balance = 0L;
@@ -234,6 +237,10 @@ public class CreditTransactions {
 
         long now = clock.instant().getEpochSecond();
         int amount = onboarding ? properties.getOnboardingGrant() : properties.getInitialGrant();
+        if (!initialBenefit.claim(member, amount > 0)) {
+            requireChange(mapper.limitInitialBenefit(member), "initial-benefit-limit");
+            return;
+        }
         String category = onboarding ? FREE : LEGACY;
         Long expires = onboarding ? now + properties.getOnboardingValidity().getSeconds() : null;
         grants.initial(member, category, onboarding ? "onboarding-v1" : "legacy-v1", amount, now, expires, onboarding);
@@ -245,6 +252,26 @@ public class CreditTransactions {
     private void createAccount(Long member) {
         mapper.createAccount(member, 0);
         grants.createCheckpoint(member);
+    }
+
+    @Transactional
+    public boolean settleWithdrawal(long member, long now) {
+        // 예약 완료·환불과 같은 회원→계정 순서에서만 남은 무료분을 소멸한다.
+        if (!"WITHDRAWN".equals(mapper.lockMember(member))) throw inconsistent("withdrawal-status");
+        Long balance = mapper.lockBalance(member);
+        if (mapper.outstanding(member)) return false;
+        if (balance == null) return true;
+        var options = reconciled(member, balance);
+        for (var grant : options) {
+            if (grant.remaining() == 0) continue;
+            if (!FREE.equals(grant.source()) && !LEGACY.equals(grant.source())) throw inconsistent("withdrawal-grant-source");
+            long delta = -grant.remaining();
+            change(member, grant.id(), delta);
+            balance += delta;
+            mapper.ledger(member, "GRANT:" + grant.id(), "WITHDRAW_EXPIRE", delta, balance, now, grant.id(), null);
+        }
+        reconciled(member, balance);
+        return true;
     }
 
     private List<CreditGrantMapper.Grant> reconciled(Long member, Long balance) {
@@ -277,7 +304,7 @@ public class CreditTransactions {
     }
 
     private CreditSummary summarize(Long balance, List<CreditGrantMapper.Grant> options, CreditGrantMapper.Usage usage,
-                                    LocalDate date, long now, boolean pending) {
+                                    LocalDate date, long now, boolean pending, boolean initialBenefitLimited) {
         long legacy = 0;
         long free = 0;
         Long expiry = null;
@@ -298,7 +325,7 @@ public class CreditTransactions {
         if (!pending && legacy >= COST) eligible.add(LEGACY);
         return new CreditSummary(balance == null ? 0 : balance, pending ? 0 : legacy + freeToday, legacy, free,
                 used, limit, freeToday, expiry, date.plusDays(1).atStartOfDay(SERVICE_ZONE).toEpochSecond(),
-                List.copyOf(eligible), pending, hasExpired, COST, balance != null);
+                List.copyOf(eligible), pending, hasExpired, COST, balance != null, initialBenefitLimited);
     }
 
     private static boolean expired(CreditGrantMapper.Grant grant, long now) {

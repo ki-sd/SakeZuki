@@ -12,6 +12,8 @@ import java.util.Map;
 public class HealthController {
     private final JdbcTemplate database;
     private final com.sakezuki.backend.auth.account.MemberLifecycleProperties lifecycle;
+    private final com.sakezuki.backend.auth.withdrawal.WithdrawalPolicy cleanup;
+    private final com.sakezuki.backend.auth.withdrawal.InitialBenefit benefits;
     private final com.sakezuki.backend.auth.account.AccountSecurityProperties accountSecurity;
     private final com.sakezuki.backend.onboarding.TurnstileProperties turnstile;
     private final com.sakezuki.backend.credit.CreditProperties credits;
@@ -52,19 +54,34 @@ public class HealthController {
             database.queryForList("SELECT withdrawal_receipt_hash FROM ACCOUNT_SECURITY_INTENT LIMIT 0");
             database.queryForList("SELECT confirmed_epoch,cleanup_status,physical_delete_after_epoch FROM MEMBER_WITHDRAWAL LIMIT 0");
             database.queryForList("SELECT revoked_count FROM MEMBER_ADMIN_AUDIT LIMIT 0");
+            database.queryForList("SELECT lifecycle_id,initial_benefit_limited FROM MEMBER LIMIT 0");
+            database.queryForList("SELECT stage,generation,lease_owner FROM MEMBER_WITHDRAWAL LIMIT 0");
+            database.queryForList("SELECT id,erased FROM MEMBER_OBJECT_ERASURE LIMIT 0");
+            database.queryForList("SELECT lifecycle_id,expires_epoch FROM MEMBER_WITHDRAWAL_EVIDENCE LIMIT 0");
+            database.queryForList("SELECT digest,key_version,member_lifecycle_id,expires_epoch FROM SOCIAL_INITIAL_BENEFIT LIMIT 0");
+            database.queryForList("SELECT key_version,verifier FROM MEMBER_BENEFIT_KEY LIMIT 0");
+            database.queryForList("SELECT erasure_sealed FROM IMAGE_ASSET LIMIT 0");
+            if (lifecycle.isWithdrawalEnabled() && !cleanup.enabled())
+                throw new IllegalStateException("Withdrawal intake requires cleanup");
+            if (!Integer.valueOf(1).equals(database.queryForObject(
+                    "SELECT id FROM MEMBER_BENEFIT_GUARD WHERE id=1", Integer.class)))
+                throw new IllegalStateException("Member benefit guard missing");
+            if (!benefits.ready()) throw new IllegalStateException("Member benefit key policy is incompatible");
             if (!Integer.valueOf(1).equals(database.queryForObject(
                     "SELECT id FROM MEMBER_LIFECYCLE_GUARD WHERE id=1", Integer.class)))
                 throw new IllegalStateException("Member lifecycle guard missing");
             String creditContract = "auth-next-05:v22:" + com.sakezuki.backend.credit.CreditTransactions.SERVICE_ZONE
                     + ":" + credits.getOnboardingGrant() + ":" + credits.getOnboardingValidity().getSeconds()
                     + ":" + credits.getOnboardingDailyLimit() + ":" + credits.getInitialGrant();
-            return ResponseEntity.ok().header("Cache-Control", "no-store").body(Map.of("status", "UP", "signupPolicy", signupPolicy.contract(),
+            var contracts = new java.util.HashMap<>(Map.of("status", "UP", "signupPolicy", signupPolicy.contract(),
                     "oauthProviderContract", "auth-next-03:" + naver.contract(),
                     "memberIdentityContract", "auth-next-03a:v20",
                     "onboardingContract", "auth-next-04:v21:" + examples.contract(), "creditContract", creditContract,
                     "verificationContract", turnstile.contract(), "accountSecurityContract", accountSecurity.contract(),
                     "sessionManagementContract", "auth-next-08:v25:family-required",
                     "memberLifecycleContract", "auth-next-10b:v26:" + lifecycle.isWithdrawalEnabled() + ":" + lifecycle.isAdminEnabled()));
+            contracts.put("memberCleanupContract", cleanup.contract());
+            return ResponseEntity.ok().header("Cache-Control", "no-store").body(contracts);
         } catch (RuntimeException error) {
             return ResponseEntity.status(503).header("Cache-Control", "no-store").body(Map.of("status", "DOWN"));
         }

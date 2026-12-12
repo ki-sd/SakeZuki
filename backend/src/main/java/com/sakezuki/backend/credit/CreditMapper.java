@@ -24,11 +24,12 @@ public interface CreditMapper {
     @Select("SELECT onboarding_signup FROM MEMBER WHERE no=#{member}")
     boolean onboardingSignup(Long member);
     @Select("""
-            SELECT EXISTS(SELECT 1 FROM MEMBER_ONBOARDING o JOIN CREDIT_LEDGER l
-                ON l.member_no=o.member_no AND l.reference_id='INITIAL' AND l.kind='GRANT' AND l.delta>0
-                JOIN CREDIT_GRANT g ON g.member_no=l.member_no AND g.id=l.credit_grant_id
-                    AND g.source='ONBOARDING_FREE' AND g.reference_id='INITIAL' AND g.issued_amount=l.delta
-                WHERE o.member_no=#{member} AND o.stage='COMPLETE' AND o.onboarding_completed_epoch IS NOT NULL)
+            SELECT EXISTS(SELECT 1 FROM MEMBER_ONBOARDING o JOIN MEMBER m ON m.no=o.member_no
+                WHERE o.member_no=#{member} AND o.stage='COMPLETE' AND o.onboarding_completed_epoch IS NOT NULL
+                  AND (m.initial_benefit_limited OR EXISTS(SELECT 1 FROM CREDIT_LEDGER l
+                    JOIN CREDIT_GRANT g ON g.member_no=l.member_no AND g.id=l.credit_grant_id
+                        AND g.source='ONBOARDING_FREE' AND g.reference_id='INITIAL' AND g.issued_amount=l.delta
+                    WHERE l.member_no=m.no AND l.reference_id='INITIAL' AND l.kind='GRANT' AND l.delta>0)))
             """)
     boolean onboardingCreditComplete(Long member);
     @Select("""
@@ -48,6 +49,12 @@ public interface CreditMapper {
     Long demoExpiry(Long member);
     @Select("SELECT EXISTS(SELECT 1 FROM CREDIT_LEDGER WHERE member_no=#{member} AND reference_id='INITIAL' AND kind='GRANT')")
     boolean hasInitialGrant(Long member);
+    @Select("SELECT EXISTS(SELECT 1 FROM MEMBER WHERE no=#{member} AND initial_benefit_limited)")
+    boolean initialBenefitLimited(Long member);
+    @Update("UPDATE MEMBER SET initial_benefit_limited=TRUE WHERE no=#{member}")
+    int limitInitialBenefit(Long member);
+    @Select("SELECT EXISTS(SELECT 1 FROM RECOMMEND_REQUEST WHERE member_no=#{member} AND status='RESERVED')")
+    boolean outstanding(Long member);
     @Select("SELECT COUNT(*) FROM MEMBER_VERIFICATION WHERE member_no=#{member} AND verified_at_epoch IS NOT NULL AND adult=TRUE")
     boolean verified(Long member);
     @Select("SELECT balance FROM CREDIT_ACCOUNT WHERE member_no=#{member} FOR UPDATE")

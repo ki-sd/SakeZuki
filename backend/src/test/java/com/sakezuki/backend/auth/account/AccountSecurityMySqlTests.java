@@ -37,7 +37,8 @@ import static org.junit.jupiter.api.Assertions.*;
         "jwt.secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "account-security.enabled=true", "account-security.unlink-enabled=true",
         "account-security.google-reauthentication-enabled=true",
-        "member-lifecycle.withdrawal-enabled=true", "member-lifecycle.admin-enabled=true"
+        "member-lifecycle.withdrawal-enabled=true", "member-lifecycle.admin-enabled=true",
+        "member-cleanup.enabled=true", "member-cleanup.poll-ms=3600000"
 })
 class AccountSecurityMySqlTests {
     @DynamicPropertySource static void database(DynamicPropertyRegistry properties) {
@@ -117,6 +118,8 @@ class AccountSecurityMySqlTests {
         assertNull(refresh.currentFamily(second.rawToken()));
         assertTrue(security.withdrawalAccepted(retry.receipt()));
         assertFalse(security.withdrawalAccepted(request.receipt()));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM MEMBER WHERE no=? AND email IS NULL AND password IS NULL",
+                Integer.class, member));
         assertThrows(ResponseStatusException.class,
                 () -> security.confirmWithdrawal(fixture.session, retry.id(), true, false));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM MEMBER_WITHDRAWAL WHERE member_no=? AND cleanup_status='PENDING'",
