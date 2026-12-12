@@ -59,6 +59,11 @@ class AccountSecurityController {
                 .body(new WithdrawalStatus(true));
     }
 
+    @GetMapping("/withdrawal/{id}")
+    ResponseEntity<?> withdrawalStatus(@AuthenticationPrincipal Jwt jwt, HttpServletRequest request, @PathVariable UUID id) {
+        return body(account.withdrawalStatus(caller(jwt, request, AccountSecurityRate.Operation.READ), id));
+    }
+
     @PostMapping("/withdrawal/receipt")
     ResponseEntity<?> receipt(@RequestBody WithdrawalReceipt input) {
         return body(new WithdrawalStatus(account.withdrawalAccepted(input.receipt)));

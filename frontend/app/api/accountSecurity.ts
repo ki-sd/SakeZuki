@@ -39,3 +39,9 @@ export const confirmAccountIntent = (id: string) => change<Intent>("/intents/" +
 export const confirmUnlink = (id: string) => changeLoginSessions<Intent & { currentRevoked?: boolean }>(
     "/account-security/intents/" + id + "/confirm", { consent: true });
 export const stopAccountIntent = (id: string) => change<Intent>("/intents/" + id, undefined, "DELETE");
+
+export type Withdrawal = { id: string; receipt: string; expiresAt: number };
+export type WithdrawalStage = "REAUTH_REQUIRED" | "REAUTH_OAUTH" | "REAUTH_RUNNING" | "PROVED" | "CANCELLED" | "EXPIRED";
+export const startWithdrawal = () => change<Withdrawal>("/withdrawal");
+export const readWithdrawal = async (id: string) =>
+    (await api.get<{ stage: WithdrawalStage }>(root + "/withdrawal/" + encodeURIComponent(id))).data;

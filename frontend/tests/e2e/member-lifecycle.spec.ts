@@ -1,0 +1,229 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { AdminMember } from "../../app/api/adminMembers";
+import type { LoginSession } from "../../app/api/loginSessions";
+
+const id = "8c206ddd-45f2-48e3-a4f8-b58489967418";
+const receipt = "x".repeat(43);
+
+async function session(page: Page, options = { admin: false, enabled: true }) {
+    let refreshes = 0;
+    await page.route("**/api/auth/csrf", route => route.fulfill({ json: { token: "fixture-csrf", headerName: "X-CSRF-TOKEN" } }));
+    await page.route("**/api/auth/refresh", route => {
+        refreshes++;
+        return route.fulfill({ json: { accessToken: "fixture" } });
+    });
+    await page.route("**/api/user/me", route => route.fulfill({ json: { memberNo: 7, email: null, roles: options.admin ? ["ROLE_ADMIN"] : ["ROLE_USER"] } }));
+    await page.route("**/api/auth/member-features", route => route.fulfill({ json: { withdrawal: options.enabled, adminMembers: options.enabled } }));
+    await page.route("**/api/user/account", route => route.fulfill({ json: { name: "검증 회원", balance: 10 } }));
+    await page.route("**/api/user/credits/ledger*", route => route.fulfill({ json: [] }));
+    await page.route("**/api/user/recommendations*", route => route.fulfill({ json: [] }));
+    await page.route("**/api/user/onboarding", route => route.fulfill({ json: { stage: "OPTIONAL", version: 0 } }));
+    const now = Math.floor(Date.now() / 1000);
+    const current: LoginSession = { id, loginMethod: "PASSWORD", browser: "CHROME", operatingSystem: "LINUX",
+        createdAt: now, lastRefreshAt: now, expiresAt: now + 3600 };
+    await page.route("**/api/auth/sessions", route => route.fulfill({ json: { current, others: [] } }));
+    return { refreshCount: () => refreshes };
+}
+
+async function withdrawal(page: Page, google = false) {
+    await page.route("**/api/auth/account-security", route => route.fulfill({ json: {
+        enabled: false, password: !google, googleReauthentication: google, intents: [],
+        methods: [{ provider: google ? "GOOGLE" : "NAVER", connected: 1 }],
+    } }));
+    await page.route("**/api/auth/account-security/withdrawal", route => route.fulfill({ json: {
+        id, receipt, expiresAt: Math.floor(Date.now() / 1000) + 600,
+    } }));
+}
+
+test("disabled policy hides member menus and normal members cannot access admin", async ({ page }) => {
+    await session(page, { admin: false, enabled: false });
+    await page.goto("/account");
+    await expect(page.getByText("검증 회원")).toBeVisible();
+    await expect(page.getByRole("link", { name: "회원 탈퇴" })).toHaveCount(0);
+    await page.goto("/account/withdrawal");
+    await expect(page.getByText("현재 회원 탈퇴 기능을 이용할 수 없습니다.")).toBeVisible();
+    await page.goto("/admin/members");
+    await expect(page.getByRole("main").getByRole("alert")).toContainText("관리자 권한이 필요합니다.");
+});
+
+for (const result of ["confirmed", "receipt", "unknown"] as const) {
+    test(`password withdrawal ${result} at ${result === "receipt" ? 390 : 1440}px`, async ({ page }, info) => {
+        const width = result === "receipt" ? 390 : 1440;
+        await page.setViewportSize({ width, height: 900 });
+        const auth = await session(page);
+        await withdrawal(page);
+        let confirms = 0;
+        let checks = 0;
+        await page.route("**/api/auth/account-security/intents/*/password", route => route.fulfill({ json: { stage: "PROVED" } }));
+        await page.route("**/api/auth/account-security/withdrawal/*/confirm", async route => {
+            expect(route.request().postDataJSON()).toEqual({ consent: true });
+            confirms++;
+            if (result === "confirmed") return route.fulfill({ json: { accepted: true } });
+            return route.abort();
+        });
+        await page.route("**/api/auth/account-security/withdrawal/receipt", route => {
+            expect(route.request().headers().authorization).toBeUndefined();
+            expect(route.request().headers()["x-csrf-token"]).toBe("fixture-csrf");
+            expect(route.request().postDataJSON()).toEqual({ receipt });
+            checks++;
+            return route.fulfill({ json: { accepted: result === "receipt" } });
+        });
+
+        await page.goto("/account");
+        await page.getByRole("link", { name: "회원 탈퇴" }).click();
+        await page.getByRole("button", { name: "탈퇴 재인증 시작" }).click();
+        await page.getByLabel("현재 비밀번호").fill("synthetic-password");
+        await page.getByRole("button", { name: "비밀번호로 재인증" }).click();
+        await page.getByRole("button", { name: "탈퇴 최종 확인" }).click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog.getByRole("button", { name: "돌아가기" })).toBeFocused();
+        const confirm = dialog.getByRole("button", { name: "회원 탈퇴 확정" });
+        await expect(confirm).toBeDisabled();
+        await dialog.getByRole("checkbox").check();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await page.screenshot({ path: info.outputPath(`withdrawal-${width}.png`) });
+        await confirm.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+        await expect(page.getByRole("heading", { name: result === "unknown" ? "탈퇴 접수 여부를 확인할 수 없습니다" : "회원 탈퇴를 접수했습니다" })).toBeVisible();
+        expect(confirms).toBe(1);
+        expect(auth.refreshCount()).toBe(1);
+        if (result === "unknown") {
+            await page.getByRole("button", { name: "접수 여부 다시 확인" }).click();
+            await expect.poll(() => checks).toBe(2);
+        }
+        if (result !== "unknown") {
+            await expect(page.getByRole("link", { name: "로그인", exact: true })).toBeVisible();
+        }
+        expect(await page.evaluate(() => JSON.stringify(localStorage) + JSON.stringify(sessionStorage))).not.toContain(receipt);
+    });
+}
+
+test("Google return resumes the server proof and erases temporary data", async ({ page }) => {
+    await session(page);
+    await withdrawal(page, true);
+    await page.route("**/api/auth/account-security/intents/*/oauth", route => route.fulfill({ json: {
+        path: "/api/auth/account-security/oauth/start/" + id,
+    } }));
+    await page.route("**/api/auth/account-security/oauth/start/*", route => route.fulfill({
+        status: 302, headers: { location: "/account#login-security" },
+    }));
+    await page.route("**/api/auth/account-security/withdrawal/*", route => route.fulfill({ json: { stage: "PROVED" } }));
+    await page.goto("/account/withdrawal");
+    await page.getByRole("button", { name: "탈퇴 재인증 시작" }).click();
+    await page.getByRole("button", { name: "Google로 재인증" }).click();
+    await expect(page.getByRole("heading", { name: "재인증 완료" })).toBeVisible();
+    expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(receipt);
+});
+
+test("withdrawal allows cancellation and reports rejected and expired proof", async ({ page }) => {
+    await session(page);
+    await withdrawal(page);
+    let rejected = 0;
+    await page.route("**/api/auth/account-security/intents/*", route => route.fulfill({ json: { stage: "CANCELLED" } }));
+    await page.route("**/api/auth/account-security/intents/*/password", route => ++rejected === 1 ?
+        route.fulfill({ status: 403, json: { message: "비밀번호를 다시 확인해 주세요." } }) : route.fulfill({ status: 409 }));
+    await page.route("**/api/auth/account-security/withdrawal/*", route => route.fulfill({ json: { stage: "EXPIRED" } }));
+    await page.goto("/account/withdrawal");
+    await page.getByRole("button", { name: "탈퇴 재인증 시작" }).click();
+    await page.getByRole("button", { name: "탈퇴 취소" }).click();
+    await expect(page.getByText("회원 탈퇴를 취소했습니다.")).toBeVisible();
+    await page.getByRole("button", { name: "탈퇴 재인증 시작" }).click();
+    for (let count = 0; count < 2; count++) {
+        await page.getByLabel("현재 비밀번호").fill("synthetic");
+        await page.getByRole("button", { name: "비밀번호로 재인증" }).click();
+        if (count === 0) await expect(page.getByRole("main").getByRole("alert")).toContainText("비밀번호를 다시 확인");
+    }
+    await expect(page.getByRole("button", { name: "탈퇴 다시 시작" })).toBeVisible();
+});
+
+test("admin filters, changes member state and handles the final administrator guard", async ({ page }, info) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await session(page, { admin: true, enabled: true });
+    const target: AdminMember = { id: 12, status: "ACTIVE", kind: "STANDARD", password: true, google: false, naver: true, sessions: 3 };
+    let writes = 0;
+    await page.route("**/api/admin/sake-submissions/access", route => route.fulfill({ status: 204 }));
+    await page.route("**/api/admin/members?*", route => {
+        const params = new URL(route.request().url()).searchParams;
+        if (params.get("after") === "12") return route.fulfill({ json: { items: [{ ...target, id: 24 }], nextAfter: null } });
+        if (params.get("id") === "12") {
+            expect(params.get("status")).toBe("ACTIVE");
+            expect(params.get("kind")).toBe("STANDARD");
+            expect(params.get("after")).toBe("0");
+        }
+        return route.fulfill({ json: { items: [target], nextAfter: params.get("id") ? null : 12 } });
+    });
+    await page.route("**/api/admin/members/12", route => route.fulfill({ json: target }));
+    await page.route("**/api/admin/members/12/actions", route => {
+        const { action, reason } = route.request().postDataJSON();
+        expect(reason).toBe("SECURITY");
+        writes++;
+        if (writes === 1) return route.fulfill({ status: 409 });
+        const sessionsRevoked = action === "RESUME" ? 0 : target.sessions;
+        if (action === "SUSPEND") target.status = "SUSPENDED";
+        if (action === "RESUME") target.status = "ACTIVE";
+        target.sessions -= sessionsRevoked;
+        return route.fulfill({ json: { status: target.status, sessionsRevoked } });
+    });
+    await page.goto("/admin");
+    await page.getByRole("link", { name: "회원 관리" }).click();
+    await page.getByRole("button", { name: "다음 페이지" }).click();
+    await expect(page.getByRole("link", { name: "회원 #24" })).toBeVisible();
+    await page.getByLabel("회원 상태").selectOption("ACTIVE");
+    await page.getByLabel("회원 종류").selectOption("STANDARD");
+    await page.getByLabel("회원 번호").fill("12");
+    await page.getByRole("button", { name: "검색" }).click();
+    await expect(page.getByRole("button", { name: "이전 페이지" })).toBeDisabled();
+    await page.screenshot({ path: info.outputPath("admin-members-390.png") });
+    await page.getByRole("link", { name: "회원 #12" }).click();
+    const dialog = page.getByRole("dialog");
+    for (const [index, action] of ["이용 정지", "이용 정지", "이용 정지 해제", "전체 세션 강제 폐기"].entries()) {
+        if (index === 1) await expect(dialog.getByRole("alert")).toContainText("마지막 활성 관리자");
+        if (!await dialog.isVisible()) await page.getByRole("button", { name: action, exact: true }).click();
+        await dialog.getByLabel("조치 사유").selectOption("SECURITY");
+        if (writes === 1) await page.screenshot({ path: info.outputPath("admin-action-390.png") });
+        await dialog.getByRole("button", { name: action + " 확정" }).click();
+        if (index === 0) {
+            await expect(dialog.getByRole("alert")).toContainText("마지막 활성 관리자");
+            expect(writes).toBe(1);
+        } else await expect(dialog).toHaveCount(0, { timeout: 3000 });
+    }
+    expect(writes).toBe(4);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.screenshot({ path: info.outputPath("admin-member-1440.png") });
+});
+
+test("onboarding completes when the initial benefit is limited", async ({ page }) => {
+    await session(page);
+    let completed = false;
+    await page.route("**/api/user/me", route => route.fulfill({ json: {
+        memberNo: 7, email: null, roles: ["ROLE_USER"], onboardingRequired: !completed,
+    } }));
+    const credits = {
+        balance: 0, availableBalance: 0, legacyBalance: 0, onboardingFreeBalance: 0, freeUsedToday: 0,
+        freeDailyLimit: 3, freeRemainingToday: 0, freeExpiresAtEpoch: null, resetsAtEpoch: 0,
+        eligibleCategories: [], grantPending: false, hasExpiredGrant: false, initialBenefitLimited: true,
+    };
+    await page.route("**/api/user/account", route => route.fulfill({ json: { name: "검증 회원", balance: 0, credits } }));
+    await page.route("**/api/user/onboarding**", route => {
+        const path = new URL(route.request().url()).pathname;
+        if (path.endsWith("/policy")) return route.fulfill({ json: {
+            enabled: true, grantEnabled: true, siteKey: "fixture", action: "onboarding_grant",
+        } });
+        if (path.endsWith("/verification")) return route.fulfill({ json: {
+            id, state: "VERIFIED", expiresAt: Math.floor(Date.now() / 1000) + 180, retryAt: null, retrySameToken: false,
+        } });
+        if (path.endsWith("/complete")) {
+            completed = true;
+            return route.fulfill({ json: credits });
+        }
+        return route.fulfill({ json: {
+            stage: completed ? "COMPLETE" : "VERIFICATION_PENDING", version: completed ? 5 : 4, displayName: "검증 회원",
+        } });
+    });
+    await page.goto("/onboarding");
+    await page.getByRole("button", { name: "온보딩 완료" }).click();
+    await expect(page).toHaveURL(/\/account$/);
+    await expect(page.getByText("이전 가입 혜택이 확인되어 최초 무료 크레딧은 지급되지 않았습니다.")).toBeVisible();
+    await expect(page.getByText("잔여 크레딧 0개")).toBeVisible();
+    await expect(page.getByRole("link", { name: "내 사케 제보" })).toBeVisible();
+});

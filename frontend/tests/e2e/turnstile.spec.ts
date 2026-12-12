@@ -78,7 +78,7 @@ for (const width of [320, 390, 768, 1440]) {
         await submit.click();
         await expect(page.getByRole("main").getByRole("alert")).toContainText("요청이 많습니다");
         await submit.click();
-        const pay = page.getByRole("button", { name: "최초 크레딧 받기" });
+        const pay = page.getByRole("button", { name: "온보딩 완료" });
         await expect(pay).toBeVisible();
         await page.reload();
         await expect(pay).toBeVisible();

@@ -23,6 +23,9 @@ export default function CreditBalances({ credits }: { credits: CreditSummary }) 
             <dt>{creditCategoryNames.ONBOARDING_FREE}</dt><dd className="text-right">{credits.onboardingFreeBalance}개</dd>
             <dt>{creditCategoryNames.LEGACY}</dt><dd className="text-right">{credits.legacyBalance}개</dd>
         </dl>
+        {credits.initialBenefitLimited && <p role="status" className="break-keep text-stone-700">
+            이전 가입 혜택이 확인되어 최초 무료 크레딧은 지급되지 않았습니다.
+        </p>}
         {credits.grantPending && <p>지급 대기 중입니다. 최종 검증을 마치면 추천을 이용할 수 있습니다.</p>}
         {credits.freeExpiresAtEpoch != null && <div className="space-y-1 break-keep text-stone-600">
             <p>오늘 무료 사용 {credits.freeUsedToday}/{credits.freeDailyLimit}회 · 남은 추천 {credits.freeRemainingToday}회</p>

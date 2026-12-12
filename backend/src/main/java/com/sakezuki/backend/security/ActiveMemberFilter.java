@@ -37,6 +37,8 @@ public class ActiveMemberFilter extends OncePerRequestFilter {
             PATHS.matcher(HttpMethod.GET, "/api/user/me"),
             PATHS.matcher(HttpMethod.GET, "/api/user/account"),
             PATHS.matcher(HttpMethod.GET, "/api/auth/account-security"),
+            PATHS.matcher(HttpMethod.GET, "/api/auth/account-security/withdrawal/*"),
+            PATHS.matcher(HttpMethod.GET, "/api/auth/member-features"),
             PATHS.matcher(HttpMethod.POST, "/api/auth/account-security/withdrawal"),
             PATHS.matcher(HttpMethod.POST, "/api/auth/account-security/withdrawal/*/confirm"),
             PATHS.matcher(HttpMethod.POST, "/api/auth/account-security/withdrawal/receipt"),

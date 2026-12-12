@@ -5,7 +5,7 @@ export type CreditSummary = {
     balance: number; availableBalance: number; legacyBalance: number; onboardingFreeBalance: number;
     freeUsedToday: number; freeDailyLimit: number; freeRemainingToday: number;
     freeExpiresAtEpoch: number | null; resetsAtEpoch: number; eligibleCategories: CreditCategory[];
-    grantPending: boolean; hasExpiredGrant: boolean; recommendationCost: number;
+    grantPending: boolean; hasExpiredGrant: boolean; recommendationCost: number; initialBenefitLimited?: boolean;
 };
 export type Account = {
     name?: string; demo?: boolean; recommendationEnabled?: boolean; verified: boolean; balance: number; verificationAvailable: boolean;

@@ -242,6 +242,58 @@ export function changeLoginSessions<T extends { currentRevoked?: boolean }>(path
     });
 }
 
+type WithdrawalReceipt = { receipt: string; expiresAt: number };
+
+async function verifyWithdrawalReceipt(proof: WithdrawalReceipt) {
+    if (Date.now() >= proof.expiresAt * 1000) return false;
+    try {
+        return (await post<{ accepted: boolean }>("/account-security/withdrawal/receipt", { receipt: proof.receipt },
+            () => {
+                if (Date.now() >= proof.expiresAt * 1000) throw new Error("Receipt expired");
+            })).accepted === true;
+    } catch {
+        return false;
+    }
+}
+
+function closeWithdrawnSession(session: Session) {
+    if (session.generation !== state.generation || session.memberNo !== state.member?.memberNo) return;
+    endSession(false, true);
+    pendingLogout("clear");
+    accountChannel()?.postMessage("session-revoked");
+}
+
+export function submitWithdrawal(id: string, proof: WithdrawalReceipt, session: Session) {
+    return locked(async () => {
+        requireSession(session);
+        const csrf = (await transport.get<{ token: string; headerName: string }>("/csrf")).data;
+        requireSession(session);
+        if (!accessToken || session.memberNo === null) throw new SessionEnded();
+        let accepted: boolean;
+        try {
+            // 쿠키를 바꾸는 확정 요청은 재실행하지 않는다. 결과가 모호하면 Bearer 없이 접수만 조회한다.
+            accepted = (await transport.post<{ accepted: boolean }>(
+                "/account-security/withdrawal/" + encodeURIComponent(id) + "/confirm", { consent: true },
+                { headers: { [csrf.headerName]: csrf.token, Authorization: `Bearer ${accessToken}` } },
+            )).data.accepted === true;
+        } catch (error) {
+            const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+            if (status !== undefined && status >= 400 && status < 500 && status !== 401) throw error;
+            accepted = await verifyWithdrawalReceipt(proof);
+        }
+        if (accepted) closeWithdrawnSession(session);
+        return accepted;
+    });
+}
+
+export function checkWithdrawalReceipt(proof: WithdrawalReceipt, session: Session) {
+    return locked(async () => {
+        const accepted = await verifyWithdrawalReceipt(proof);
+        if (accepted) closeWithdrawnSession(session);
+        return accepted;
+    });
+}
+
 export async function signupInfo() {
     const session = captureSession();
     const { data } = await transport.get<{ provider: "GOOGLE" | "NAVER"; email: string | null; name: string | null }>("/social/signup-info");
