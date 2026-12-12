@@ -16,7 +16,7 @@
 
 네 컨테이너는 재기동 후 실행 중이었고 MySQL은 healthy였다. 프로젝트 `sakezuki`, 네트워크 `sakezuki_default`, MySQL 볼륨 `sakezuki_sakezuki-mysql-data`, Nginx 80/443, MySQL 루프백 3307을 확인했다. Redis·Jenkins는 A1-2에서 실행 중인 항목이 없었다. Build Cache 10.64 GB 중 9.313 GB가 회수 가능하다고 표시됐으며, 캐시와 IMG-03C 파일럿 컨테이너 7개 및 별도 DB 볼륨은 보존한다.
 
-A1-1과 Jenkins Controller 자원, 당월 테넌시 사용량, HTTP 응답, 운영 Flyway와 이미지 revision, 복구 증적 및 두 슬롯의 동시 기동·배포 피크는 확인 대기다.
+운영자가 후속 점검에서 A1-2 HTTP·readiness·목록 API와 운영 Flyway V18, Controller·Agent 자원을 확인했다. 이미지 revision, 당월 테넌시 사용량, 백업 복구와 두 슬롯 동시 기동·배포 피크는 확인 대기다. [최신 운영 실측](OCI_CICD_RUNTIME.md)
 
 ## 증설 전 점검 기록
 
@@ -49,4 +49,4 @@ A1-1과 Jenkins Controller 자원, 당월 테넌시 사용량, HTTP 응답, 운�
 
 ## 운영 전환 착수 조건과 후속 기록
 
-운영 CI/CD 구축과 최초 전환은 당월 전체 사용량·비용, A1-1과 Controller 기준선, 운영 HTTP·Flyway·이미지 revision, 백업 복구와 승인 확인 이후에 진행한다. 격리 ARM64 검증과 별도로 A1-2의 전환 피크 및 실패·복구 결과를 기록한다. [하이브리드 운영 런북](JENKINS_BLUE_GREEN.md)
+Controller와 Agent의 연결은 운영자 검증을 마쳤다. 최초 전환은 실제 발행, 운영 백업 복구, V25 적용 및 승인 확인을 거친다. OCI 당월 사용량·비용과 A1-1 실측은 운영 후속 확인에 남긴다. 격리 ARM64 검증과 별도로 A1-2의 전환 피크 및 실패·복구 결과를 기록한다. [하이브리드 운영 런북](JENKINS_BLUE_GREEN.md)

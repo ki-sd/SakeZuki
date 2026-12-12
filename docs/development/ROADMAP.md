@@ -38,9 +38,9 @@
 | UGC-04B / P1 | 운영 전 통합 재검증 · DONE | 장시간 교차 Writer 부하, Windows 종료, 운영 전환 리허설 | [UGC-04B](UGC-04B_OPERATIONAL_READINESS.md) |
 | UI-01 / P1 | 기존 사케 검색 메인 페이지 복원 · DONE | 기존 목록·검색·상세·이미지와 인증 계약 검증 | [UI-01](UI-01_SEARCH_HOME.md) |
 | OPS-01 / P2 | OCI ARM64 배포와 Blue/Green 전환 · 운영 승인 대기 | A1 증설 후 실측, 운영 후보·DB 호환·백업과 롤백 확인. 운영 점검 SQL·덤프 리베이스는 후속 검토 | [운영 런북](../operations/JENKINS_BLUE_GREEN.md) |
-| OPS-02 / P2 | AWS 빌드 Agent 의존성 제거 및 하이브리드 CI/CD · 운영 구축 대기 | GitHub ARM64 발행, 경량 Jenkins CD, 승인된 제한 SSH 전환 | [하이브리드 ADR](../adr/hybrid-cicd-native-arm64.md) |
+| OPS-02 / P2 | AWS 빌드 Agent 의존성 제거 및 하이브리드 CI/CD · 병합 및 Controller·Agent 구성 확인 | GitHub ARM64 발행, 경량 Jenkins CD, 승인된 제한 SSH 전환 | [하이브리드 ADR](../adr/hybrid-cicd-native-arm64.md) |
 | 도메인·HTTPS·OAuth / P2 | 운영 상태 미확인 | 승인된 도메인·인증서·redirect URI 및 실제 왕복, 쿠키와 프록시 확인 | [OCI 배포 절차](../oci-public-deployment.md) |
-| OPS-03 / P2 | Jenkins·Blue/Green 실제 구축 승인 대기 | 기존 배포 엔진(#42)에 OPS-02 발행을 연결하고 권한과 실패 복구 검증 | [Blue/Green 런북](../operations/JENKINS_BLUE_GREEN.md) |
+| OPS-03 / P2 | V18 → V25 및 최초 Blue/Green 전환 승인 대기 | 실제 GHCR·Artifact, 운영 복원, V25 적용, 최초 전환과 자동 배포·호환 롤백 검증 | [최초 전환 런북](../operations/OCI_FIRST_CUTOVER.md) |
 
 운영 준비 범위와 제약은 [현재 상태](PROJECT_STATE.md)와 [OCI 절차](../oci-public-deployment.md)를 참조한다.
 

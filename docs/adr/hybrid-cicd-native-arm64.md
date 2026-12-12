@@ -17,11 +17,6 @@ PR과 fork는 읽기 권한의 네이티브 ARM64 스모크를 실행한다. 운
 
 공개 저장소 표준 `ubuntu-24.04-arm`은 4코어, RAM 16 GB, SSD 14 GB를 제공하며 무료다. GitHub Container Registry 이미지 저장과 전송도 현재 무료 정책이다. 이미지 공개 범위는 패키지별로 운영자가 결정한다. Actions Artifact 보존 비용과 빌드 중 임시 공간은 따로 관리한다. 매니페스트는 14일 보관하며 이미지 빌드 캐시는 별도로 내보내지 않는다. [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) · [GitHub Packages 비용](https://docs.github.com/en/billing/concepts/product-billing/github-packages) · [GHCR 권한](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
 
-| 경량 Agent 후보 | 판단 기준 |
-| --- | --- |
-| 기존 OCI Controller 호스트의 별도 Agent 계정 | 별도 서버가 필요 없지만 Java 프로세스와 Controller 장애 범위를 공유한다. |
-| OCI A1-1 | A1-2 운영 트래픽과 분리한다. A1-1 부하·공존 서비스와 SSH 경로 실측이 필요하다. |
-| OCI A1-2 | 앱과 자원·장애 범위를 공유한다. 로컬 Docker 접근과 운영 관리자 키는 부여하지 않는다. |
-| 기존 EC2 임시 Agent | 전환 리허설 후보로만 남긴다. 종료 예정인 무료 기간에 장기 운영이 의존한다. |
+## 배치 결과
 
-Agent 배치는 A1-1과 Controller의 실측 이후 정한다. 기존 빌드 라벨과 자격증명은 다른 Job의 영향을 피하기 위해 별도로 관리한다. 운영 구축, 발행 활성화 및 최초 제한 SSH 전환은 독립 QA와 운영 승인 후 진행한다. [운영 런북](../operations/JENKINS_BLUE_GREEN.md)
+OPS-03에서 운영자는 별도 OCI E2.1.Micro Controller를 재구축하고, 기존 A1-Creater E2.1.Micro 호스트를 전용 Agent로 전환했다. Controller executor는 0, Agent는 1이다. A1-1에는 Jenkins를 설치하지 않았으며 애플리케이션은 A1-2에 둔다. 전용 Agent의 WebSocket, Pipeline과 읽기 전용 GitHub API를 운영자가 검증했다. 실제 발행 및 Artifact 수신, A1-2 최초 전환과 자동 배포는 승인 대기다. [운영 실측](../operations/OCI_CICD_RUNTIME.md) · [최초 전환](../operations/OCI_FIRST_CUTOVER.md)

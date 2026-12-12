@@ -4,8 +4,8 @@
 
 ## 이어서 할 일
 
-1. [현재 상태](PROJECT_STATE.md)와 [작업 범위](WORKSTREAMS.md)에서 현재 원격 기준과 작업 충돌을 확인한다. AUTH-NEXT-09까지 병합됐다. 최신 구현 스키마는 V25이며 운영 적용 버전은 확인이 필요하다.
-2. A1 두 대 증설과 A1-Creater 비활성화는 사용자 확인을 받았다. [A1-2 실측](../operations/OCI_A1_PREFLIGHT.md)과 운영 미확인 항목을 대조한 뒤 GitHub ARM64 발행 및 경량 Jenkins Agent의 승인 절차를 진행한다. [하이브리드 운영 런북](../operations/JENKINS_BLUE_GREEN.md)
+1. [현재 상태](PROJECT_STATE.md)와 [작업 범위](WORKSTREAMS.md)에서 현재 원격 기준과 작업 충돌을 확인한다. AUTH-NEXT-09까지 병합됐다. 최신 구현 스키마는 V25이고 운영자 확인 기준 A1-2는 V18이다.
+2. 재구축한 OCI Controller와 전용 Agent 스모크는 운영자가 완료했다. 승인 후 GHCR 발행·Artifact를 검증하고 격리 복원, V18 → V25 적용, 최초 Blue/Green 전환 순서로 진행한다. [운영 현황](../operations/OCI_CICD_RUNTIME.md) · [최초 전환 런북](../operations/OCI_FIRST_CUTOVER.md)
 3. AUTH-NEXT-10·11은 실제 CI/CD 구축 완료 후 재개한다. AUTH-NEXT-10은 세션 폐기, 회원 프로필과 추천 이력의 보존 경계에서 이어간다. 탈퇴·재가입·보존 정책은 승인 후 확정한다. AUTH-NEXT-11은 공개 가입·최초 지급·계정 기능·개인화의 종합 QA와 승인 조건을 확인한다. [세션 관리](AUTH-NEXT-08_SESSION_MANAGEMENT.md) · [개인화와 과금](AUTH-NEXT-09_PERSONALIZED_RECOMMENDATION.md) · [기존 QA 기준](../qa/README.md)
 4. [Cloud 설정](CLOUD_SETUP.md)에 따라 공유 도구를 재사용하고 전체 회귀 및 이미지 검증은 GitHub Actions에서 확인한다. UGC 운영 전환은 [격리 리허설](UGC-04B_OPERATIONAL_READINESS.md#최종-독립-qa와-병합)과 [복구 런북](../operations/UGC_BACKUP_RECOVERY_RUNBOOK.md)을 참조한다.
 
