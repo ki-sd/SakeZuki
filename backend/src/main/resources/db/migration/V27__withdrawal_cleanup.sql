@@ -2,7 +2,7 @@ ALTER TABLE MEMBER
     ADD COLUMN lifecycle_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
     ADD COLUMN initial_benefit_limited BOOLEAN NOT NULL DEFAULT FALSE;
 -- V27 이전 백업에도 같은 회원 키를 재현한다. 신규 가입은 임의 키를 받는다.
-UPDATE MEMBER SET lifecycle_id=SHA2(CONCAT('member-v27:',no,':',COALESCE(created_at,'')),256);
+UPDATE MEMBER SET lifecycle_id=SHA2(CONCAT('member-v27:',no,':',COALESCE(created_at,'')),256),updated_at=updated_at;
 ALTER TABLE MEMBER
     MODIFY lifecycle_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT (HEX(RANDOM_BYTES(32))),
     ADD UNIQUE KEY member_lifecycle_id (lifecycle_id);

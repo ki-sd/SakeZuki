@@ -23,6 +23,7 @@ INSERT INTO MEMBER(no,email,password,name,address1,phone) VALUES
 (99001,'legacy-credit@example.test','fixture-hash','Synthetic Credit','Fixture','cutover-1'),
 (99002,'legacy-history@example.test',NULL,'Synthetic History','Fixture','cutover-2');
 INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES (99001,'ROLE_USER'),(99002,'ROLE_USER');
+UPDATE MEMBER SET updated_at='2020-01-01 00:00:00' WHERE no IN (99001,99002);
 INSERT INTO AUTH_TOKEN_FAMILY(id,member_no,expires_at_epoch)
 VALUES ('00000000-0000-0000-0000-000000000051',99001,UNIX_TIMESTAMP()+7200);
 INSERT INTO AUTH_REFRESH_TOKEN(token_hash,family_id)
@@ -41,7 +42,7 @@ VALUES (99001,'legacy-issue','INITIAL',10,10,UNIX_TIMESTAMP()),
        (99001,'00000000-0000-0000-0000-000000000052','RESERVE',-1,9,UNIX_TIMESTAMP());
 """
 SNAPSHOT = """
-SELECT no,email,password,status FROM MEMBER WHERE no IN (99001,99002) ORDER BY no;
+SELECT no,email,password,status,updated_at FROM MEMBER WHERE no IN (99001,99002) ORDER BY no;
 SELECT member_no,authority FROM MEMBER_AUTHORITY WHERE member_no IN (99001,99002) ORDER BY member_no;
 SELECT id,member_no,expires_at_epoch,revoked FROM AUTH_TOKEN_FAMILY;
 SELECT token_hash,family_id,used FROM AUTH_REFRESH_TOKEN;
