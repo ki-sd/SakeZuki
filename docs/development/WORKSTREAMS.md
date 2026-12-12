@@ -12,7 +12,7 @@
 | AUTH-NEXT-10 회원 탈퇴·관리자 | 착수 가능 · 정책 승인 대기 | 회원 상태·세션 폐기·데이터 정리 경계를 조율한다. 탈퇴·보존·재가입 정책은 승인 대기다. |
 | AUTH-NEXT-11 종합 QA | AUTH-NEXT-10 이후 | 종합 격리 QA 및 공개 활성화 검토. [단계별 완료 기준](AUTH-NEXT-01_DELIVERY.md) |
 
-10B의 인증 및 운영 검토와 10C의 정리·재가입 경계는 [회원 수명주기 기록](AUTH-NEXT-10_MEMBER_LIFECYCLE.md)을 따른다.
+10B 인증·관리 계약은 [회원 수명주기 기록](AUTH-NEXT-10_MEMBER_LIFECYCLE.md), 10C 정리와 최초 혜택은 [탈퇴 정리 기록](AUTH-NEXT-10_WITHDRAWAL_CLEANUP.md)을 따른다. 다음 구현 범위는 10D UI다.
 
 ## 구현을 병합한 작업과 기존 검증 기록
 

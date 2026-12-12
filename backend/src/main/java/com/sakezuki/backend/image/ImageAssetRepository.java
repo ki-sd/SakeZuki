@@ -16,9 +16,14 @@ import java.util.UUID;
 @Repository
 class ImageAssetRepository {
     private final JdbcClient sql;
+    private final ImageErasureFence fence;
+    private final boolean cleanup;
 
-    ImageAssetRepository(JdbcClient sql) {
+    ImageAssetRepository(JdbcClient sql, ImageErasureFence fence,
+                         @org.springframework.beans.factory.annotation.Value("${member-cleanup.enabled:false}") boolean cleanup) {
         this.sql = sql;
+        this.fence = fence;
+        this.cleanup = cleanup;
     }
 
     record Asset(String source, String evidence, ImageTransform.Info original,
@@ -45,10 +50,26 @@ class ImageAssetRepository {
     }
 
     Asset lockAsset(UUID id) {
-        return sql.sql("SELECT * FROM IMAGE_ASSET WHERE id = ? FOR UPDATE").param(id.toString())
+        return sql.sql("SELECT * FROM IMAGE_ASSET WHERE id = ? AND NOT erasure_sealed FOR UPDATE").param(id.toString())
                 .query((rs, row) -> new Asset(rs.getString("source_type"), rs.getString("evidence_ref"),
                         media(rs, "original_"), media(rs, "transformed_"), rs.getString("transform_version")))
                 .optional().orElseThrow(() -> new IllegalArgumentException("unknown image asset"));
+    }
+
+    boolean coordinateErasure() { return cleanup; }
+
+    <T> T transfer(UUID id, ImageErasureFence.Transfer<T> operation)
+            throws java.io.IOException, com.sakezuki.imagecore.ImageFailure {
+        return cleanup ? fence.transfer(id, operation) : operation.run();
+    }
+
+    void verifySubmissionOwner(UUID id) {
+        if (sql.sql("""
+                SELECT m.no FROM SUBMISSION_ATTACHMENT a JOIN MEMBER m ON m.no=a.owner_no
+                WHERE a.id=? AND m.status='ACTIVE' FOR UPDATE
+                """).param(id.toString()).query(Long.class).optional().isEmpty())
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.UNAUTHORIZED, "사용할 수 없는 계정입니다.");
     }
 
     void requireGrant(UUID id) {

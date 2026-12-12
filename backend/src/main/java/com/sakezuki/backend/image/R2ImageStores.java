@@ -12,6 +12,7 @@ import java.util.Optional;
 @Component
 final class R2ImageStores implements ImageStores {
     private final EnumMap<Area, R2ImageStorage> clients = new EnumMap<>(Area.class);
+    private final EnumMap<Area, R2ImageStorage> erasers = new EnumMap<>(Area.class);
 
     R2ImageStores(Environment env) {
         var buckets = new java.util.HashSet<String>();
@@ -28,6 +29,18 @@ final class R2ImageStores implements ImageStores {
                         env.getProperty(prefix + "REGION", "auto"), key,
                         required(env, prefix + "SECRET_ACCESS_KEY"), null));
             }
+            if (env.getProperty("member-cleanup.enabled", Boolean.class, false)) {
+                for (Area area : Area.values()) {
+                    String prefix = "IMAGE_" + area.name() + "_R2_";
+                    String role = "MEMBER_ERASURE_" + area.name() + "_";
+                    String key = env.getProperty(role + "ACCESS_KEY_ID");
+                    if (key == null || key.isBlank()) continue;
+                    if (!keys.add(key)) throw new IllegalArgumentException("Object erasure role must use separate credentials");
+                    erasers.put(area, R2ImageStorage.connect(required(env, prefix + "ENDPOINT"),
+                            required(env, prefix + "BUCKET"), env.getProperty(prefix + "REGION", "auto"),
+                            key, required(env, role + "SECRET_ACCESS_KEY"), null));
+                }
+            }
         } catch (RuntimeException ex) {
             close();
             throw ex;
@@ -39,9 +52,17 @@ final class R2ImageStores implements ImageStores {
         return Optional.ofNullable(clients.get(area));
     }
 
+    @Override
+    public void erase(Area area, ImageStorage.ObjectKey key) throws java.io.IOException {
+        var eraser = erasers.get(area);
+        if (eraser == null) throw new java.io.IOException("Object erasure role is unavailable");
+        eraser.delete(key);
+    }
+
     @PreDestroy
     void close() {
         clients.values().forEach(R2ImageStorage::close);
+        erasers.values().forEach(R2ImageStorage::close);
     }
 
     private static String required(Environment env, String key) {

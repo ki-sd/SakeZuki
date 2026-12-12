@@ -3,6 +3,7 @@
 import argparse
 import base64
 from contextlib import ExitStack
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -122,6 +123,11 @@ def main(legacy_ref):
         assert query("SELECT COUNT(*) FROM MEMBER_WITHDRAWAL;") == "0"
         assert query("SELECT COUNT(*) FROM MEMBER_LIFECYCLE_GUARD WHERE id=1;") == "1"
 
+        flyway("upgrade-v27")
+        assert query("SELECT version FROM flyway_schema_history WHERE installed_rank=27 AND success;") == "27"
+        assert query(SNAPSHOT) == before
+        assert query("SELECT COUNT(*) FROM MEMBER_BENEFIT_GUARD WHERE id=1;") == "1"
+
         query(f"CREATE USER 'cutover_runtime'@'%' IDENTIFIED BY '{runtime_password}';"
               f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{SCHEMA}`.* TO 'cutover_runtime'@'%';")
         check_or_apply(mysql)
@@ -150,9 +156,37 @@ def main(legacy_ref):
         ready = json.loads(body)
         assert ready["status"] == "UP" and ready["sessionManagementContract"] == "auth-next-08:v25:family-required"
         assert ready["memberLifecycleContract"] == "auth-next-10b:v26:false:false"
+        assert ready["memberCleanupContract"] == "auth-next-10c:v27:false:false:withdrawal-v1:30:365:90:30:off"
         assert ready["signupPolicy"].startswith("auth-next-02:CLOSED:false:")
         assert query(SNAPSHOT) == before
-        print(f"PASS: MySQL {query('SELECT VERSION();')}, historical Flyway V18 → V25 → V26, data preserved, JDBC shared schema and V26 readiness")
+        stop(backend)
+
+        # 복구 대상에서 탈퇴 이력을 잃어버린 상태를 만들고 독립 번들로 재적용한다.
+        query("""
+            INSERT INTO MEMBER_WITHDRAWAL(member_no,lifecycle_id,confirmed_epoch,receipt_expires_epoch,
+                                          policy_version,benefit_until)
+            SELECT no,lifecycle_id,UNIX_TIMESTAMP()-60,UNIX_TIMESTAMP()-30,'fixture-v1',UNIX_TIMESTAMP()+3600
+            FROM MEMBER WHERE no=99001;
+            INSERT INTO SOCIAL_INITIAL_BENEFIT(provider,key_version,digest,expires_epoch,policy_version)
+            VALUES ('GOOGLE','fixturev1',UNHEX(REPEAT('b',64)),UNIX_TIMESTAMP()+3600,'fixture-v1'),
+                   ('NAVER','fixturev1',UNHEX(REPEAT('c',64)),UNIX_TIMESTAMP()-60,'fixture-v1');
+            """)
+        expiration = query("SELECT expires_epoch FROM SOCIAL_INITIAL_BENEFIT WHERE provider='GOOGLE';")
+        export = (ROOT / "scripts/export_withdrawal_recovery.sql").read_text()
+        bundle = temp / "withdrawal.ndjson"
+        exported = query(export) + "\n"
+        bundle.write_text(exported)
+        query("DELETE FROM MEMBER_WITHDRAWAL; DELETE FROM SOCIAL_INITIAL_BENEFIT;")
+        replay = run("python3", str(ROOT / "scripts/replay_withdrawal_recovery.py"), str(bundle),
+                     "--sha256", hashlib.sha256(bundle.read_bytes()).hexdigest(), "--active-fallback-days", "365",
+                     "--not-before-epoch", str(json.loads(exported.splitlines()[0])["captured"]),
+                     capture_output=True)
+        assert query(replay) == "PENDING\t1"
+        assert query(replay) == "PENDING\t1"
+        assert query("SELECT status FROM MEMBER WHERE no IN (99001,99002) ORDER BY no;") == "WITHDRAWN\nACTIVE"
+        assert query("SELECT revoked FROM AUTH_TOKEN_FAMILY WHERE member_no=99001;") == "1"
+        assert query("SELECT expires_epoch FROM SOCIAL_INITIAL_BENEFIT;") == expiration
+        print(f"PASS: MySQL {query('SELECT VERSION();')}, Flyway V18 → V25 → V26 → V27, data preserved, V27 readiness and offline withdrawal replay")
 
 
 if __name__ == "__main__":

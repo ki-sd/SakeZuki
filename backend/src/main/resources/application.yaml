@@ -133,3 +133,13 @@ account-security:
 member-lifecycle:
   withdrawal-enabled: ${MEMBER_WITHDRAWAL_ENABLED:false}
   admin-enabled: ${MEMBER_ADMIN_ENABLED:false}
+
+member-cleanup:
+  enabled: ${MEMBER_CLEANUP_ENABLED:false}
+  benefit-enabled: ${MEMBER_INITIAL_BENEFIT_ENABLED:false}
+  version: ${MEMBER_CLEANUP_POLICY_VERSION:withdrawal-v1}
+  benefit-days: ${MEMBER_INITIAL_BENEFIT_DAYS:365}
+  evidence-days: ${MEMBER_CLEANUP_EVIDENCE_DAYS:90}
+  target-days: ${MEMBER_CLEANUP_TARGET_DAYS:30}
+  backup-days: ${MEMBER_CLEANUP_BACKUP_DAYS:30}
+  current-key: ${MEMBER_INITIAL_BENEFIT_CURRENT_KEY:}

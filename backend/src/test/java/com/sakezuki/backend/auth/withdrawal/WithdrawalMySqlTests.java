@@ -1,0 +1,286 @@
+package com.sakezuki.backend.auth.withdrawal;
+
+import com.sakezuki.backend.credit.CreditTransactions;
+import com.sakezuki.backend.image.ImageStores;
+import com.sakezuki.backend.onboarding.TurnstileProperties;
+import com.sakezuki.backend.recommend.examples.PublicRecommendationExamples;
+import com.sakezuki.imagecore.ImageStorage;
+import java.io.IOException;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@Tag("mysql-integration")
+@EnabledIfEnvironmentVariable(named = "AUTH_TEST_JDBC_URL", matches = "jdbc:mysql://127\\.0\\.0\\.1:3308/sakezuki_auth_it(?:\\?.*)?")
+@SpringBootTest(properties = {
+        "spring.config.import=", "spring.ai.google.genai.api-key=isolated",
+        "spring.security.oauth2.client.registration.google.client-id=isolated",
+        "spring.security.oauth2.client.registration.google.client-secret=isolated",
+        "jwt.secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "identity.terms-version=fixture-v1", "identity.privacy-version=fixture-v1",
+        "turnstile.enabled=true", "turnstile.verification-enabled=true", "turnstile.grant-enabled=true",
+        "turnstile.site-key=fixture-site", "turnstile.secret=fixture-secret", "turnstile.hostnames[0]=example.test",
+        "member-cleanup.enabled=true", "member-cleanup.poll-ms=3600000", "member-cleanup.benefit-enabled=true",
+        "member-cleanup.current-key=fixturev1", "member-cleanup.keys.fixturev1=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
+})
+class WithdrawalMySqlTests {
+    @DynamicPropertySource static void database(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", () -> System.getenv("AUTH_TEST_JDBC_URL"));
+        properties.add("spring.datasource.username", () -> System.getenv("AUTH_TEST_DB_USER"));
+        properties.add("spring.datasource.password", () -> System.getenv("AUTH_TEST_DB_PASSWORD"));
+    }
+
+    @Autowired JdbcTemplate db;
+    @Autowired WithdrawalQueue queue;
+    @Autowired WithdrawalCleanup cleanup;
+    @Autowired WithdrawalWorker worker;
+    @Autowired CreditTransactions credits;
+    @Autowired InitialBenefit benefit;
+    @Autowired MemoryErase storage;
+    @Autowired PlatformTransactionManager manager;
+    @Autowired TurnstileProperties turnstile;
+    @Autowired PublicRecommendationExamples examples;
+
+    @Test
+    void scrubsBeforeSettlementAndPreservesReceiptAcrossPhysicalDeletionAndLostObjectResponse() {
+        String subject = UUID.randomUUID().toString();
+        long member = member(subject);
+        long other = member(null);
+        credits.grantInitial(member);
+        var reservation = credits.reserve(member, UUID.randomUUID().toString(), "fixture", "FOOD", "private fixture");
+        var asset = attachment(member);
+        markWithdrawn(member);
+        step(member);
+        assertEquals(1, count("SELECT COUNT(*) FROM MEMBER WHERE no=? AND email IS NULL AND password IS NULL AND name=''", member));
+        assertEquals(0, count("SELECT COUNT(*) FROM SOCIAL_ACCOUNT WHERE member_no=?", member));
+        assertEquals(1, count("SELECT COUNT(*) FROM MEMBER WHERE no=? AND email IS NOT NULL", other));
+        step(member);
+        assertEquals("SETTLE", state(member));
+        assertEquals(1, count("SELECT COUNT(*) FROM RECOMMEND_REQUEST WHERE member_no=? AND status='RESERVED'", member));
+        credits.complete(member, reservation.request().id(), "{\"temporary\":true}");
+        assertEquals(1, count("SELECT COUNT(*) FROM RECOMMEND_REQUEST WHERE member_no=? AND result_snapshot IS NULL", member));
+        int priorDeletes = storage.deletes;
+        storage.failAfterDelete = true;
+        step(member);
+        assertEquals("OBJECTS", state(member));
+        assertEquals(1, count("SELECT COUNT(*) FROM IMAGE_ASSET WHERE id=? AND erasure_sealed", asset));
+        step(member);
+        assertEquals("OBJECT_IO", db.queryForObject("SELECT failure_code FROM MEMBER_WITHDRAWAL WHERE member_no=?", String.class, member));
+        step(member);
+        step(member);
+        step(member);
+        assertEquals("DONE", state(member));
+        assertEquals(0, count("SELECT COUNT(*) FROM MEMBER WHERE no=?", member));
+        assertEquals(0, count("SELECT COUNT(*) FROM IMAGE_ASSET WHERE id=?", asset));
+        assertEquals(1, count("SELECT COUNT(*) FROM MEMBER_WITHDRAWAL WHERE member_no=? AND receipt_hash IS NOT NULL", member));
+        assertEquals(priorDeletes + 2, storage.deletes);
+        assertEquals(1, count("""
+                SELECT COUNT(*) FROM MEMBER_WITHDRAWAL_EVIDENCE e JOIN MEMBER_WITHDRAWAL w USING(lifecycle_id)
+                WHERE w.member_no=? AND e.category='CREDIT' AND e.facts->>'$.kind'='WITHDRAW_EXPIRE'
+                    AND e.facts->>'$.balance'='0'
+                """, member));
+        long rejoined = member(subject);
+        var attempt = prepareOnboarding(rejoined);
+        var summary = credits.completeOnboarding(rejoined, 5, attempt);
+        assertTrue(summary.initialBenefitLimited());
+        assertFalse(summary.grantPending());
+        assertEquals(0, summary.balance());
+        assertEquals(summary, credits.completeOnboarding(rejoined, 5, attempt));
+        assertTrue(benefit.ready());
+        db.update("UPDATE SOCIAL_INITIAL_BENEFIT SET expires_epoch=0 WHERE active_owner IS NULL AND expires_epoch IS NOT NULL");
+        benefit.expire(queue.now());
+        assertEquals(0, count("SELECT COUNT(*) FROM SOCIAL_INITIAL_BENEFIT WHERE expires_epoch=0"));
+    }
+
+    @Test
+    void publicCatalogAndLicensedDeliverySurvivePrivateAttachmentErasure() {
+        long member = member(null);
+        String asset = attachment(member);
+        String submission = UUID.randomUUID().toString();
+        String sakeName = "Withdrawal " + UUID.randomUUID();
+        db.update("INSERT INTO SAKE(brewery_no,name_ja) VALUES (1,?)", sakeName);
+        long sake = db.queryForObject("SELECT no FROM SAKE WHERE name_ja=?", Long.class, sakeName);
+        db.update("""
+                INSERT INTO CATALOG_SUBMISSION(id,owner_no,status,creation_key,payload_hash)
+                VALUES (?,?,'APPROVED',UUID(),'fixture')
+                """, submission, member);
+        db.update("UPDATE SUBMISSION_ATTACHMENT SET submission_id=? WHERE id=?", submission, asset);
+        db.update("""
+                INSERT INTO SUBMISSION_REVISION(submission_id,revision_no,author_no,author_role,revision_kind,schema_version,payload,attachment_id)
+                VALUES (?,1,?,'MEMBER','INITIAL',1,JSON_OBJECT('private','synthetic'),?)
+                """, submission, member, asset);
+        db.update("UPDATE CATALOG_SUBMISSION SET current_revision_no=1 WHERE id=?", submission);
+        db.update("""
+                INSERT INTO SUBMISSION_APPROVAL(submission_id,revision_no,sake_no,actor_no,expected_version,result_version,request_key,request_hash,reason)
+                VALUES (?,1,?,?,0,1,UUID(),'fixture','synthetic')
+                """, submission, sake, member);
+        db.update("""
+                INSERT INTO IMAGE_OBJECT(asset_id,storage_area,object_key,object_version,storage_state,stored_bytes,stored_sha256,verified_at)
+                SELECT asset_id,'DELIVERY',object_key,object_version,'VERIFIED',10,REPEAT('a',64),UTC_TIMESTAMP()
+                FROM IMAGE_OBJECT WHERE asset_id=? AND storage_area='STAGING'
+                """, asset);
+        db.update("""
+                INSERT INTO IMAGE_RIGHTS_EVENT(asset_id,decision,scope,evidence_ref,decided_by,valid_from)
+                VALUES (?,'GRANTED','PUBLIC_WEB','fixture-grant',CONCAT('member:',?),UTC_TIMESTAMP()-INTERVAL 1 DAY)
+                """, asset, member);
+        db.update("""
+                INSERT INTO SAKE_IMAGE(sake_no,asset_id,object_id,rights_event_id,is_primary)
+                SELECT ?,o.asset_id,o.id,g.id,TRUE FROM IMAGE_OBJECT o JOIN IMAGE_RIGHTS_EVENT g ON g.asset_id=o.asset_id
+                WHERE o.asset_id=? AND o.storage_area='DELIVERY'
+                """, sake, asset);
+        markWithdrawn(member);
+        for (int i = 0; i < 5; i++) step(member);
+        assertEquals("DONE", state(member));
+        assertEquals(0, count("SELECT COUNT(*) FROM SUBMISSION_REVISION WHERE submission_id=?", submission));
+        assertEquals(0, count("SELECT COUNT(*) FROM IMAGE_OBJECT WHERE asset_id=? AND storage_area='STAGING'", asset));
+        assertEquals(1, count("SELECT COUNT(*) FROM PUBLIC_SAKE_IMAGE WHERE sake_no=? AND asset_id=?", sake, asset));
+        assertEquals("withdrawn", db.queryForObject("SELECT decided_by FROM IMAGE_RIGHTS_EVENT WHERE asset_id=?", String.class, asset));
+    }
+
+    @Test
+    void replacementLeaseRejectsStaleCheckpointWrites() throws Exception {
+        long member = member(null);
+        markWithdrawn(member);
+        prioritize(member);
+        var start = new CountDownLatch(1);
+        WithdrawalQueue.Lease first;
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var one = workers.submit(() -> { start.await(); return claimOnly(member); });
+            var two = workers.submit(() -> { start.await(); return claimOnly(member); });
+            start.countDown();
+            var a = one.get(8, TimeUnit.SECONDS);
+            var b = two.get(8, TimeUnit.SECONDS);
+            assertTrue((a != null && a.member() == member) ^ (b != null && b.member() == member));
+            first = a != null && a.member() == member ? a : b;
+        }
+        db.update("UPDATE MEMBER_WITHDRAWAL SET lease_until=0 WHERE member_no=?", member);
+        var replacement = queue.claim();
+        assertEquals(member, replacement.member());
+        assertTrue(replacement.generation() > first.generation());
+        assertNull(cleanup.step(first));
+        assertEquals("SCRUB", state(member));
+        worker.process(replacement);
+        assertEquals("SETTLE", state(member));
+        for (int i = 0; i < 3; i++) step(member);
+        assertEquals("DONE", state(member));
+    }
+
+    private WithdrawalQueue.Lease claimOnly(long member) {
+        var transaction = new TransactionTemplate(manager);
+        return transaction.execute(status -> {
+            var owned = queue.claim();
+            if (owned == null || owned.member() == member) return owned;
+            status.setRollbackOnly();
+            return null;
+        });
+    }
+
+    private UUID prepareOnboarding(long member) {
+        var attempt = UUID.randomUUID();
+        var example = examples.find("grilled-fish");
+        db.update("UPDATE MEMBER SET onboarding_signup=TRUE WHERE no=?", member);
+        db.update("INSERT INTO MEMBER_VERIFICATION(member_no,terms_version,privacy_version,consented_at_epoch) VALUES (?,'fixture-v1','fixture-v1',UNIX_TIMESTAMP())", member);
+        db.update("""
+                INSERT INTO MEMBER_ONBOARDING(member_no,display_name,taste,purpose,stage,version,experience_id,
+                    example_slug,example_kind,example_version,started_epoch,completed_epoch)
+                VALUES (?,'Synthetic','DRY','PAIRING','VERIFICATION_PENDING',5,UUID(),?,?,?,UNIX_TIMESTAMP()-10,UNIX_TIMESTAMP()-1)
+                """, member, example.slug(), example.kind(), examples.version(example));
+        db.update("""
+                INSERT INTO ONBOARDING_VERIFICATION_ATTEMPT(attempt_id,member_no,purpose,provider,progress_version,
+                    policy_id,state,issued_epoch,expires_epoch,token_hash,provider_key,verified_epoch,verified_until_epoch)
+                VALUES (?,?,'INITIAL_GRANT','TURNSTILE',5,?,'VERIFIED',UNIX_TIMESTAMP()-10,UNIX_TIMESTAMP()+300,
+                    UNHEX(SHA2(?,256)),UUID(),UNIX_TIMESTAMP()-1,UNIX_TIMESTAMP()+300)
+                """, attempt.toString(), member, turnstile.contract().substring("auth-next-06:v23:".length()), attempt.toString());
+        return attempt;
+    }
+
+    private long member(String subject) {
+        String email = UUID.randomUUID() + "@example.test";
+        db.update("INSERT INTO MEMBER(email,password,name) VALUES (?, 'fixture-hash', 'Synthetic')", email);
+        long id = db.queryForObject("SELECT no FROM MEMBER WHERE email=?", Long.class, email);
+        if (subject != null) db.update("INSERT INTO SOCIAL_ACCOUNT(member_no,provider,provider_user_id) VALUES (?,'GOOGLE',?)", id, subject);
+        return id;
+    }
+
+    private void markWithdrawn(long member) {
+        db.update("UPDATE MEMBER SET status='WITHDRAWN' WHERE no=?", member);
+        db.update("""
+                INSERT INTO MEMBER_WITHDRAWAL(member_no,lifecycle_id,confirmed_epoch,receipt_hash,receipt_expires_epoch)
+                SELECT no,lifecycle_id,UNIX_TIMESTAMP(),UNHEX(REPLACE(UUID(),'-','')),UNIX_TIMESTAMP()+600 FROM MEMBER WHERE no=?
+                """, member);
+    }
+
+    private String attachment(long member) {
+        String asset = UUID.randomUUID().toString();
+        String hash = "a".repeat(64);
+        db.update("""
+                INSERT INTO IMAGE_ASSET(id,source_type,evidence_ref,original_mime,original_bytes,original_width,original_height,
+                    original_sha256,transformed_mime,transformed_bytes,transformed_width,transformed_height,transformed_sha256,transform_version)
+                VALUES (?,'USER_SUBMISSION',CONCAT('submission-upload:',?),'image/png',10,1,1,?,
+                    'image/png',10,1,1,?,'image-v1')
+                """, asset, asset, hash, hash);
+        db.update("INSERT INTO IMAGE_OBJECT(asset_id,storage_area,object_key,object_version) VALUES (?,'STAGING',?,'image-v1')",
+                asset, "asset/" + asset + "/image-v1/" + hash + ".png");
+        db.update("""
+                INSERT INTO SUBMISSION_ATTACHMENT(id,owner_no,asset_id,request_key,request_hash,reserved_bytes,status,generation,expires_at)
+                VALUES (?,?,?,UUID(),'fixture',10,'READY',1,UTC_TIMESTAMP()+INTERVAL 1 DAY)
+                """, asset, member, asset);
+        return asset;
+    }
+
+    private void prioritize(long member) {
+        db.update("UPDATE MEMBER_WITHDRAWAL SET due_epoch=-1 WHERE member_no=?", member);
+    }
+
+    private void step(long member) {
+        prioritize(member);
+        var work = queue.claim();
+        assertNotNull(work);
+        assertEquals(member, work.member());
+        worker.process(work);
+    }
+
+    private String state(long member) {
+        return db.queryForObject("SELECT stage FROM MEMBER_WITHDRAWAL WHERE member_no=?", String.class, member);
+    }
+
+    private int count(String query, Object... args) {
+        return db.queryForObject(query, Integer.class, args);
+    }
+
+    @TestConfiguration
+    static class StorageFixture {
+        @Bean @Primary MemoryErase memoryErase() { return new MemoryErase(); }
+    }
+
+    static class MemoryErase implements ImageStores {
+        boolean failAfterDelete;
+        int deletes;
+        @Override public Optional<ImageStorage.Readable> storage(Area area) { return Optional.empty(); }
+        @Override public void erase(Area area, ImageStorage.ObjectKey key) throws IOException {
+            assertEquals(Area.STAGING, area);
+            deletes++;
+            if (failAfterDelete) {
+                failAfterDelete = false;
+                throw new IOException("Synthetic lost response");
+            }
+        }
+    }
+}

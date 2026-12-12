@@ -203,7 +203,11 @@ class Deployment:
         require("memberLifecycleContract" not in ready or isinstance(lifecycle, str)
                 and re.fullmatch(r"auth-next-10b:v26:(?:true|false):(?:true|false)", lifecycle),
                 "Slot member lifecycle contract is incompatible")
-        return policy, oauth, identity, onboarding, credit, verification, account, sessions, lifecycle
+        cleanup = ready.get("memberCleanupContract")
+        require("memberCleanupContract" not in ready or isinstance(cleanup, str)
+                and re.fullmatch(r"auth-next-10c:v27:(?:true|false):(?:true|false):[a-zA-Z0-9._-]{1,32}:(?:[1-9][0-9]*:){4}[a-z0-9.]+", cleanup),
+                "Slot member cleanup contract is incompatible")
+        return policy, oauth, identity, onboarding, credit, verification, account, sessions, lifecycle, cleanup
 
     def slot_ready(self, release):
         self.slot_policy(release)
