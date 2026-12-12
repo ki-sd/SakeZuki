@@ -32,6 +32,14 @@ final class UgcRequestJson {
 
     static <T> T read(HttpServletRequest request, Class<T> type) throws IOException {
         byte[] input = request.getInputStream().readNBytes(SubmissionLimits.JSON_BYTES + 1);
+        return read(input,type);
+    }
+
+    static <T> T read(String input, Class<T> type) {
+        return read(input.getBytes(java.nio.charset.StandardCharsets.UTF_8),type);
+    }
+
+    private static <T> T read(byte[] input, Class<T> type) {
         if (input.length > SubmissionLimits.JSON_BYTES) throw SubmissionErrors.error(413, "제보 본문 용량을 줄여 주세요.");
         try {
             T value = REQUEST_JSON.readerFor(type).readValue(input);

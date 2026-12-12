@@ -29,10 +29,14 @@ class ImageApprovalService {
     private final ObjectMapper json;
     private final JdbcClient sql;
     private final boolean enabled;
+    private final ReviewImages edits;
+    private final ReviewImageState imageState;
+    private final ReviewImagePolicy reviewPolicy;
 
     ImageApprovalService(AdminReviewAccess access, AdminReviewRepository reviews, CatalogApprovalService approval,
                          CatalogRegistration catalog, ImageApprovalJobs jobs, ImagePublicationService publication,
-                         ImageAssetService images, ObjectMapper json, JdbcClient sql,
+                         ImageAssetService images, ObjectMapper json, JdbcClient sql, ReviewImages edits,
+                         ReviewImageState imageState, ReviewImagePolicy reviewPolicy,
                          @Value("${ugc.image-approval.enabled:false}") boolean enabled) {
         this.access = access;
         this.reviews = reviews;
@@ -44,6 +48,9 @@ class ImageApprovalService {
         this.json = json;
         this.sql = sql;
         this.enabled = enabled;
+        this.edits = edits;
+        this.imageState = imageState;
+        this.reviewPolicy = reviewPolicy;
     }
 
     record Request(Long expectedVersion, Integer revisionNo, String reason, Boolean identityConfirmed,
@@ -84,7 +91,19 @@ class ImageApprovalService {
         verifyHead(head,request.expectedVersion(),request.revisionNo());
         jobs.requireInactive(head.id());
         var asset = request.attachmentId();
-        requireAttachment(head,asset);
+        boolean selected = imageState.selected(head.id(),head.revision()).isPresent();
+        ReviewImageState.License license=null;
+        if (selected) {
+            reviewPolicy.require();
+            requireSelection(head,asset);
+            var checked=edits.validateApproval(head,asset,until);
+            until=checked.expiresAt();
+            license=checked.license();
+        } else {
+            imageState.lockRoot(asset);
+            if (imageState.explicitlyStopped(asset)) throw SubmissionErrors.conflict();
+            requireAttachment(head,asset);
+        }
         ImageAssetService.ObjectVersion staging;
         try {
             staging = publication.lockVerifiedSubmissionStaging(asset);
@@ -95,7 +114,12 @@ class ImageApprovalService {
         if (from.isAfter(now) || (until!=null && !until.isAfter(now))) throw SubmissionInput.invalid("rights.validity");
         long grant = publication.recordRights(asset, ImagePublicationService.Decision.GRANTED,rights.evidence(),
                 "member:"+actor,from,until);
-        jobs.insert(head,actor,key,hash,request.reason(),asset,grant,staging);
+        if (license!=null) {
+            // 회원과 제보가 삭제돼도 승인 당시 이용허락 버전과 범위는 권리 원장에 남긴다.
+            sql.sql("UPDATE IMAGE_RIGHTS_EVENT SET ugc_policy_version=?,ugc_scope_flags=? WHERE id=?")
+                    .params(license.policy(),license.scope(),grant).update();
+        }
+        jobs.insert(head,actor,key,hash,request.reason(),asset,selected,grant,staging);
         return view(jobs.byKey(actor,key).orElseThrow(),actor);
     }
 
@@ -136,8 +160,16 @@ class ImageApprovalService {
         var head = locked(id);
         jobs.fence(job);
         verifyHead(head,job.expectedVersion(),job.revision());
-        var data = requireAttachment(head,job.asset());
         catalog.lockWrites();
+        SubmissionInput data;
+        if (job.selected()) {
+            data=requireSelection(head,job.asset());
+            edits.validateApproval(head,job.asset(),null);
+        } else {
+            imageState.lockRoot(job.asset());
+            if (imageState.explicitlyStopped(job.asset())) throw SubmissionErrors.conflict();
+            data=requireAttachment(head,job.asset());
+        }
         jobs.fence(job);
         images.requirePrepared(job.asset(),promotion(job),delivery);
         var receipt = approval.complete(job.actor(),UUID.fromString(job.key()),job.hash(),job.reason(),head,data,
@@ -148,6 +180,13 @@ class ImageApprovalService {
     ImageAssetService.Promotion promotion(ImageApprovalJobs.Job job) {
         return new ImageAssetService.Promotion(job.grant(),job.staging(),() -> jobs.fence(job),
                 delivery -> jobs.deliveryIntent(job,delivery));
+    }
+
+    private SubmissionInput requireSelection(AdminReviewRepository.Head head, UUID asset) {
+        if (imageState.selected(head.id(),head.revision()).filter(asset::equals).isEmpty()) throw SubmissionErrors.conflict();
+        var data=json.readValue(reviews.current(head).payload(),SubmissionInput.class);
+        data.validate();
+        return data;
     }
 
     private SubmissionInput requireAttachment(AdminReviewRepository.Head head, UUID asset) {

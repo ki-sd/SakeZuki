@@ -36,9 +36,9 @@ public class ImagePublicationService {
 
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public ImageAssetService.ObjectVersion lockVerifiedSubmissionStaging(UUID asset) {
-        var image = assets.lockAsset(asset);
+        assets.lockAsset(asset);
         var source = assets.object(asset, ImageStores.Area.STAGING);
-        if (!"USER_SUBMISSION".equals(image.source()) || !assets.verifiedStaging(asset,source.id(),source.attempt())) {
+        if (!assets.verifiedStaging(asset,source.id(),source.attempt())) {
             throw new ImageAssetService.PromotionRejected("STAGING_NOT_READY");
         }
         return new ImageAssetService.ObjectVersion(source.id(),source.attempt());

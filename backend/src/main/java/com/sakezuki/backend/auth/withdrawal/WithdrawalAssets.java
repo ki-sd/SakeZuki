@@ -23,12 +23,14 @@ class WithdrawalAssets {
 
         var assets = db.queryForList("""
                 SELECT a.id FROM IMAGE_ASSET a
-                WHERE (a.source_type='USER_SUBMISSION' AND EXISTS(SELECT 1 FROM SUBMISSION_ATTACHMENT s
+                WHERE EXISTS(SELECT 1 FROM SUBMISSION_IMAGE_EDIT e JOIN CATALOG_SUBMISSION s ON s.id=e.submission_id
+                        WHERE s.owner_no=? AND e.id=a.id)
+                   OR (a.source_type='USER_SUBMISSION' AND EXISTS(SELECT 1 FROM SUBMISSION_ATTACHMENT s
                     WHERE s.owner_no=? AND s.id=a.id AND a.evidence_ref=CONCAT('submission-upload:',s.id)))
                    OR (a.source_type='SAKE_GUIDE' AND EXISTS(SELECT 1 FROM CATALOG_IMAGE_JOB j
                     JOIN CATALOG_IMAGE_RUN r ON r.id=j.run_id WHERE j.asset_id=a.id AND r.owner_no=?))
                 ORDER BY a.id FOR UPDATE
-                """, String.class, member, member);
+                """, String.class, member, member, member);
 
         // 제보 원본에서 공개 카탈로그를 분리한 뒤 역참조부터 해제한다.
         db.update("""
@@ -57,6 +59,18 @@ class WithdrawalAssets {
         db.update("DELETE e FROM SUBMISSION_EVENT e JOIN CATALOG_SUBMISSION s ON s.id=e.submission_id WHERE s.owner_no=?", member);
         db.update("UPDATE SUBMISSION_EVENT SET actor_no=NULL,reason='' WHERE actor_no=?", member);
         db.update("UPDATE SUBMISSION_REVISION SET author_no=NULL WHERE author_no=?", member);
+        db.update("""
+                DELETE l FROM SUBMISSION_MATERIAL_LICENSE l JOIN CATALOG_SUBMISSION s ON s.id=l.submission_id WHERE s.owner_no=?
+                """, member);
+        db.update("""
+                DELETE p FROM SUBMISSION_IMAGE_SELECTION p JOIN CATALOG_SUBMISSION s ON s.id=p.submission_id WHERE s.owner_no=?
+                """, member);
+        db.update("""
+                DELETE e FROM SUBMISSION_IMAGE_EDIT e JOIN CATALOG_SUBMISSION s ON s.id=e.submission_id WHERE s.owner_no=?
+                """, member);
+        // 관리자 탈퇴는 다른 작성자의 제보와 승인된 공개 자료를 보존한다.
+        db.update("UPDATE SUBMISSION_IMAGE_EDIT SET actor_no=NULL,reason='' WHERE actor_no=?", member);
+        db.update("UPDATE UGC_IMAGE_STOP SET actor_no=NULL WHERE actor_no=?", member);
         db.update("UPDATE CATALOG_SUBMISSION SET current_revision_no=NULL WHERE owner_no=?", member);
         // 리비전 자기 참조는 번호 역순으로 제거해야 한다.
         var revisions = db.query("""

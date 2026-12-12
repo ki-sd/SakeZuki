@@ -207,7 +207,11 @@ class Deployment:
         require("memberCleanupContract" not in ready or isinstance(cleanup, str)
                 and re.fullmatch(r"auth-next-10c:v27:(?:true|false):(?:true|false):[a-zA-Z0-9._-]{1,32}:(?:[1-9][0-9]*:){4}[a-z0-9.]+", cleanup),
                 "Slot member cleanup contract is incompatible")
-        return policy, oauth, identity, onboarding, credit, verification, account, sessions, lifecycle, cleanup
+        image_review = ready.get("ugcImageReviewContract")
+        require("ugcImageReviewContract" not in ready or isinstance(image_review, str)
+                and re.fullmatch(r"ugc-next-01b:v28:(?:off|[a-z0-9-]{1,32}:[0-9]{1,5})", image_review),
+                "Slot UGC image review contract is incompatible")
+        return policy, oauth, identity, onboarding, credit, verification, account, sessions, lifecycle, cleanup, image_review
 
     def slot_ready(self, release):
         self.slot_policy(release)

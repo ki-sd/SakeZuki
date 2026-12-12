@@ -103,6 +103,24 @@ public class ImageAssetService {
             });
         }
 
+        public void stageCatalog(UUID id, UUID root, ImageTransform.Output output, Runnable fence)
+                throws IOException, ImageFailure {
+            requireOpen();
+            var storage = storage(ImageStores.Area.STAGING);
+            var asset = new ImageAssetRepository.Asset(Source.ADMIN.name(), "submission-review:" + id,
+                    output.original(), output.transformed(), output.version());
+            assets.transfer(id, () -> {
+                var work = transaction.execute(status -> {
+                    fence.run();
+                    assets.ensureAsset(id, asset);
+                    assets.bindReviewRoot(id, root);
+                    return prepare(id, ImageStores.Area.STAGING, asset);
+                });
+                execute(work, () -> VerifiedImageStorage.store(storage, work.key(), output));
+                return null;
+            });
+        }
+
         public ObjectVersion promote(UUID id, Promotion promotion) throws IOException {
             requireOpen();
             try {
@@ -124,6 +142,25 @@ public class ImageAssetService {
                 processing.release();
             }
         }
+    }
+
+    public record StagedImage(ImageTransform.Info media, byte[] bytes) {}
+
+    public StagedImage readSubmissionStaging(UUID id) throws IOException {
+        requireOutsideTransaction();
+        var work = transaction.execute(status -> {
+            var asset = assets.lockAsset(id);
+            var current = existing(id, ImageStores.Area.STAGING, asset);
+            if (!assets.verifiedStaging(id, current.object().id(), current.object().attempt())) {
+                throw new PromotionRejected("STAGING_CHANGED");
+            }
+            return current;
+        });
+        var bytes = VerifiedImageStorage.readVerified(storage(ImageStores.Area.STAGING), work.key(), work.media());
+        if (!assets.verifiedStaging(id, work.object().id(), work.object().attempt())) {
+            throw new PromotionRejected("STAGING_CHANGED");
+        }
+        return new StagedImage(work.media(), bytes);
     }
 
     // Copies the staged transformed bytes without re-encoding. Publication is a separate DB operation.

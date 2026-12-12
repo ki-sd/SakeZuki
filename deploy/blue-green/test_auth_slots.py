@@ -975,6 +975,12 @@ def main():
             cleanup.callback(stop, before_lifecycle)
             until_ready(slots[0], before_lifecycle, expected=503)
             stop(before_lifecycle)
+            before_image_review = start_backend(jar, slots[0], {**env, "SPRING_FLYWAY_TARGET": "27"},
+                                                temp / "bootstrap-v27.log", shared=False)
+            cleanup.callback(stop, before_image_review)
+            until_ready(slots[0], before_image_review, expected=503)
+            stop(before_image_review)
+            assert run(*mysql, input=snapshot, capture_output=True) == before
             bootstrap = start_backend(jar, slots[0], env, temp / "bootstrap.log", shared=False)
             cleanup.callback(stop, bootstrap)
             until_ready(slots[0], bootstrap)
@@ -989,7 +995,7 @@ def main():
                 """, capture_output=True).strip() == "1"
             assert run(*mysql, input="SELECT CONCAT(source,':',remaining,':',daily_limited) FROM CREDIT_GRANT WHERE member_no=98001;",
                        capture_output=True).strip() == "LEGACY:10:0"
-            print("PASS: V20 through V26 readiness rejected; V27 preserves credentials, links, legacy credit, sessions and history")
+            print("PASS: V20 through V27 readiness rejected; V28 preserves credentials, links, legacy credit, sessions and history")
             check_or_apply(mysql)
             check_or_apply(mysql)
             processes = []

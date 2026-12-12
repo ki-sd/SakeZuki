@@ -54,7 +54,7 @@ import static org.junit.jupiter.api.Assertions.*;
         "auth.signup-mode=LEGACY", "identity.terms-version=test-v1", "identity.privacy-version=test-v1",
         "identity.terms-url=/terms", "identity.privacy-url=/privacy",
         "IMG03C_PRIVATE_IMAGES_ENABLED=true", "ugc.open-submissions=2", "ugc.uploads-per-day=2",
-        "ugc.image-approval.enabled=true", "ugc.image-approval.poll-ms=3600000",
+        "ugc.image-review.enabled=true", "ugc.image-review.development=true", "ugc.image-approval.enabled=true", "ugc.image-approval.poll-ms=3600000",
         "spring.datasource.hikari.connection-init-sql=SET SESSION innodb_lock_wait_timeout = 4"})
 class UgcMySqlTests {
     private static final String ROOT = UgcController.ROOT;
@@ -1775,6 +1775,109 @@ class UgcMySqlTests {
 
     private int countCatalogName(String name) {
         return db.queryForObject("SELECT COUNT(*) FROM SAKE WHERE name_ja=?",Integer.class,name);
+    }
+
+    @Test
+    void editedImageUsesVerifiedPreviewAndSourceRevocationClosesPublishedDerivative() throws Exception {
+        var fixture=newImageApproval();
+        String submission=fixture.submission();
+        String root=fixture.asset();
+        String review=adminPath(submission)+"/review-image";
+        var edit=Map.of("expectedVersion",0,"sourceAsset",root,"rotation",90,"reason","회전 정정");
+        assertEquals(409,post(fixture.admin(),review+"/edits",UUID.randomUUID(),edit).statusCode());
+        var consent=Map.of("expectedVersion",0,"sourceAsset",root,"material","IMAGE","accepted",true,"policyVersion","ugc-dev-v1");
+        String consentPath=ROOT+"/"+submission+"/material-licenses";
+        assertEquals(404,post(fixture.admin(),consentPath,null,consent).statusCode());
+        assertEquals(200,post(fixture.owner(),consentPath,null,consent).statusCode());
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM IMAGE_RIGHTS_EVENT WHERE asset_id=?",Integer.class,root));
+        UUID key=UUID.randomUUID();
+        staging.afterWrite=() -> { throw new IOException("synthetic lost staging response"); };
+        try { assertEquals(503,post(fixture.admin(),review+"/edits",key,edit).statusCode()); }
+        finally { staging.afterWrite=() -> {}; }
+        var staged=post(fixture.admin(),review+"/edits",key,edit);
+        assertEquals(200,staged.statusCode(),string(staged));
+        String asset=node(staged).path("asset").asString();
+        String sha=node(staged).path("sha256").asString();
+        var preview=get(fixture.admin(),review+"/edits/"+asset);
+        assertEquals(200,preview.statusCode(),string(preview));
+        assertEquals(sha,com.sakezuki.imagecore.ImageTransform.sha256(preview.body()));
+        var other=newImageApproval();
+        assertEquals(404,post(other.admin(),adminPath(other.submission())+"/review-image/selection",null,
+                Map.of("expectedVersion",0,"mode","SELECT","asset",asset,"reason","다른 제보")).statusCode());
+        assertEquals(200,post(fixture.admin(),review+"/selection",null,
+                Map.of("expectedVersion",0,"mode","SELECT","asset",asset,"reason","회전 정정")).statusCode());
+        String approvalPath=adminPath(submission)+"/image-approvals";
+        assertEquals(409,post(fixture.admin(),approvalPath,UUID.randomUUID(),fixture.input()).statusCode());
+        assertEquals(409,approve(fixture.admin(),submission,UUID.randomUUID(),1,2).statusCode());
+        var request=new LinkedHashMap<>(fixture.input());
+        request.putAll(Map.of("expectedVersion",1,"revisionNo",2,"attachmentId",asset));
+        var queued=post(fixture.admin(),approvalPath,fixture.key(),request);
+        assertEquals(202,queued.statusCode(),string(queued));
+        assertEquals(409,post(fixture.admin(),review+"/selection",null,
+                Map.of("expectedVersion",1,"mode","EXCLUDE","reason","승인 작업 중")).statusCode());
+        imageWorker.runOnce();
+        var job=jobView(fixture);
+        assertEquals("COMPLETED",job.path("state").asString(),job.toString());
+        long sake=job.path("approval").path("sakeNo").longValue();
+        String publicPath="/api/images/sakes/"+sake+"/"+asset;
+        var served=get(null,publicPath);
+        assertEquals(200,served.statusCode());
+        assertArrayEquals(preview.body(),served.body());
+        String stop=ADMIN+"/image-rights/stop";
+        assertEquals(204,post(fixture.admin(),stop,null,Map.of("asset",root,"reason","RIGHTS")).statusCode());
+        assertEquals(404,get(null,publicPath).statusCode());
+        assertTrue(node(get(null,"/api/sake/"+sake)).path("imageUrl").isNull());
+    }
+
+    @Test
+    void revokingSourceDuringDeliveryFencesThePreparedDerivative() throws Exception {
+        var fixture=newImageApproval();
+        String submission=fixture.submission(), root=fixture.asset(), review=adminPath(submission)+"/review-image";
+        var consent=Map.of("expectedVersion",0,"sourceAsset",root,"material","IMAGE","accepted",true,"policyVersion","ugc-dev-v1");
+        assertEquals(200,post(fixture.owner(),ROOT+"/"+submission+"/material-licenses",null,consent).statusCode());
+        var edited=post(fixture.admin(),review+"/edits",UUID.randomUUID(),
+                Map.of("expectedVersion",0,"sourceAsset",root,"reason","표준 캔버스"));
+        assertEquals(200,edited.statusCode(),string(edited));
+        String asset=node(edited).path("asset").asString();
+        assertEquals(200,post(fixture.admin(),review+"/selection",null,
+                Map.of("expectedVersion",0,"mode","SELECT","asset",asset,"reason","표준 캔버스")).statusCode());
+        var request=new LinkedHashMap<>(fixture.input());
+        request.putAll(Map.of("expectedVersion",1,"revisionNo",2,"attachmentId",asset));
+        assertEquals(202,post(fixture.admin(),adminPath(submission)+"/image-approvals",fixture.key(),request).statusCode());
+        delivery.beforeWrite=() -> {
+            try {
+                assertEquals(204,post(fixture.admin(),ADMIN+"/image-rights/stop",null,Map.of("asset",root,"reason","RIGHTS")).statusCode());
+            } catch (Exception failure) { throw new IOException(failure); }
+        };
+        try { imageWorker.runOnce(); }
+        finally { delivery.beforeWrite=() -> {}; }
+        var result=jobView(fixture);
+        assertEquals("REQUIRES_REVIEW",result.path("state").asString(),result.toString());
+        assertEquals("RIGHTS_CHANGED",result.path("failureCode").asString(),result.toString());
+        assertEquals(0,countCatalogName(fixture.name()));
+    }
+
+    @Test
+    void administratorReplacementHasIndependentSourceAndCanBeExcluded() throws Exception {
+        var fixture=newImageApproval();
+        String review=adminPath(fixture.submission())+"/review-image";
+        String boundary="ugc-review-"+UUID.randomUUID();
+        var uploaded=sendBody(request(fixture.admin(),review+"/uploads").header("Idempotency-Key",UUID.randomUUID().toString())
+                        .header("Content-Type","multipart/form-data; boundary="+boundary),
+                HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(part(boundary,"file","image/png")),
+                        HttpRequest.BodyPublishers.ofByteArray(image("png")),
+                        HttpRequest.BodyPublishers.ofString("\r\n--"+boundary+"\r\nContent-Disposition: form-data; name=\"edit\"\r\n\r\n"
+                                +json.writeValueAsString(Map.of("expectedVersion",0,"reason","관리자 교체"))+"\r\n--"+boundary+"--\r\n")),false);
+        assertEquals(200,uploaded.statusCode(),string(uploaded));
+        String asset=node(uploaded).path("asset").asString();
+        assertEquals(asset,db.queryForObject("SELECT ugc_root_asset_id FROM IMAGE_ASSET WHERE id=?",String.class,asset));
+        assertEquals(200,post(fixture.admin(),review+"/selection",null,
+                Map.of("expectedVersion",0,"mode","SELECT","asset",asset,"reason","출처 교체")).statusCode());
+        assertEquals(200,post(fixture.admin(),review+"/selection",null,
+                Map.of("expectedVersion",1,"mode","EXCLUDE","reason","이미지 제외")).statusCode());
+        assertEquals(asset,db.queryForObject("SELECT asset_id FROM SUBMISSION_IMAGE_SELECTION WHERE submission_id=? AND revision_no=2",
+                String.class,fixture.submission()));
+        assertEquals(200,approve(fixture.admin(),fixture.submission(),UUID.randomUUID(),2,3).statusCode());
     }
 
     @Test

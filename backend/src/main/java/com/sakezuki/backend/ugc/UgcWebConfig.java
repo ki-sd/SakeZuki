@@ -32,7 +32,8 @@ class UgcWebConfig implements WebMvcConfigurer {
                 response.setHeader("Cache-Control", "private, no-store");
                 response.setHeader("X-Content-Type-Options", "nosniff");
                 if (!(handler instanceof HandlerMethod method)) return true;
-                if (method.getBeanType() == AdminReviewController.class) {
+                if (method.getBeanType() == AdminReviewController.class || (method.getBeanType() == ReviewImageController.class
+                        && request.getRequestURI().startsWith(AdminReviewController.ROOT))) {
                     var auth = SecurityContextHolder.getContext().getAuthentication();
                     if (!(auth instanceof JwtAuthenticationToken jwt) || !jwt.isAuthenticated()) {
                         throw SubmissionErrors.error(401, "로그인이 필요합니다.");
@@ -40,7 +41,8 @@ class UgcWebConfig implements WebMvcConfigurer {
                     adminAccess.requireCurrent(Long.parseLong(jwt.getToken().getSubject()));
                 }
                 if (!"POST".equals(request.getMethod())) return true;
-                boolean upload = method.getBeanType() == UgcController.class && method.getMethod().getName().equals("upload");
+                boolean upload = (method.getBeanType() == UgcController.class || method.getBeanType() == ReviewImageController.class)
+                        && method.getMethod().getName().equals("upload");
                 int max = upload ? SubmissionLimits.MULTIPART_BYTES : SubmissionLimits.JSON_BYTES;
                 if (request.getContentLengthLong() > max) throw SubmissionErrors.error(413, "요청 용량을 줄여 주세요.");
                 if (!upload) return true;

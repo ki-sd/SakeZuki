@@ -22,6 +22,7 @@ public class HealthController {
     private final com.sakezuki.backend.security.oauth.NaverOAuth naver;
 
     private final com.sakezuki.backend.recommend.examples.PublicRecommendationExamples examples;
+    private final com.sakezuki.backend.ugc.ReviewImagePolicy reviewImages;
 
     @GetMapping("/api/health/ready")
     public ResponseEntity<?> ready() {
@@ -60,7 +61,12 @@ public class HealthController {
             database.queryForList("SELECT lifecycle_id,expires_epoch FROM MEMBER_WITHDRAWAL_EVIDENCE LIMIT 0");
             database.queryForList("SELECT digest,key_version,member_lifecycle_id,expires_epoch FROM SOCIAL_INITIAL_BENEFIT LIMIT 0");
             database.queryForList("SELECT key_version,verifier FROM MEMBER_BENEFIT_KEY LIMIT 0");
-            database.queryForList("SELECT erasure_sealed FROM IMAGE_ASSET LIMIT 0");
+            database.queryForList("SELECT erasure_sealed,ugc_root_asset_id FROM IMAGE_ASSET LIMIT 0");
+            database.queryForList("SELECT selected_asset_id FROM SUBMISSION_IMAGE_APPROVAL_JOB LIMIT 0");
+            database.queryForList("SELECT generation,lease_until FROM SUBMISSION_IMAGE_EDIT LIMIT 0");
+            database.queryForList("SELECT asset_id FROM SUBMISSION_IMAGE_SELECTION LIMIT 0");
+            database.queryForList("SELECT scope_flags,valid_until FROM SUBMISSION_MATERIAL_LICENSE LIMIT 0");
+            database.queryForList("SELECT root_or_asset,sake_no FROM UGC_IMAGE_STOP LIMIT 0");
             if (lifecycle.isWithdrawalEnabled() && !cleanup.enabled())
                 throw new IllegalStateException("Withdrawal intake requires cleanup");
             if (!Integer.valueOf(1).equals(database.queryForObject(
@@ -81,6 +87,7 @@ public class HealthController {
                     "sessionManagementContract", "auth-next-08:v25:family-required",
                     "memberLifecycleContract", "auth-next-10b:v26:" + lifecycle.isWithdrawalEnabled() + ":" + lifecycle.isAdminEnabled()));
             contracts.put("memberCleanupContract", cleanup.contract());
+            contracts.put("ugcImageReviewContract",reviewImages.contract());
             return ResponseEntity.ok().header("Cache-Control", "no-store").body(contracts);
         } catch (RuntimeException error) {
             return ResponseEntity.status(503).header("Cache-Control", "no-store").body(Map.of("status", "DOWN"));
