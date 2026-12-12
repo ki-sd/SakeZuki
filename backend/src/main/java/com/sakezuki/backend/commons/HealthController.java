@@ -61,6 +61,8 @@ public class HealthController {
             database.queryForList("SELECT digest,key_version FROM SOCIAL_INITIAL_BENEFIT LIMIT 0");
             database.queryForList("SELECT key_version,verifier FROM MEMBER_BENEFIT_KEY LIMIT 0");
             database.queryForList("SELECT erasure_sealed FROM IMAGE_ASSET LIMIT 0");
+            if (lifecycle.isWithdrawalEnabled() && !cleanup.enabled())
+                throw new IllegalStateException("Withdrawal intake requires cleanup");
             if (!Integer.valueOf(1).equals(database.queryForObject(
                     "SELECT id FROM MEMBER_BENEFIT_GUARD WHERE id=1", Integer.class)))
                 throw new IllegalStateException("Member benefit guard missing");

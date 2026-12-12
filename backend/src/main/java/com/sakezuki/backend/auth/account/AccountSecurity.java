@@ -136,6 +136,7 @@ class AccountSecurity {
     @Transactional
     public WithdrawalStart beginWithdrawal(Session session, boolean google) {
         allowed(Operation.WITHDRAW);
+        withdrawalScrub.requireIntakeAvailable();
         var member = lock(session);
         if (!member.passwordAvailable() && !(google && config.googleReauthenticationEnabled()
                 && connections(session).stream().anyMatch(c -> c.provider == Provider.GOOGLE))) {
