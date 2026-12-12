@@ -1,6 +1,6 @@
 # 현재 프로젝트 상태
 
-2026-12-12 KST OPS-02 기준 원격 `main`은 `0598d734fb906d802c7da865d711e89a3a2d639a`다. [PR #54 병합 후 CI](https://github.com/ki-sd/SakeZuki/actions/runs/48827031223)가 통과했다. AUTH-NEXT-09가 [PR #53](https://github.com/ki-sd/SakeZuki/pull/53)으로 병합됐다. [병합 후 CI](https://github.com/ki-sd/SakeZuki/actions/runs/48787095209)와 [PR HEAD CI](https://github.com/ki-sd/SakeZuki/actions/runs/48737034440)가 통과했다. Antigravity 독립 QA 판정은 사용자 제공 기준 READY다.
+2026-12-12 KST OPS-03 기준 원격 `main`은 `7450555e1a16f261efd9af99274b6417ff895809`다. [PR #55 병합 후 CI](https://github.com/ki-sd/SakeZuki/actions/runs/48923922137)가 통과했다. AUTH-NEXT-09가 [PR #53](https://github.com/ki-sd/SakeZuki/pull/53)으로 병합됐다. [병합 후 CI](https://github.com/ki-sd/SakeZuki/actions/runs/48787095209)와 [PR HEAD CI](https://github.com/ki-sd/SakeZuki/actions/runs/48737034440)가 통과했다. Antigravity 독립 QA 판정은 사용자 제공 기준 READY다.
 
 | 영역 | main 구현 |
 | --- | --- |
@@ -13,9 +13,9 @@
 
 ## 운영 상태와 다음 단계
 
-- 최신 운영 배포 SHA, 운영 Flyway 적용 버전, 현재 회원 수, 기능 플래그, 서비스 배치와 백업 복원 상태는 **UNKNOWN**이다. 이전 사용자 제공 운영 기록은 아래에 보존한다.
-- 사용자는 A1 두 대의 2 OCPU / 12 GB 증설과 기존 A1 자동 생성 작업의 부팅 실행 중지를 확인했다. A1-2 유휴 기준선은 확보했다. 당월 전체 사용량·비용, A1-1·Controller 실측, 실제 운영 배포 및 복구 검증은 대기다. [OCI 사전점검](../operations/OCI_A1_PREFLIGHT.md)
-- OPS-02는 이미지 발행을 GitHub Actions ARM64로 옮기고 Jenkins를 CD 전용으로 전환한다. 실제 발행 활성화, Agent 배치와 운영 배포는 별도 승인 대기다. AUTH-NEXT-10·11은 CI/CD 구축을 마칠 때까지 보류한다. [결정과 신뢰 경계](../adr/hybrid-cicd-native-arm64.md)
+- 운영자 확인 기준 A1-2는 레거시 Compose와 MySQL 8.4.13·Flyway V18이며, 기존 HTTPS와 readiness가 정상이다. 정확한 실행 이미지 SHA와 운영 백업 복원은 확인 대기다. [최신 운영 상태](../operations/OCI_CICD_RUNTIME.md)
+- 사용자는 A1 두 대의 2 OCPU / 12 GB 증설과 기존 A1 자동 생성 작업의 부팅 실행 중지를 확인했다. A1-2 유휴 기준선은 확보했다. 당월 전체 사용량·비용, A1-1 실측, 실제 운영 배포 및 복구 검증은 대기다. [OCI 사전점검](../operations/OCI_A1_PREFLIGHT.md)
+- OPS-02는 이미지 발행을 GitHub Actions ARM64로 옮기고 Jenkins를 CD 전용으로 전환한다. OCI Controller와 별도 전용 Agent 구축 및 GitHub 읽기 스모크는 운영자가 완료했다. GHCR 발행·Artifact 다운로드와 최초 운영 전환·자동 배포는 별도 승인 대기다. AUTH-NEXT-10·11은 최초 전환과 자동 배포 검증을 마칠 때까지 보류한다. [결정과 신뢰 경계](../adr/hybrid-cicd-native-arm64.md)
 
 ## 이전 검증과 운영 기록
 

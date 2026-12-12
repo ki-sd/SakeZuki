@@ -28,6 +28,7 @@ if id -nG "$user" | grep -Eqw 'docker|sudo|wheel'; then
 fi
 install -d -m 0750 -o root -g "$group" "$home"
 install -d -m 0700 -o "$user" -g "$group" "$home/work"
+install -d -m 0700 -o "$user" -g "$group" "$home/tmp"
 download="$(mktemp)"
 trap 'rm -f -- "$download"' EXIT
 curl --proto '=https' --proto-redir '=https' -fsSL "${url%/}/jnlpJars/agent.jar" -o "$download"
@@ -44,6 +45,8 @@ Type=simple
 User=$user
 WorkingDirectory=$home/work
 Environment=HOME=$home/work
+Environment="JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=$home/tmp"
+Environment="TMPDIR=$home/tmp"
 LoadCredential=agent-secret:$secret
 ExecStart=/usr/bin/java -jar $home/agent.jar -url $url -secret @%d/agent-secret -name $name -webSocket -workDir $home/work
 NoNewPrivileges=true
