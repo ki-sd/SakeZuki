@@ -5,9 +5,9 @@
 | 다음 작업 | 상태 | 착수·완료 기준 |
 | --- | --- | --- |
 | OPS / OCI A1 사전점검 | 저장소 검토 완료 · 운영 확인 BLOCKED | 전체 인벤토리, 당월 사용량, 한도, 자동화, 기준선 및 복구 증적 확보. [콘솔 확인 절차](../operations/OCI_A1_PREFLIGHT.md) |
-| OPS / A1 순차 증설 및 검증 | BLOCKED | 사전점검과 사용자 승인 후 한 대씩 진행. 첫 서버 기동·서비스·볼륨을 확인한 뒤 두 번째 서버를 진행한다. [증설 ADR](../adr/oci-a1-resource-scaling.md) |
-| AUTH-NEXT-10 / 회원 탈퇴·관리자 회원 관리 | 착수 예정 | 07·08의 세션/계정 경계를 재사용한다. 보존·탈퇴·재가입 정책 확정 후 설계와 검증을 진행한다. [완료 기준](AUTH-NEXT-01_DELIVERY.md#작업-순서와-완료-기준) |
-| AUTH-NEXT-11 / 종합 QA 및 공개 활성화 검토 | 착수 예정 · 공개 승인 대기 | 관련 기능의 종합 격리 QA와 운영 조건 확인 후 기능별 승인. [검증 계획](AUTH-NEXT-01_DELIVERY.md) |
+| OPS / A1 증설 후 검증 | 증설 완료 · 운영 검증 대기 | 두 대 증설은 사용자 확인. A1-1 실측, 비용 및 실제 전환 검증이 남아 있다. [증설 ADR](../adr/oci-a1-resource-scaling.md) |
+| AUTH-NEXT-10 / 회원 탈퇴·관리자 회원 관리 | CI/CD 구축 완료 대기 | 07·08의 세션/계정 경계를 재사용한다. 보존·탈퇴·재가입 정책 확정 후 설계와 검증을 진행한다. [완료 기준](AUTH-NEXT-01_DELIVERY.md#작업-순서와-완료-기준) |
+| AUTH-NEXT-11 / 종합 QA 및 공개 활성화 검토 | CI/CD 구축 완료 및 공개 승인 대기 | 관련 기능의 종합 격리 QA와 운영 조건 확인 후 기능별 승인. [검증 계획](AUTH-NEXT-01_DELIVERY.md) |
 
 ## 구현 및 운영 항목
 
@@ -38,8 +38,9 @@
 | UGC-04B / P1 | 운영 전 통합 재검증 · DONE | 장시간 교차 Writer 부하, Windows 종료, 운영 전환 리허설 | [UGC-04B](UGC-04B_OPERATIONAL_READINESS.md) |
 | UI-01 / P1 | 기존 사케 검색 메인 페이지 복원 · DONE | 기존 목록·검색·상세·이미지와 인증 계약 검증 | [UI-01](UI-01_SEARCH_HOME.md) |
 | OPS-01 / P2 | OCI ARM64 배포와 Blue/Green 전환 · 운영 승인 대기 | A1 증설 후 실측, 운영 후보·DB 호환·백업과 롤백 확인. 운영 점검 SQL·덤프 리베이스는 후속 검토 | [운영 런북](../operations/JENKINS_BLUE_GREEN.md) |
-| OPS-02 / P2 | 도메인·HTTPS·Google OAuth 운영 검증 · 운영 상태 미확인 | 승인된 도메인·인증서·redirect URI 및 실제 왕복, 쿠키와 프록시 확인 | [OCI 배포 절차](../oci-public-deployment.md) |
-| OPS-03 / P2 | Jenkins Agent·자동 배포 · 구현 병합 (#42), 실제 구축 승인 대기 | 증설 후 승인된 Controller·Agent 연결, ARM64 빌드·기동, 권한과 실패 복구 검증 | [Blue/Green 런북](../operations/JENKINS_BLUE_GREEN.md) |
+| OPS-02 / P2 | AWS 빌드 Agent 의존성 제거 및 하이브리드 CI/CD · 운영 구축 대기 | GitHub ARM64 발행, 경량 Jenkins CD, 승인된 제한 SSH 전환 | [하이브리드 ADR](../adr/hybrid-cicd-native-arm64.md) |
+| 도메인·HTTPS·OAuth / P2 | 운영 상태 미확인 | 승인된 도메인·인증서·redirect URI 및 실제 왕복, 쿠키와 프록시 확인 | [OCI 배포 절차](../oci-public-deployment.md) |
+| OPS-03 / P2 | Jenkins·Blue/Green 실제 구축 승인 대기 | 기존 배포 엔진(#42)에 OPS-02 발행을 연결하고 권한과 실패 복구 검증 | [Blue/Green 런북](../operations/JENKINS_BLUE_GREEN.md) |
 
 운영 준비 범위와 제약은 [현재 상태](PROJECT_STATE.md)와 [OCI 절차](../oci-public-deployment.md)를 참조한다.
 

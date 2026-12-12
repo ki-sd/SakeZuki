@@ -7,9 +7,9 @@
 | 작업 | 상태 | 다음 확인 |
 | --- | --- | --- |
 | OCI A1 사전점검·문서 정합화 | 저장소 검토 완료 · 운영 실측 차단 | [사전점검 근거](../operations/OCI_A1_PREFLIGHT.md). 관련 리전·비용·자동 생성·백업 상태를 운영자가 확인한다. |
-| OCI 순차 증설, Jenkins 구축, 운영 배포 | 사전점검과 개별 승인 대기 | [증설 ADR](../adr/oci-a1-resource-scaling.md) · [Blue/Green 런북](../operations/JENKINS_BLUE_GREEN.md) |
-| AUTH-NEXT-10 회원 탈퇴·관리자 | 착수 예정 | 회원 상태·세션 폐기·데이터 정리 경계를 조율한다. 탈퇴·보존·재가입 정책은 승인 대기다. |
-| AUTH-NEXT-11 종합 QA | 착수 예정 | 종합 격리 QA 및 공개 활성화 검토. [단계별 완료 기준](AUTH-NEXT-01_DELIVERY.md) |
+| OPS-02 하이브리드 CI/CD | 증설 사용자 확인 · Jenkins/운영 배포 승인 대기 | [증설 ADR](../adr/oci-a1-resource-scaling.md) · [Blue/Green 런북](../operations/JENKINS_BLUE_GREEN.md) |
+| AUTH-NEXT-10 회원 탈퇴·관리자 | CI/CD 구축 완료 대기 | 회원 상태·세션 폐기·데이터 정리 경계를 조율한다. 탈퇴·보존·재가입 정책은 승인 대기다. |
+| AUTH-NEXT-11 종합 QA | CI/CD 구축 완료 대기 | 종합 격리 QA 및 공개 활성화 검토. [단계별 완료 기준](AUTH-NEXT-01_DELIVERY.md) |
 
 ## 구현을 병합한 작업과 기존 검증 기록
 

@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: verify-${{ github.ref }}
+  group: verify-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   r2-preflight-offline:
@@ -62,6 +62,7 @@ jobs:
           python3 scripts/test_catalog_image_operating.py
           python3 scripts/test_install_impeccable.py
           python3 -B deploy/blue-green/test_release.py
+          python3 -B deploy/blue-green/test_hybrid_release.py
       - name: 분리 MySQL·전체 백엔드·Chromium 검증
         run: python3 scripts/test_auth_integration.py --e2e
       - name: 격리 UGC 운영 전환과 복구 스모크
@@ -89,3 +90,47 @@ jobs:
             tools/build/reports/tests
             frontend/test-results
           retention-days: 3
+
+  arm64-smoke:
+    name: ARM64 이미지 기동 검증
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: 네이티브 ARM64 빌드와 격리 HTTP·HTTPS
+        run: bash deploy/blue-green/build_images.sh
+
+  publish-arm64:
+    name: ARM64 이미지 발행
+    needs: [verify, r2-preflight-offline]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'ki-sd/SakeZuki' && vars.SAKEZUKI_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    environment: sakezuki-release
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 네이티브 ARM64 빌드와 격리 HTTP·HTTPS
+        env:
+          NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${{ vars.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
+        run: bash deploy/blue-green/build_images.sh
+      - name: 검증된 이미지 발행 및 매니페스트 생성
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: bash deploy/blue-green/publish_images.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sakezuki-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-manifest.json
+          if-no-files-found: error
+          retention-days: 14

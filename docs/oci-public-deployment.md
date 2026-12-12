@@ -1,6 +1,6 @@
 # OCI 공개 배포 준비
 
-이 문서는 초기 OCI Compose 공개 구성과 당시 검증 경계를 남긴다. 현재 운영 SHA, 적용 스키마와 기능 플래그는 [프로젝트 상태](development/PROJECT_STATE.md)를 참조한다. 실제 Jenkins 연동과 현재 릴리스 전환은 [Blue/Green 런북](operations/JENKINS_BLUE_GREEN.md), 인스턴스 증설은 [A1 사전점검](operations/OCI_A1_PREFLIGHT.md)을 따른다.
+이 문서는 초기 OCI Compose 공개 구성과 당시 검증 경계를 남긴다. 현재 운영 SHA, 적용 스키마와 기능 플래그는 [프로젝트 상태](development/PROJECT_STATE.md)를 참조한다. GitHub Actions의 ARM64 발행, Jenkins 연결과 현재 릴리스 전환은 [Blue/Green 런북](operations/JENKINS_BLUE_GREEN.md), 증설 후 실측은 [A1 사전점검](operations/OCI_A1_PREFLIGHT.md)을 따른다.
 
 ## 데이터와 프로젝트 이름
 

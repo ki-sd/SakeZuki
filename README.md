@@ -164,7 +164,7 @@ MySQL은 호스트의 `127.0.0.1:3307`에 연결됩니다. Backend를 시작하�
 
 처음에는 AWS EC2의 Ubuntu 환경에 배포했고, 이후 OCI ARM64에 Docker Compose로 서비스를 띄워 내부 접속을 확인했습니다. Nginx가 화면과 API 요청을 받아 각각 Next.js와 Spring Boot로 전달하며, MySQL도 별도 컨테이너에서 실행합니다.
 
-실제 본인확인 사업자와 결제(PG) 연동은 아직 남아 있습니다. OCI의 현재 운영 상태와 Jenkins·Blue/Green 적용 조건은 [프로젝트 상태](docs/development/PROJECT_STATE.md)와 [운영 런북](docs/operations/JENKINS_BLUE_GREEN.md)을 참고하세요.
+배포 구성은 GitHub Actions에서 네이티브 ARM64 이미지를 검증·발행하고 Jenkins에서 OCI Blue/Green 배포를 조율합니다. 실제 Jenkins 연결과 운영 전환은 승인 대기입니다. 실제 본인확인 사업자와 결제(PG) 연동은 아직 남아 있습니다. OCI의 현재 운영 상태와 Jenkins·Blue/Green 적용 조건은 [프로젝트 상태](docs/development/PROJECT_STATE.md)와 [운영 런북](docs/operations/JENKINS_BLUE_GREEN.md)을 참고하세요.
 
 ## Documentation
 

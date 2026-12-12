@@ -2,15 +2,15 @@
 
 ## 구성
 
-저장소에 Jenkins Job과 Nginx Blue/Green 배포 구성을 구현했고 격리 CI에서 검증했다. 실제 Jenkins 연결과 운영 전환은 [OCI 사전점검](OCI_A1_PREFLIGHT.md)과 사용자 승인 이후 진행한다. 설계상 OCI Controller는 스케줄링과 배포 상태를 관리하고, `sakezuki-release-agent` 라벨의 Agent는 GitHub 검증 확인, 이미지 생성, GHCR Push와 제한된 SSH 호출을 담당한다. A1-2는 앱 슬롯·MySQL·Nginx·TLS의 배치 대상이며 기존 외부 R2를 계속 사용한다. 실제 인스턴스별 서비스 배치는 사전점검에서 확인한다.
+PR #42의 배포 엔진과 격리 QA를 바탕으로 GitHub Actions가 이미지를 발행하고 Jenkins가 배포를 조율한다. A1-2에 앱 슬롯·MySQL·Nginx·TLS를 배치한다. A1-1과 Controller의 실측 후 Agent 위치를 결정한다. [하이브리드 CI/CD ADR](../adr/hybrid-cicd-native-arm64.md)
 
-1. GitHub Actions `verify.yml`은 기존 PR 검사와 정확한 `main` Push SHA의 검사를 실행한다. Jenkins는 같은 SHA의 해당 워크플로 최신 시도에서 `verify`와 Windows 사전점검이 모두 성공했는지 확인한다. PR 합성 SHA와 다른 임의의 체크는 인정하지 않는다.
-2. Jenkins는 배포된 SHA를 먼저 확인한다. 새 SHA이면 동일한 Git 스냅샷에서 Buildx로 Backend와 Frontend의 Linux ARM64 이미지를 생성한다. Jenkins에 보관하는 배포 JSON과 OCI는 태그 대신 GHCR digest와 OCI revision label을 사용한다.
+1. GitHub Actions `verify.yml`은 기존 PR 및 main 검증을 실행한다. PR에서는 표준 ARM64 Runner로 이미지를 빌드하고 격리 HTTP·HTTPS를 확인한다. Windows와 Ubuntu 필수 검증이 모두 성공한 정확한 main push에서만 승인된 환경으로 발행한다.
+2. Jenkins는 최신 main과 일치하는 발행 매니페스트의 검증을 마친 뒤 배포된 SHA를 확인한다. 이미 활성인 SHA는 건너뛴다. OCI는 두 이미지의 digest와 OCI revision label을 확인한다.
 3. 공개 포트는 공용 Nginx에만 남긴다. 기존 Compose 네트워크의 `mysql` 별칭은 그대로 사용한다. 슬롯마다 내부 Backend와 Frontend가 한 쌍이며, 슬롯 프로젝트에는 DB·볼륨이나 공용 Nginx가 없다.
 4. OCI에서 잠금, 자원 및 변경 불가 조건을 확인하고 비활성 슬롯에 이미지를 내려받는다. Nginx 네트워크를 통해 Backend DB readiness, 공개 카탈로그와 Frontend HTML을 확인한다. 단일 Nginx include에 두 upstream과 릴리스 표식을 함께 기록하고 `nginx -t` 후 graceful reload한다. 루프백 TLS와 공개 HTTPS 모두에서 표식, 카탈로그, readiness, HTML을 확인한다.
 5. 새 상태는 디스크에 원자적으로 기록한다. 이전 Nginx worker의 PID와 시작 시각이 사라진 후 기존 슬롯을 정지한다. 제한 시간 내에 drain되지 않으면 두 슬롯을 보존하고 다음 점검에서 확인한다. 후속 HTTPS 오류는 이전 슬롯으로 즉시 되돌리고 동일한 경로로 검증한다. 프로세스 종료 후 `recover`는 미완료 전환을 취소한다. 상태와 실제 라우팅이 알려진 두 값에서 벗어나면 컨테이너를 건드리지 않는다.
 
-SSH 접속은 핀으로 고정한 서버 키를 검증한다. Job에서는 동시 빌드를 직렬화하고 OCI에서는 프로세스 잠금과 Git `main` first-parent 순번을 사용한다. 자동 전환이 완료되면 최신 순번을 커밋하며, 수동 롤백으로도 낮아지지 않는다. `main`의 강제 갱신은 운영 브랜치 보호로 금지한다.
+SSH 접속은 핀으로 고정한 서버 키를 검증한다. Job에서는 동시 배포를 직렬화하고 OCI에서는 프로세스 잠금과 Git `main` first-parent 순번을 사용한다. 자동 전환이 완료되면 최신 순번을 커밋하며, 수동 롤백으로도 낮아지지 않는다. `main`의 강제 갱신은 운영 브랜치 보호로 금지한다.
 
 ## 인증, 추천, 백그라운드 작업
 
@@ -26,16 +26,17 @@ SSH 접속은 핀으로 고정한 서버 키를 검증한다. Job에서는 동�
 ### Controller와 Agent
 
 - 기존 Job과 별도로 SakeZuki Pipeline from SCM을 생성한다. 저장소는 `ki-sd/SakeZuki`, 브랜치는 `*/main`, Script Path는 `Jenkinsfile`로 설정한다. shallow checkout을 해제한다. Controller의 이 Job에는 executor를 배정하지 않는다. Pipeline Declarative, Git, Credentials Binding 및 SSH Credentials 플러그인의 설치 여부와 Jenkins LTS 호환성을 Plugin Manager에서 확인한다. 운영 접속 전에 별도 Job에서 Jenkinsfile 검증기를 실행한다.
-- EC2 Agent에는 Jenkins LTS 호환 Java, Git, Bash, Python 3.10+, Docker와 Buildx를 설치한다. Controller에서 전용 inbound Agent를 만든 뒤 [EC2 Agent 설치 스크립트](../../scripts/setup-jenkins.sh)를 승인된 Ubuntu EC2에서 실행한다. HTTPS Controller URL, 이름, inbound secret은 Agent의 보호된 `/home/ubuntu/sakezuki-jenkins-agent.env`에 둔다. systemd 247 이상의 `LoadCredential`과 Remoting의 파일 인수를 사용하며 서비스명은 `sakezuki-jenkins-agent`다. Controller 버전의 `agent.jar`에서 파일 인수 지원을 먼저 확인한다. Job 또는 노드 설정으로 `SAKEZUKI_BUILDER`, `SAKEZUKI_OCI_HOST`를 공급한다. 지도를 사용한다면 HTTP 출처가 제한된 공개 브라우저 키 `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`를 지정한다. 이 값은 브라우저 번들에 포함된다. 서버 API 키는 빌드 인수로 전달하지 않는다.
-- AMD64 Agent에서는 Agent 관리자 승인 아래 ARM64 binfmt/QEMU가 등록된 전용 Buildx builder를 사용하거나, Buildx에 네이티브 ARM64 노드를 붙인다. `docker buildx inspect "$SAKEZUKI_BUILDER" --bootstrap` 후 ARM64 `RUN`이 있는 스모크 이미지를 빌드하고 실제 OCI 호환 Agent에서 대상 이미지 기동까지 검증한다. 에뮬레이터와 빌더는 Job에 포함돼 자동 설치되지 않는다. Agent 교체 시 같은 도구·빌더·라벨과 Credentials 바인딩을 설정한 뒤 기존 Agent를 배수한다.
-- Credentials는 Job 전용 폴더에 제한한다. `sakezuki-github-verify`는 해당 저장소 Contents/Actions 읽기, `sakezuki-ghcr-push`는 두 패키지 쓰기, `sakezuki-oci-deploy-key`는 전용 SSH 계정의 키, `sakezuki-oci-known-hosts`는 운영자가 다른 신뢰 경로로 검증한 SSH 공개 호스트 키 파일이다. OCI의 GHCR 로그인에는 별도 패키지 읽기 권한을 사용한다. OCI 비밀값은 보호된 Backend env 파일에만 둔다.
+- 전용 노드 라벨은 `sakezuki-deploy-agent`다. Jenkins LTS 호환 Java, Git, Bash, Python 3.10+, OpenSSH Client와 HTTPS API 접근을 준비한다. [전용 Agent 설치 스크립트](../../scripts/setup-jenkins-deploy-agent.sh)는 Docker 권한이 없는 별도 계정과 root 전용 inbound secret 파일을 사용한다. Remoting의 파일 시크릿 지원과 systemd `LoadCredential`을 확인한다. 설치 후 노드와 권한을 검토하고 승인된 점검 시간대에 전용 unit만 시작한다. [기존 EC2 스크립트](../../scripts/setup-jenkins.sh)는 이전 구성의 기록이다.
+- Job의 `sakezuki-github-verify`는 저장소 Contents/Actions 읽기 권한을 사용한다. `sakezuki-oci-deploy-key`와 `sakezuki-oci-known-hosts`는 전용 제한 SSH 계정과 확인된 서버 키용이다. OCI의 GHCR 읽기 권한은 별도로 설정한다. Controller에서 이 작업을 직접 실행하거나 개인 SSH 키를 재사용하지 않는다.
+- 최초 구축 전에는 `SAKEZUKI_PUBLISH_ENABLED`와 Jenkins Job의 `SAKEZUKI_DEPLOY_ENABLED`를 비워 둔다. 독립 QA와 발행 승인 후 GitHub에서 `sakezuki-release` 환경을 보호하고 main만 허용한다. 기존 패키지 공개 범위는 유지하고 해당 워크플로의 쓰기 접근을 확인한 뒤 발행 변수를 활성화한다. 공개 브라우저 지도 키가 필요하면 GitHub 변수 `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`를 사용한다. 운영 서버 키나 DB 인증정보는 런타임에서만 주입한다.
+- 이미지 태그에는 SHA·Run ID·Attempt를 포함한다. 매니페스트 Artifact는 실행 시도별로 14일 보관한다. Jenkins는 성공 Job과 Artifact의 실행·브랜치·SHA·체크섬 및 매니페스트의 경로·digest·revision·Flyway tree·순번을 검증한다. 발행 실패·부분 성공·만료·삭제·중복 또는 실행 시도 불일치 시 배포를 보류한다. 재실행 시 **모든 Job 재실행**을 사용한다. 이전 시도의 성공 Job이나 Artifact가 다음 시도의 발행을 승인하지 않는다.
 
 ### OCI 사전점검 및 레거시에서 첫 전환
 
 1. 변경 승인을 받고 점검 시간대를 정한다. [기존 백업·복구 런북](UGC_BACKUP_RECOVERY_RUNBOOK.md)으로 복원이 검증된 백업을 준비하고 운영 Flyway 적용 버전, Compose 프로젝트명, MySQL 볼륨, 네트워크 `mysql` 별칭, TLS 인증서 및 기존 컨테이너 이미지 ID를 기록한다. 후보 슬롯은 Backend 1,200 MiB와 Frontend 384 MiB로 제한하며 Backend JVM 최대 힙 비율은 60%다. 공용 MySQL·Nginx와 호스트 리소스 여유는 별도로 확보한다. [설정 상한과 배포 전 여유 공간 기준](OCI_A1_PREFLIGHT.md#bluegreen-리소스-검토)을 실제 OCI 자원 사용량과 대조한다.
 2. 검증 SHA에 해당하는 배포 번들의 `release.py`, `slot.yaml`, `receive.sh`를 root 소유로 `/opt/sakezuki-release`에 설치한다. `/var/lib/sakezuki-release` 아래 `proxy/`와 설정을 준비한다. `config.example.json`을 참고하여 실제 호스트, 네트워크, Nginx 컨테이너명과 root 전용 Backend env 파일을 지정한다. 로컬 Docker Unix socket을 사용한다. 운영자가 공유 상태 테이블과 권한을 검토한 뒤 아래 공유 스키마 절차를 수행한다.
 3. 전용 SSH 계정은 Docker 그룹에 넣지 않는다. 별도 `authorized_keys` 키에 `restrict,command="/opt/sakezuki-release/receive.sh"`를 설정한다. sudoers는 정확히 `/opt/sakezuki-release/release.py deploy` 및 `/opt/sakezuki-release/release.py check`만 root로 허용하고 `visudo -c`로 검증한다. 배포 스크립트·Compose·설정 디렉터리는 해당 계정 쓰기를 금지한다. Docker socket, 임의 sudo, 상호작용 셸 및 포트 포워딩 접근을 부여하지 않는다.
-4. 최초 이미지 세트는 승인된 Agent에서 `RELEASE_SHA="$(git rev-parse HEAD)"`를 export한 뒤 Job과 같은 Credentials 바인딩으로 `python3 deploy/blue-green/github_gate.py "$RELEASE_SHA"`와 `bash deploy/blue-green/build_images.sh`를 실행해 확보한다. 생성된 `sakezuki-release.json`을 운영자에게 전달하고 Flyway tree가 승인된 기준선과 같은지 확인한다. 기존 Compose와 Nginx는 유지한 상태에서 `sudo /opt/sakezuki-release/release.py seed < release.json`으로 Blue를 내부에 기동한다. `prepare_proxy.py <승인된 저장소> <새 템플릿 경로>`로 HTTPS 템플릿을 생성한다. 원래 템플릿·정책·인증서를 보관하고 별도 Nginx 검증으로 인증서 읽기, named upstream과 정적 에셋을 확인한다.
+4. 발행 승인 후 최신 main의 GitHub 성공 실행에서 `python3 deploy/blue-green/github_gate.py "$(git rev-parse HEAD)" > sakezuki-release.json`으로 최초 배포 입력을 확보한다. 이 명령은 전체 Git 이력과 읽기 전용 GitHub 토큰을 사용한다. 생성된 `sakezuki-release.json`을 운영자에게 전달하고 Flyway tree가 승인된 기준선과 같은지 확인한다. 기존 Compose와 Nginx는 유지한 상태에서 `sudo /opt/sakezuki-release/release.py seed < release.json`으로 Blue를 내부에 기동한다. `prepare_proxy.py <승인된 저장소> <새 템플릿 경로>`로 HTTPS 템플릿을 생성한다. 원래 템플릿·정책·인증서를 보관하고 별도 Nginx 검증으로 인증서 읽기, named upstream과 정적 에셋을 확인한다.
 5. 기존과 같은 Compose 프로젝트명과 env 설정을 사용한다. `SAKEZUKI_PROXY_DIR`에 준비한 `proxy/`, `SAKEZUKI_PROXY_TEMPLATE`에 생성한 템플릿 절대 경로를 설정한다. 기존 `docker-compose.yaml`, `compose.https.yaml`, 필요한 승인된 운영 override 뒤에 `proxy.override.yaml`을 적용하여 `docker compose ... config --quiet` 후 `up -d --no-deps nginx`로 **Nginx만** 재생성한다. Compose v2.24.4 이상에서 `!reset` 병합을 확인한다. `release.py status`와 외부 HTTPS를 확인한 뒤 레거시 Backend/Frontend만 정지한다. 동일 인증서·도메인을 사용한다. 최초 프록시 재생성 중 연결이 짧게 끊길 수 있다.
 6. 최초 전환 실패 시 레거시 두 컨테이너를 유지하고 원래 Compose 파일 세트로 Nginx만 다시 생성한다. 레거시 정지 이후에는 원래 앱 두 컨테이너를 시작해 readiness를 확인한 후 되돌린다. MySQL과 볼륨을 대상으로 `down`, `--remove-orphans`, 볼륨 정리를 사용하지 않는다. Seed 도중 중단됐다면 Nginx가 여전히 레거시인지 확인한 뒤, Blue의 리소스와 남은 초기화 파일을 검토하고 초기화 절차를 재개한다.
 
@@ -56,13 +57,15 @@ python3 deploy/blue-green/apply_shared_schema.py --verify-only --login-path "$RU
 
 개인화 추천은 공용 생성 캐시를 그대로 사용하며 추가 스키마 작업이 없다. 두 슬롯의 Backend env에서 `RECOMMEND_PERSONALIZATION_ENABLED`를 기본 `false`로 유지한다. 운영 검증과 승인 뒤에만 활성화하며, 해제 시 새 추천은 기본 순서를 사용하고 취향과 기록은 보존된다. [AUTH-NEXT-09 운영 조건](../development/AUTH-NEXT-09_PERSONALIZED_RECOMMENDATION.md)
 
-- Jenkins는 이미지 작업 전후에 GitHub의 같은 SHA가 여전히 최신 main인지 확인한다. 미완료 검사는 약 35분간 기다린다. 승인된 최신 SHA에서 다시 실행할 수 있다. SHA가 이미 활성일 때 이미지를 다시 빌드하지 않는다. 운영 로그에는 릴리스·단계·성공 여부를 남기고 인증 및 접속 비밀값은 기록하지 않는다.
+- Jenkins는 매니페스트를 받은 뒤 제한 SSH 상태 조회와 배포 직전에 최신 main 및 발행 결과를 다시 확인한다. 이미 활성인 SHA면 배포 요청을 생략한다. 최초 시드와 배포 승인을 받은 뒤 Job의 `SAKEZUKI_DEPLOY_ENABLED=true`와 전용 노드의 `SAKEZUKI_OCI_HOST`를 설정한다. 운영 로그에는 릴리스·단계·성공 여부를 남기고 인증 및 접속 비밀값은 기록하지 않는다.
 - `sudo /opt/sakezuki-release/release.py status`로 디스크와 실제 Nginx를 대조한다. 강제 종료나 연결 중단 이후 `recover`는 인식 가능한 미완료 전환을 정리한다. `rollback`은 보존된 이전 로컬 digest를 기동하고 똑같은 readiness, HTTPS, drain 절차를 거친다. 롤백 후 같은 오래된 자동 배포 작업은 차단된다. 표식 불명, 롤백 실패 또는 drain 보류 시 두 슬롯을 유지한다. 확인은 Nginx 표식, `nginx -t`, 상태 JSON, 슬롯 컨테이너 상태를 조합해 수행한다.
 - Flyway는 슬롯 시작 시 적용 이력만 검증한다. 자동 전환은 마이그레이션 디렉터리 Git tree 변경을 전부 차단한다. 변경이 필요한 경우 먼저 추가와 이중 호환을 검토해 승인된 유지보수에서 expand 스키마를 적용한다. 양쪽 버전으로 호환성을 검증한 뒤 새 기준선을 운영자가 설정한다. 삭제 및 비호환 변경은 이전 슬롯이 필요 없는 별도 contract 작업으로 진행한다. 애플리케이션 롤백은 DB를 역마이그레이션하지 않는다.
 - Next의 `/_next/static/` 해시 파일은 전환 전 공용 정적 디렉터리에 추가한다. 같은 경로의 바이트가 다르면 새 슬롯 배포를 막는다. 이전 브라우저가 로드할 코드와 API 계약은 검증 대상이다. 지속적인 저장 공간 관리를 위해 승인된 유예 기간 후 활성 및 롤백 이미지 파일과 현재 접근 기록을 대조하고, 참조가 사라진 해시·이미지만 명시적으로 정리한다. 자동 전역 prune을 실행하지 않는다.
-- 전용 Deploy Job 부팅, OCI 최초 전환, TLS 경로, 1 OCPU/6GB 실측 및 백업 복구는 운영 승인 이후의 검증이다. 단일 호스트, 공용 DB·Nginx 장애나 무한 연결은 슬롯 전환으로 해결되지 않는다.
+- 전용 Deploy Job 부팅, OCI 최초 전환, TLS 경로, 배포 중 A1-2 부하 실측 및 백업 복구는 운영 승인 이후의 검증이다. 단일 호스트, 공용 DB·Nginx 장애나 무한 연결은 슬롯 전환으로 해결되지 않는다.
 
 ## 독립 QA
+
+발행과 CD 게이트는 `python3 -B deploy/blue-green/test_hybrid_release.py`로 검증한다. 실제 GHCR 발행 및 운영 Agent를 통한 Artifact 전달은 별도 승인 후 확인한다.
 
 Cloud에서 `source /workspace/sakezuki-dev/activate.sh` 후 `python3 -B deploy/blue-green/test_release.py`, `python3 -B deploy/blue-green/test_nginx_slots.py`, `(cd backend && bash ./gradlew bootJar)`, `python3 -B deploy/blue-green/test_auth_slots.py`를 실행한다. 공유 세션의 이전 바이트 형식은 `(cd backend && bash ./gradlew test --tests "*SharedSessionSerializationTests")`로 확인한다. 기존 통합·브라우저 검증은 `python3 scripts/test_auth_integration.py --e2e`를 이용한다. 계정, MySQL, HTTPS 인증서, OAuth 발급자 및 테스트 데이터는 격리용이다. QA를 시작하기 전에 head SHA를 확인하고 실패 주입 유형, 상태 파일, HTTP 샘플 수/오류/중앙값/p95/최댓값 및 정리 결과를 해당 SHA에 기록한다. [독립 검토 지침](../qa/README.md)
 

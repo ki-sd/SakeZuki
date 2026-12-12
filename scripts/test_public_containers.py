@@ -1,4 +1,5 @@
 """Build and verify disposable Linux containers; never connects to the application database."""
+import argparse
 import base64
 import http.cookiejar
 import json
@@ -28,7 +29,7 @@ def free_port():
         return server.getsockname()[1]
 
 
-def main():
+def main(images=None):
     # 고정 운영 container_name·포트·프로젝트·볼륨을 재사용하지 않는다.
     project = "sakezuki-public-it-" + secrets.token_hex(5)
     http_port, tls_port = free_port(), free_port()
@@ -55,6 +56,8 @@ def main():
             text = "services:\n"
             for service in ["mysql", "backend", "frontend", "nginx"]:
                 text += f"  {service}:\n    container_name: {project}-{service}\n"
+                if images and service in images:
+                    text += "    build: !reset null\n    image: " + json.dumps(images[service]) + "\n"
                 if service == "mysql":
                     text += "    ports: !reset []\n    volumes: !reset []\n    tmpfs:\n      - /var/lib/mysql\n"
                 elif service == "backend":
@@ -95,8 +98,13 @@ def main():
 
         try:
             run(plain + ["config", "--quiet"])
-            run(plain + ["build", "backend", "frontend"])
-            run(plain + ["up", "-d"])
+            up = ["up", "-d"]
+            if images:
+                run(plain + ["pull", "mysql", "nginx"])
+                up += ["--no-build", "--pull", "never"]
+            else:
+                run(plain + ["build", "backend", "frontend"])
+            run(plain + up)
             http_origin = f"http://localhost:{http_port}"
             plain_client = urllib.request.build_opener(NoRedirect())
             ready(plain_client, http_origin)
@@ -120,7 +128,7 @@ def main():
             subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(temp / "privkey.pem"),
                             "-out", str(temp / "fullchain.pem"), "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"], check=True, capture_output=True)
             run(secure + ["config", "--quiet"])
-            run(secure + ["up", "-d"])
+            run(secure + up)
             tls_context = ssl.create_default_context(cafile=str(temp / "fullchain.pem"))
             jar = http.cookiejar.CookieJar()
             client = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=tls_context), urllib.request.HTTPCookieProcessor(jar))
@@ -143,4 +151,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend-image")
+    parser.add_argument("--frontend-image")
+    args = parser.parse_args()
+    if bool(args.backend_image) != bool(args.frontend_image):
+        parser.error("Provide both prebuilt images")
+    main({"backend": args.backend_image, "frontend": args.frontend_image} if args.backend_image else None)
