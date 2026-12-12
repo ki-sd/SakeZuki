@@ -25,7 +25,12 @@ class WithdrawalWorker {
     void run() {
         if (!policy.enabled()) return;
         for (int i = 0; i < 8 && !Thread.currentThread().isInterrupted(); i++) {
-            var work = queue.claim();
+            WithdrawalQueue.Lease work;
+            try {
+                work = queue.claim();
+            } catch (org.springframework.dao.PessimisticLockingFailureException busy) {
+                return;
+            }
             if (work == null) return;
             process(work);
         }

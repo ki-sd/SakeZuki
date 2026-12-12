@@ -184,7 +184,7 @@ class WithdrawalMySqlTests {
             assertTrue((a != null && a.member() == member) ^ (b != null && b.member() == member));
             first = a != null && a.member() == member ? a : b;
         }
-        db.update("UPDATE MEMBER_WITHDRAWAL SET lease_until=0 WHERE member_no=?", member);
+        db.update("UPDATE MEMBER_WITHDRAWAL SET lease_until=0,due_epoch=-1 WHERE member_no=?", member);
         var replacement = queue.claim();
         assertEquals(member, replacement.member());
         assertTrue(replacement.generation() > first.generation());
@@ -230,6 +230,7 @@ class WithdrawalMySqlTests {
 
     private WithdrawalQueue.Lease claimOnly(long member) {
         var transaction = new TransactionTemplate(manager);
+        transaction.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
         return transaction.execute(status -> {
             var owned = queue.claim();
             if (owned == null || owned.member() == member) return owned;

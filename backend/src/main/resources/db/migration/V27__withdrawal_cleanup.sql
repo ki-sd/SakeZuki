@@ -22,7 +22,7 @@ ALTER TABLE MEMBER_WITHDRAWAL DROP FOREIGN KEY MEMBER_WITHDRAWAL_ibfk_1,
     ADD COLUMN evidence_until BIGINT NULL,
     ADD COLUMN benefit_until BIGINT NULL,
     ADD COLUMN restore_until BIGINT NULL,
-    ADD INDEX withdrawal_due (cleanup_status,due_epoch,lease_until,member_no);
+    ADD INDEX withdrawal_due (due_epoch,member_no);
 
 UPDATE MEMBER_WITHDRAWAL w JOIN MEMBER m ON m.no=w.member_no SET w.lifecycle_id=m.lifecycle_id;
 ALTER TABLE MEMBER_WITHDRAWAL MODIFY lifecycle_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
