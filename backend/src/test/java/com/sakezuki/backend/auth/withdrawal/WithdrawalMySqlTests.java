@@ -7,8 +7,11 @@ import com.sakezuki.backend.onboarding.TurnstileProperties;
 import com.sakezuki.backend.recommend.examples.PublicRecommendationExamples;
 import com.sakezuki.imagecore.ImageStorage;
 import java.io.IOException;
+import java.time.Clock;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.HashSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -85,6 +88,7 @@ class WithdrawalMySqlTests {
         assertEquals(1, count("SELECT COUNT(*) FROM IMAGE_ASSET WHERE id=? AND erasure_sealed", asset));
         step(member);
         assertEquals("OBJECT_IO", db.queryForObject("SELECT failure_code FROM MEMBER_WITHDRAWAL WHERE member_no=?", String.class, member));
+        assertFalse(storage.objects.stream().anyMatch(key -> key.startsWith("asset/" + asset + "/")));
         step(member);
         step(member);
         step(member);
@@ -120,6 +124,10 @@ class WithdrawalMySqlTests {
         db.update("INSERT INTO SAKE(brewery_no,name_ja) VALUES (1,?)", sakeName);
         long sake = db.queryForObject("SELECT no FROM SAKE WHERE name_ja=?", Long.class, sakeName);
         db.update("""
+                INSERT INTO SAKE_SOURCE(sake_no,source_system,canonical_url,evidence_ref)
+                VALUES (?,'USER_SUBMISSION','https://example.test/synthetic?ref=fixture',CONCAT('submission:',?,'/revision:1'))
+                """, sake, submission);
+        db.update("""
                 INSERT INTO CATALOG_SUBMISSION(id,owner_no,status,creation_key,payload_hash)
                 VALUES (?,?,'APPROVED',UUID(),'fixture')
                 """, submission, member);
@@ -152,6 +160,7 @@ class WithdrawalMySqlTests {
         assertEquals("DONE", state(member));
         assertEquals(0, count("SELECT COUNT(*) FROM SUBMISSION_REVISION WHERE submission_id=?", submission));
         assertEquals(0, count("SELECT COUNT(*) FROM IMAGE_OBJECT WHERE asset_id=? AND storage_area='STAGING'", asset));
+        assertEquals(1, count("SELECT COUNT(*) FROM SAKE_SOURCE WHERE sake_no=? AND canonical_url IS NULL", sake));
         assertEquals(1, count("SELECT COUNT(*) FROM PUBLIC_SAKE_IMAGE WHERE sake_no=? AND asset_id=?", sake, asset));
         assertEquals("withdrawn", db.queryForObject("SELECT decided_by FROM IMAGE_RIGHTS_EVENT WHERE asset_id=?", String.class, asset));
         publication.recordRights(UUID.fromString(asset), ImagePublicationService.Decision.REVOKED, "fixture-revocation",
@@ -185,6 +194,38 @@ class WithdrawalMySqlTests {
         assertEquals("SETTLE", state(member));
         for (int i = 0; i < 3; i++) step(member);
         assertEquals("DONE", state(member));
+    }
+
+    @Test
+    void grantAndUnlinkKeepBenefitHistoryEvenBeforeWithdrawal() throws Exception {
+        String subject = UUID.randomUUID().toString();
+        long member = member(subject);
+        var entered = new CountDownLatch(1);
+        var tx = new TransactionTemplate(manager);
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var unlink = tx.execute(status -> {
+                credits.grantInitial(member);
+                var pending = pool.submit(() -> {
+                    entered.countDown();
+                    tx.executeWithoutResult(state -> {
+                        db.queryForObject("SELECT no FROM MEMBER WHERE no=? FOR UPDATE", Long.class, member);
+                        benefit.unlinking(member, "GOOGLE", subject);
+                        db.update("DELETE FROM SOCIAL_ACCOUNT WHERE member_no=?", member);
+                    });
+                });
+                try { assertTrue(entered.await(5, TimeUnit.SECONDS)); }
+                catch (InterruptedException failure) { throw new AssertionError(failure); }
+                return pending;
+            });
+            unlink.get(8, TimeUnit.SECONDS);
+        }
+        long newMember = member(subject);
+        credits.grantInitial(newMember);
+        assertTrue(credits.summary(newMember).initialBenefitLimited());
+        assertEquals(1, count("SELECT COUNT(*) FROM SOCIAL_INITIAL_BENEFIT WHERE active_owner=? AND expires_epoch IS NULL", member));
+        var altered = new WithdrawalPolicy(false, true, "fixture", 365, 90, 30, 30, "fixturev1",
+                Map.of("fixturev1", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+        assertFalse(new InitialBenefit(db, altered, Clock.systemUTC()).ready());
     }
 
     private WithdrawalQueue.Lease claimOnly(long member) {
@@ -241,8 +282,10 @@ class WithdrawalMySqlTests {
                 VALUES (?,'USER_SUBMISSION',CONCAT('submission-upload:',?),'image/png',10,1,1,?,
                     'image/png',10,1,1,?,'image-v1')
                 """, asset, asset, hash, hash);
+        String key = "asset/" + asset + "/image-v1/" + hash + ".png";
         db.update("INSERT INTO IMAGE_OBJECT(asset_id,storage_area,object_key,object_version) VALUES (?,'STAGING',?,'image-v1')",
-                asset, "asset/" + asset + "/image-v1/" + hash + ".png");
+                asset, key);
+        storage.objects.add(key);
         db.update("""
                 INSERT INTO SUBMISSION_ATTACHMENT(id,owner_no,asset_id,request_key,request_hash,reserved_bytes,status,generation,expires_at)
                 VALUES (?,?,?,UUID(),'fixture',10,'READY',1,UTC_TIMESTAMP()+INTERVAL 1 DAY)
@@ -276,12 +319,14 @@ class WithdrawalMySqlTests {
     }
 
     static class MemoryErase implements ImageStores {
+        final HashSet<String> objects = new HashSet<>();
         boolean failAfterDelete;
         int deletes;
         @Override public Optional<ImageStorage.Readable> storage(Area area) { return Optional.empty(); }
         @Override public void erase(Area area, ImageStorage.ObjectKey key) throws IOException {
             assertEquals(Area.STAGING, area);
             deletes++;
+            objects.remove(key.value());
             if (failAfterDelete) {
                 failAfterDelete = false;
                 throw new IOException("Synthetic lost response");
