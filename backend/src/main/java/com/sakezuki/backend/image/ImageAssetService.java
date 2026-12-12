@@ -272,7 +272,7 @@ public class ImageAssetService {
         try {
             var storage = storage(area);
             var work = transaction.execute(status -> {
-                var asset = assets.lockAsset(id);
+                var asset = area == ImageStores.Area.DELIVERY ? assets.lockRetainedAsset(id) : assets.lockAsset(id);
                 if (area == ImageStores.Area.DELIVERY) assets.requireGrant(id);
                 var original = existing(id, area, asset);
                 if (!"PERMANENT_FAILURE".equals(original.object().state())) {

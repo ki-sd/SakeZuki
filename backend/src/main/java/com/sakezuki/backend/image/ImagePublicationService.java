@@ -28,7 +28,9 @@ public class ImagePublicationService {
                 : from != null || until != null) {
             throw new IllegalArgumentException("invalid image rights validity");
         }
-        assets.lockAsset(asset);
+        // 공개본이 남아 있는 봉인 자산도 권리 철회와 공개 중단은 가능해야 한다.
+        if (decision == Decision.GRANTED) assets.lockAsset(asset);
+        else assets.lockRetainedAsset(asset);
         return assets.recordRights(asset, decision, evidence, actor, from, until);
     }
 

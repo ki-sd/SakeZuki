@@ -2,6 +2,7 @@ package com.sakezuki.backend.auth.withdrawal;
 
 import com.sakezuki.backend.credit.CreditTransactions;
 import com.sakezuki.backend.image.ImageStores;
+import com.sakezuki.backend.image.ImagePublicationService;
 import com.sakezuki.backend.onboarding.TurnstileProperties;
 import com.sakezuki.backend.recommend.examples.PublicRecommendationExamples;
 import com.sakezuki.imagecore.ImageStorage;
@@ -57,6 +58,7 @@ class WithdrawalMySqlTests {
     @Autowired PlatformTransactionManager manager;
     @Autowired TurnstileProperties turnstile;
     @Autowired PublicRecommendationExamples examples;
+    @Autowired ImagePublicationService publication;
 
     @Test
     void scrubsBeforeSettlementAndPreservesReceiptAcrossPhysicalDeletionAndLostObjectResponse() {
@@ -152,6 +154,9 @@ class WithdrawalMySqlTests {
         assertEquals(0, count("SELECT COUNT(*) FROM IMAGE_OBJECT WHERE asset_id=? AND storage_area='STAGING'", asset));
         assertEquals(1, count("SELECT COUNT(*) FROM PUBLIC_SAKE_IMAGE WHERE sake_no=? AND asset_id=?", sake, asset));
         assertEquals("withdrawn", db.queryForObject("SELECT decided_by FROM IMAGE_RIGHTS_EVENT WHERE asset_id=?", String.class, asset));
+        publication.recordRights(UUID.fromString(asset), ImagePublicationService.Decision.REVOKED, "fixture-revocation",
+                "fixture-operator", null, null);
+        assertEquals(0, count("SELECT COUNT(*) FROM PUBLIC_SAKE_IMAGE WHERE sake_no=? AND asset_id=?", sake, asset));
     }
 
     @Test

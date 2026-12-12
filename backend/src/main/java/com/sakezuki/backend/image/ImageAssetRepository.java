@@ -50,7 +50,19 @@ class ImageAssetRepository {
     }
 
     Asset lockAsset(UUID id) {
-        return sql.sql("SELECT * FROM IMAGE_ASSET WHERE id = ? AND NOT erasure_sealed FOR UPDATE").param(id.toString())
+        return lockAsset(id, false);
+    }
+
+    Asset lockRetainedAsset(UUID id) {
+        return lockAsset(id, true);
+    }
+
+    private Asset lockAsset(UUID id, boolean retained) {
+        return sql.sql("""
+                SELECT * FROM IMAGE_ASSET a WHERE a.id=?
+                  AND (NOT a.erasure_sealed OR (? AND EXISTS(SELECT 1 FROM SAKE_IMAGE p WHERE p.asset_id=a.id)))
+                FOR UPDATE
+                """).params(id.toString(), retained)
                 .query((rs, row) -> new Asset(rs.getString("source_type"), rs.getString("evidence_ref"),
                         media(rs, "original_"), media(rs, "transformed_"), rs.getString("transform_version")))
                 .optional().orElseThrow(() -> new IllegalArgumentException("unknown image asset"));
