@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rehearse V18 → V25 with synthetic rows and a disposable MySQL 8.4 container."""
+"""Rehearse V18 → V25 and verify V26 preserves the upgraded data with a disposable MySQL 8.4 container."""
 import argparse
 import base64
 from contextlib import ExitStack
@@ -116,6 +116,12 @@ def main(legacy_ref):
             SELECT COUNT(*) FROM MEMBER WHERE no IN (99001,99002) AND onboarding_signup;
             """) == "LEGACY:10:9:0\n9:2\nLEGACY_UNKNOWN\n0"
 
+        flyway("upgrade-v26")
+        assert query("SELECT version FROM flyway_schema_history WHERE installed_rank=26 AND success;") == "26"
+        assert query(SNAPSHOT) == before
+        assert query("SELECT COUNT(*) FROM MEMBER_WITHDRAWAL;") == "0"
+        assert query("SELECT COUNT(*) FROM MEMBER_LIFECYCLE_GUARD WHERE id=1;") == "1"
+
         query(f"CREATE USER 'cutover_runtime'@'%' IDENTIFIED BY '{runtime_password}';"
               f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{SCHEMA}`.* TO 'cutover_runtime'@'%';")
         check_or_apply(mysql)
@@ -143,9 +149,10 @@ def main(legacy_ref):
         _, _, body = request(urllib.request.build_opener(), backend_port, "/api/health/ready")
         ready = json.loads(body)
         assert ready["status"] == "UP" and ready["sessionManagementContract"] == "auth-next-08:v25:family-required"
+        assert ready["memberLifecycleContract"] == "auth-next-10b:v26:false:false"
         assert ready["signupPolicy"].startswith("auth-next-02:CLOSED:false:")
         assert query(SNAPSHOT) == before
-        print(f"PASS: MySQL {query('SELECT VERSION();')}, historical Flyway V18 → V25, data preserved, JDBC shared schema and V25 readiness")
+        print(f"PASS: MySQL {query('SELECT VERSION();')}, historical Flyway V18 → V25 → V26, data preserved, JDBC shared schema and V26 readiness")
 
 
 if __name__ == "__main__":

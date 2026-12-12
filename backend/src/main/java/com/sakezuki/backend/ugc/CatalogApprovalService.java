@@ -39,7 +39,8 @@ class CatalogApprovalService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Receipt approve(long actor, UUID submission, UUID key, Request request) {
-        access.lockCurrent(actor);
+        var owner = reviews.find(submission, false).map(AdminReviewRepository.Head::owner).orElse(actor);
+        boolean ownerAvailable = access.lockApproval(actor, owner);
         if (request.expectedVersion() == null || request.expectedVersion() < 0) throw SubmissionInput.invalid("expectedVersion");
         if (request.revisionNo() == null || request.revisionNo() < 1) throw SubmissionInput.invalid("revisionNo");
         SubmissionInput.text(request.reason(), 500, true, "reason");
@@ -51,6 +52,7 @@ class CatalogApprovalService {
             if (!hash.equals(previous.get().hash())) throw SubmissionErrors.conflict();
             return previous.get().receipt();
         }
+        if (!ownerAvailable) throw SubmissionErrors.conflict();
         if (!Boolean.TRUE.equals(request.identityConfirmed())) throw SubmissionInput.invalid("identityConfirmed");
         var head = reviews.find(submission, true).orElseThrow(SubmissionErrors::missing);
         if (!"PENDING".equals(head.status()) || head.version() != request.expectedVersion()

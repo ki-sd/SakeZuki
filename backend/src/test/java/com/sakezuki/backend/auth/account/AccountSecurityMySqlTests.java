@@ -36,7 +36,8 @@ import static org.junit.jupiter.api.Assertions.*;
         "spring.security.oauth2.client.registration.google.client-secret=isolated",
         "jwt.secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "account-security.enabled=true", "account-security.unlink-enabled=true",
-        "account-security.google-reauthentication-enabled=true"
+        "account-security.google-reauthentication-enabled=true",
+        "member-lifecycle.withdrawal-enabled=true", "member-lifecycle.admin-enabled=true"
 })
 class AccountSecurityMySqlTests {
     @DynamicPropertySource static void database(DynamicPropertyRegistry properties) {
@@ -50,6 +51,156 @@ class AccountSecurityMySqlTests {
     @Autowired JdbcTemplate db;
     @Autowired PasswordEncoder passwords;
     @Autowired PlatformTransactionManager manager;
+
+    @Autowired MemberLifecycle lifecycle;
+    @Autowired com.sakezuki.backend.credit.CreditTransactions credits;
+    @Autowired com.sakezuki.backend.security.jwt.JwtTokenProvider tokens;
+    @Autowired com.sakezuki.backend.security.CustomUserDetailsService users;
+    @Autowired org.springframework.security.oauth2.jwt.JwtDecoder decoder;
+    @org.springframework.boot.test.web.server.LocalServerPort int port;
+
+    @Test void withdrawalProofIsScopedAndRollbackLeavesEveryFamilyAndTheIntentUsable() throws Exception {
+        var fixture = member(true);
+        long member = fixture.session.member();
+        db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES (?,'ROLE_USER')", member);
+        var second = refresh.issue(member);
+        var original = token(fixture);
+        assertEquals(200, get("/api/user/me", original));
+        var request = security.beginWithdrawal(fixture.session, false);
+        var initialProof = security.credential(fixture.session);
+        assertTrue(security.matches(initialProof, "isolated-password"));
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> security.password(security.browser(second.rawToken()), request.id(), initialProof, true))
+                .getStatusCode().value());
+        security.password(fixture.session, request.id(), initialProof, true);
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> security.confirm(fixture.session, request.id(), true, true, true)).getStatusCode().value());
+        db.update("UPDATE ACCOUNT_SECURITY_INTENT SET proof_until_epoch=0 WHERE id=?", request.id().toString());
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> security.confirmWithdrawal(fixture.session, request.id(), true, false)).getStatusCode().value());
+        var retry = security.beginWithdrawal(fixture.session, false);
+        security.password(fixture.session, retry.id(), initialProof, true);
+        new TransactionTemplate(manager).executeWithoutResult(tx -> {
+            security.confirmWithdrawal(fixture.session, retry.id(), true, false);
+            tx.setRollbackOnly();
+        });
+        assertTrue(refresh.currentFamily(fixture.raw) != null);
+        assertTrue(refresh.currentFamily(second.rawToken()) != null);
+        assertFalse(security.withdrawalAccepted(retry.receipt()));
+
+        var entered = new CountDownLatch(3);
+        try (var workers = Executors.newFixedThreadPool(3)) {
+            var pending = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            new TransactionTemplate(manager).executeWithoutResult(tx -> {
+                security.confirmWithdrawal(fixture.session, retry.id(), true, false);
+                pending.add(workers.submit(() -> {
+                    entered.countDown();
+                    assertThrows(org.springframework.security.authentication.DisabledException.class, () -> refresh.issue(member));
+                }));
+                pending.add(workers.submit(() -> {
+                    entered.countDown();
+                    assertThrows(com.sakezuki.backend.auth.service.InvalidRefreshTokenException.class, () -> refresh.rotate(second.rawToken()));
+                }));
+                pending.add(workers.submit(() -> {
+                    entered.countDown();
+                    assertEquals(401, assertThrows(ResponseStatusException.class,
+                            () -> credits.reserve(member, "isolated-key", "isolated", "SAKE", "fixture"))
+                            .getStatusCode().value());
+                }));
+                try { assertTrue(entered.await(5, TimeUnit.SECONDS)); }
+                catch (InterruptedException e) { throw new AssertionError(e); }
+            });
+            for (var task : pending) task.get(10, TimeUnit.SECONDS);
+        }
+        assertEquals(401, get("/api/user/me", original));
+        assertNull(refresh.currentFamily(fixture.raw));
+        assertNull(refresh.currentFamily(second.rawToken()));
+        assertTrue(security.withdrawalAccepted(retry.receipt()));
+        assertFalse(security.withdrawalAccepted(request.receipt()));
+        assertThrows(ResponseStatusException.class,
+                () -> security.confirmWithdrawal(fixture.session, retry.id(), true, false));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM MEMBER_WITHDRAWAL WHERE member_no=? AND cleanup_status='PENDING'",
+                Integer.class, member));
+    }
+
+    @Test void googleProofUsesTheExistingProviderContractAndNaverAloneCannotStart() throws Exception {
+        var fixture = member(false);
+        var subject = UUID.randomUUID().toString();
+        db.update("INSERT INTO SOCIAL_ACCOUNT(member_no,provider,provider_user_id) VALUES (?,'NAVER',?)",
+                fixture.session.member(), UUID.randomUUID().toString());
+        assertEquals(403, assertThrows(ResponseStatusException.class,
+                () -> security.beginWithdrawal(fixture.session, true)).getStatusCode().value());
+        db.update("INSERT INTO SOCIAL_ACCOUNT(member_no,provider,provider_user_id) VALUES (?,'GOOGLE',?)",
+                fixture.session.member(), subject);
+        var intent = security.beginWithdrawal(fixture.session, true);
+        security.prepare(fixture.session, intent.id(), true, GOOGLE, true);
+        assertEquals(403, assertThrows(ResponseStatusException.class,
+                () -> completeOAuth(fixture.session, intent.id(), subject, false)).getStatusCode().value());
+        security.prepare(fixture.session, intent.id(), true, GOOGLE, true);
+        completeOAuth(fixture.session, intent.id(), subject, true);
+        security.confirmWithdrawal(fixture.session, intent.id(), true, true);
+        assertTrue(security.withdrawalAccepted(intent.receipt()));
+    }
+
+    @Test void concurrentAdministratorsCannotSuspendEachOtherAndResumeRequiresNewLogin() throws Exception {
+        var left = member(true);
+        var right = member(true);
+        var ordinary = member(true);
+        db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES (?,'ROLE_USER')", ordinary.session.member());
+        assertEquals(403, get("/api/admin/members", token(ordinary)));
+        for (var admin : java.util.List.of(left, right))
+            db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES (?,'ROLE_ADMIN')", admin.session.member());
+        var a = token(left);
+        var b = token(right);
+        assertEquals(200, get("/api/admin/members?limit=1&status=ACTIVE&kind=STANDARD", a));
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var one = pool.submit(() -> { start.await(); return suspend(a, right.session.member()); });
+            var two = pool.submit(() -> { start.await(); return suspend(b, left.session.member()); });
+            start.countDown();
+            assertTrue(one.get(10, TimeUnit.SECONDS) ^ two.get(10, TimeUnit.SECONDS));
+        }
+        long suspended = refresh.currentFamily(left.raw) == null ? left.session.member() : right.session.member();
+        String survivor = suspended == left.session.member() ? b : a;
+        String old = suspended == left.session.member() ? a : b;
+        assertEquals(401, get("/api/admin/members", old));
+        assertThrows(org.springframework.security.authentication.DisabledException.class, () -> refresh.issue(suspended));
+        assertEquals("ACTIVE", lifecycle.change(decoder.decode(survivor), suspended, MemberLifecycle.Action.RESUME,
+                MemberLifecycle.Reason.SUPPORT).status());
+        assertEquals(401, get("/api/admin/members", old));
+        assertEquals(1, lifecycle.change(decoder.decode(survivor), ordinary.session.member(), MemberLifecycle.Action.REVOKE_SESSIONS,
+                MemberLifecycle.Reason.SECURITY).sessionsRevoked());
+        assertNull(refresh.currentFamily(ordinary.raw));
+        assertNotNull(refresh.issue(suspended));
+        db.update("DELETE FROM MEMBER_AUTHORITY WHERE member_no=? AND authority='ROLE_ADMIN'",
+                Long.parseLong(decoder.decode(survivor).getSubject()));
+        assertEquals(403, get("/api/admin/members", survivor));
+        assertEquals(403, assertThrows(ResponseStatusException.class,
+                () -> lifecycle.change(decoder.decode(survivor), ordinary.session.member(), MemberLifecycle.Action.SUSPEND,
+                        MemberLifecycle.Reason.ABUSE)).getStatusCode().value());
+    }
+
+    private String token(Fixture fixture) {
+        return tokens.createAccessToken(users.loadUserByMemberNo(fixture.session.member()), fixture.session.family());
+    }
+
+    private boolean suspend(String actor, long target) {
+        try {
+            return "SUSPENDED".equals(lifecycle.change(decoder.decode(actor), target, MemberLifecycle.Action.SUSPEND,
+                    MemberLifecycle.Reason.ABUSE).status());
+        } catch (ResponseStatusException denied) {
+            assertEquals(401, denied.getStatusCode().value());
+            return false;
+        }
+    }
+
+    private int get(String path, String bearer) throws Exception {
+        try (var client = java.net.http.HttpClient.newHttpClient()) {
+            var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:" + port + path))
+                    .header("Authorization", "Bearer " + bearer).build();
+            return client.send(request, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode();
+        }
+    }
 
     @Test void databaseUniqueKeySelectsOneOwnerAndLeavesCreditUnchanged() throws Exception {
         var one = member(true);

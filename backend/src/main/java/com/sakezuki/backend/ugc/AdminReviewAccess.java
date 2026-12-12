@@ -24,9 +24,25 @@ class AdminReviewAccess {
 
     // Call inside the mutation transaction. A concurrent DELETE/UPDATE of this role takes an exclusive row lock.
     void lockCurrent(long actor) {
-        var status = sql.sql("SELECT status FROM MEMBER WHERE no=? FOR UPDATE").param(actor)
-                .query(String.class).optional();
-        if (!"ACTIVE".equals(status.orElse(null))) throw inactive();
+        if (!"ACTIVE".equals(lockStatus(actor))) throw inactive();
+        lockRole(actor);
+    }
+
+    boolean lockApproval(long actor, long owner) {
+        // 생명주기 변경과 같은 회원 번호 순서로 잠근 뒤 제보를 잠근다.
+        String first = lockStatus(Math.min(actor, owner));
+        String second = actor == owner ? first : lockStatus(Math.max(actor, owner));
+        if (!"ACTIVE".equals(actor <= owner ? first : second)) throw inactive();
+        lockRole(actor);
+        return !"WITHDRAWN".equals(owner <= actor ? first : second);
+    }
+
+    private String lockStatus(long member) {
+        return sql.sql("SELECT status FROM MEMBER WHERE no=? FOR UPDATE").param(member)
+                .query(String.class).optional().orElse(null);
+    }
+
+    private void lockRole(long actor) {
         var role = sql.sql("""
                 SELECT authority FROM MEMBER_AUTHORITY WHERE member_no=? AND authority='ROLE_ADMIN' FOR SHARE
                 """).param(actor).query(String.class).optional();

@@ -24,10 +24,11 @@ class AccountSecurityRate {
     private final JdbcTemplate db;
     private final Clock clock;
     private final AccountSecurityProperties config;
+    private final MemberLifecycleProperties lifecycle;
 
     @Transactional(noRollbackFor = RateLimited.class)
     public void check(long member, Operation operation) {
-        if (!config.enabled() && operation != Operation.SESSION_READ && operation != Operation.SESSION_CHANGE) return;
+        if (!config.enabled() && !lifecycle.isWithdrawalEnabled() && operation != Operation.SESSION_READ && operation != Operation.SESSION_CHANGE) return;
         long now = clock.instant().getEpochSecond();
         long window = now - Math.floorMod(now, 60);
         db.update("""

@@ -129,3 +129,7 @@ account-security:
   enabled: ${ACCOUNT_SECURITY_ENABLED:false}
   unlink-enabled: ${ACCOUNT_SECURITY_UNLINK_ENABLED:false}
   google-reauthentication-enabled: ${ACCOUNT_SECURITY_GOOGLE_REAUTHENTICATION_ENABLED:false}
+
+member-lifecycle:
+  withdrawal-enabled: ${MEMBER_WITHDRAWAL_ENABLED:false}
+  admin-enabled: ${MEMBER_ADMIN_ENABLED:false}

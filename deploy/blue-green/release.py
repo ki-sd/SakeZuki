@@ -199,7 +199,11 @@ class Deployment:
                 "Slot account security contract is incompatible")
         sessions = ready.get("sessionManagementContract")
         require(sessions == "auth-next-08:v25:family-required", "Slot session management contract is incompatible")
-        return policy, oauth, identity, onboarding, credit, verification, account, sessions
+        lifecycle = ready.get("memberLifecycleContract")
+        require("memberLifecycleContract" not in ready or isinstance(lifecycle, str)
+                and re.fullmatch(r"auth-next-10b:v26:(?:true|false):(?:true|false)", lifecycle),
+                "Slot member lifecycle contract is incompatible")
+        return policy, oauth, identity, onboarding, credit, verification, account, sessions, lifecycle
 
     def slot_ready(self, release):
         self.slot_policy(release)

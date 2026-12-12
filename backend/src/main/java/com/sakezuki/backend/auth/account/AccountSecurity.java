@@ -27,7 +27,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RequiredArgsConstructor
 class AccountSecurity {
     enum Provider { GOOGLE, NAVER }
-    enum Operation { LINK, UNLINK }
+    enum Operation { LINK, UNLINK, WITHDRAW }
     enum Stage { REAUTH_REQUIRED, REAUTH_OAUTH, REAUTH_RUNNING, PROVED, LINK_OAUTH, LINK_RUNNING, CONFIRM, DONE, CANCELLED, EXPIRED }
     record Session(long member, String family) {}
     record Method(Provider provider, int connected, boolean available, boolean unlinkAllowed) {}
@@ -64,6 +64,8 @@ class AccountSecurity {
     private final PasswordEncoder passwords;
     private final AccountSecurityProperties config;
     private final PlatformTransactionManager transactions;
+    private final MemberLifecycleProperties lifecycleProperties;
+    private final MemberLifecycle lifecycle;
 
     Session authenticate(Jwt jwt, String cookie) {
         var session = browser(cookie);
@@ -86,7 +88,7 @@ class AccountSecurity {
                 method(Provider.NAVER, naver, google, member, connections));
         return new Summary(config.enabled(), member.passwordAvailable(), google && config.googleReauthenticationEnabled(), methods,
                 db.query(COLUMNS + """
-                    WHERE member_no=? AND family_id=? AND expires_epoch>? ORDER BY expires_epoch DESC,id LIMIT 12
+                    WHERE member_no=? AND family_id=? AND operation<>'WITHDRAW' AND expires_epoch>? ORDER BY expires_epoch DESC,id LIMIT 12
                     """, (row, number) -> intent(row).view(now()), session.member, session.family, now()));
     }
 
@@ -100,8 +102,9 @@ class AccountSecurity {
 
     @Transactional(noRollbackFor = ResponseStatusException.class)
     public View create(Session session, Operation operation, Provider provider, boolean available) {
+        enabled();
         var member = lock(session);
-        if (operation == null || provider == null) throw new IllegalArgumentException("로그인 수단과 작업을 선택해 주세요.");
+        if (operation == null || operation == Operation.WITHDRAW || provider == null) throw new IllegalArgumentException("로그인 수단과 작업을 선택해 주세요.");
         var connections = connections(session);
         var targets = connections.stream().filter(connection -> connection.provider == provider).toList();
         if (targets.size() > 1) throw failure(HttpStatus.CONFLICT, "이 제공자의 기존 연결을 확인해야 합니다.");
@@ -121,8 +124,80 @@ class AccountSecurity {
         return new View(id, operation, provider, Stage.REAUTH_REQUIRED, expires, false);
     }
 
+    record WithdrawalStart(UUID id, String receipt, long expiresAt) {
+        @Override public String toString() { return "WithdrawalStart[redacted]"; }
+    }
+
+    @Transactional
+    public WithdrawalStart beginWithdrawal(Session session, boolean google) {
+        allowed(Operation.WITHDRAW);
+        var member = lock(session);
+        if (!member.passwordAvailable() && !(google && config.googleReauthenticationEnabled()
+                && connections(session).stream().anyMatch(c -> c.provider == Provider.GOOGLE))) {
+            throw failure(HttpStatus.FORBIDDEN, "이 계정의 탈퇴 재인증 수단을 확인해 주세요.");
+        }
+        var id = UUID.randomUUID();
+        var entropy = new byte[32];
+        RECEIPTS.nextBytes(entropy);
+        String receipt = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(entropy);
+        long expiry = now() + 600;
+        db.update("""
+                INSERT INTO ACCOUNT_SECURITY_INTENT
+                  (id,member_no,family_id,operation,status,expires_epoch,withdrawal_receipt_hash)
+                VALUES (?,?,?,'WITHDRAW','REAUTH_REQUIRED',?,?)
+                """, id.toString(), session.member, session.family, expiry, receiptHash(receipt));
+        audit(session, "WITHDRAW", null, "STARTED");
+        return new WithdrawalStart(id, receipt, expiry);
+    }
+
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public void confirmWithdrawal(Session session, UUID id, boolean consent, boolean google) {
+        allowed(Operation.WITHDRAW);
+        if (!consent) throw new IllegalArgumentException("탈퇴 내용을 확인해 주세요.");
+        lifecycle.guard();
+        var member = lock(session);
+        var intent = require(session, id, Stage.PROVED);
+        if (intent.operation != Operation.WITHDRAW || !validProof(session, member, intent, google))
+            throw failure(HttpStatus.FORBIDDEN, "탈퇴 목적의 재인증을 확인해 주세요.");
+        lifecycle.protectLastAdmin(session.member);
+        long time = now();
+        var receipt = db.queryForObject("SELECT withdrawal_receipt_hash FROM ACCOUNT_SECURITY_INTENT WHERE id=?",
+                byte[].class, id.toString());
+        if (receipt == null) throw new IllegalStateException("Withdrawal receipt missing");
+        db.update("""
+                INSERT INTO MEMBER_WITHDRAWAL(member_no,confirmed_epoch,receipt_hash,receipt_expires_epoch)
+                VALUES (?,?,?,?)
+                """, session.member, time, receipt, intent.expires);
+        // 회원 잠금을 공유하는 발급·예약 경로는 커밋 이후 새 작업을 거부한다.
+        db.update("UPDATE MEMBER SET status='WITHDRAWN' WHERE no=?", session.member);
+        lifecycle.revoke(session.member, RefreshTokenService.Revocation.MEMBER_WITHDRAWAL, time);
+        clear(id, Stage.DONE);
+        for (String pending : db.queryForList("""
+                SELECT id FROM ACCOUNT_SECURITY_INTENT WHERE member_no=?
+                  AND status NOT IN ('DONE','CANCELLED','EXPIRED') ORDER BY id
+                """, String.class, session.member)) clear(UUID.fromString(pending), Stage.CANCELLED);
+        audit(session, "WITHDRAW", null, "SUCCESS");
+    }
+
+    boolean withdrawalAccepted(String receipt) {
+        return receipt != null && receipt.matches("[A-Za-z0-9_-]{43}")
+                && Boolean.TRUE.equals(db.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM MEMBER_WITHDRAWAL WHERE receipt_hash=? AND receipt_expires_epoch>?)
+                    """, Boolean.class, receiptHash(receipt), now()));
+    }
+
+    private static final java.security.SecureRandom RECEIPTS = new java.security.SecureRandom();
+
+    private static byte[] receiptHash(String receipt) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(receipt.getBytes(StandardCharsets.US_ASCII));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
     MemberPassword credential(Session session) {
-        enabled();
+        if (!config.enabled() && !lifecycleProperties.isWithdrawalEnabled()) enabled();
         var member = member(session, false);
         return new MemberPassword(member.passwordAvailable() ? member.password : null);
     }
@@ -245,18 +320,17 @@ class AccountSecurity {
 
     @Transactional(noRollbackFor = ResponseStatusException.class)
     public View confirm(Session session, UUID id, boolean consent, boolean google, boolean naver) {
+        enabled();
         var member = lock(session);
         if (!consent) throw new IllegalArgumentException("변경 내용을 확인해 주세요.");
         var intent = intent(session, id);
+        if (intent.operation == Operation.WITHDRAW) throw failure(HttpStatus.NOT_FOUND, "작업을 찾을 수 없습니다.");
         if (intent.stage == Stage.DONE) return intent.view(now());
         var expected = intent.operation == Operation.LINK ? Stage.CONFIRM : Stage.PROVED;
         require(session, id, expected);
         var connections = connections(session);
-        boolean proof = "PASSWORD".equals(intent.proofProvider)
-                ? member.passwordAvailable() && MessageDigest.isEqual(passwordStamp(member.password), intent.passwordStamp) :
-                connections.stream().anyMatch(c -> Objects.equals(intent.proofConnection, c.no)
-                    && c.provider == Provider.GOOGLE && google && config.googleReauthenticationEnabled());
-        if (!proof) throw failure(HttpStatus.FORBIDDEN, "다시 재인증해 주세요.");
+        if (!validProof(session, member, intent, google))
+            throw failure(HttpStatus.FORBIDDEN, "다시 재인증해 주세요.");
         boolean currentRevoked = false;
         if (intent.operation == Operation.LINK) {
             if (!(intent.provider == Provider.GOOGLE ? google : naver))
@@ -276,6 +350,16 @@ class AccountSecurity {
         clear(id, Stage.DONE);
         audit(session, intent.operation.name(), intent.provider, "SUCCESS");
         return new View(id, intent.operation, intent.provider, Stage.DONE, intent.expires, currentRevoked);
+    }
+
+    private boolean validProof(Session session, Member member, Intent intent, boolean google) {
+        if ("PASSWORD".equals(intent.proofProvider)) {
+            return member.passwordAvailable() && intent.passwordStamp != null
+                    && MessageDigest.isEqual(passwordStamp(member.password), intent.passwordStamp);
+        }
+        return "GOOGLE".equals(intent.proofProvider) && google && config.googleReauthenticationEnabled()
+                && connections(session).stream().anyMatch(c -> Objects.equals(intent.proofConnection, c.no)
+                    && c.provider == Provider.GOOGLE);
     }
 
     private void link(Session session, Intent intent, List<Connection> connections) {
@@ -307,6 +391,7 @@ class AccountSecurity {
     public View cancel(Session session, UUID id) {
         lock(session);
         var intent = intent(session, id);
+        allowed(intent.operation);
         if (intent.stage != Stage.DONE) clear(id, Stage.CANCELLED);
         return intent(session, id).view(now());
     }
@@ -315,12 +400,12 @@ class AccountSecurity {
         db.update("""
                 UPDATE ACCOUNT_SECURITY_INTENT SET status=?,proof_until_epoch=NULL,proof_provider=NULL,
                     proof_connection=NULL,proof_password_stamp=NULL,target_subject=NULL,state_hash=NULL,nonce=NULL,verifier=NULL,
-                    oauth_provider=NULL,dispatched_epoch=NULL WHERE id=?
+                    oauth_provider=NULL,dispatched_epoch=NULL,withdrawal_receipt_hash=NULL WHERE id=?
                 """, stage.name(), id.toString());
     }
 
     private Member lock(Session session) {
-        enabled();
+        if (!config.enabled() && !lifecycleProperties.isWithdrawalEnabled()) enabled();
         var member = member(session, true);
         var family = families.lockFamily(session.family);
         if (family == null || family.revoked() || family.memberNo() != session.member || family.expiresAt() <= now())
@@ -352,7 +437,7 @@ class AccountSecurity {
 
     private static Intent intent(java.sql.ResultSet row) throws java.sql.SQLException {
         return new Intent(UUID.fromString(row.getString(1)), Operation.valueOf(row.getString(2)),
-                Provider.valueOf(row.getString(3)), Stage.valueOf(row.getString(4)), row.getLong(5),
+                row.getString(3) == null ? null : Provider.valueOf(row.getString(3)), Stage.valueOf(row.getString(4)), row.getLong(5),
                 row.getObject(6, Long.class), row.getString(7), row.getObject(8, Long.class),
                 row.getObject(9, Long.class), row.getString(10), row.getString(11), row.getString(12), row.getString(13),
                 row.getObject(14, Long.class), row.getBytes(15));
@@ -360,9 +445,16 @@ class AccountSecurity {
 
     private Intent require(Session session, UUID id, Stage... stages) {
         var intent = intent(session, id);
+        allowed(intent.operation);
         if (!List.of(stages).contains(intent.view(now()).stage))
             throw failure(HttpStatus.CONFLICT, "진행이 변경되었거나 만료되었습니다. 최신 상태를 확인해 주세요.");
         return intent;
+    }
+
+    private void allowed(Operation operation) {
+        if (operation != Operation.WITHDRAW) enabled();
+        else if (!lifecycleProperties.isWithdrawalEnabled())
+            throw failure(HttpStatus.FORBIDDEN, "현재 탈퇴 기능을 이용할 수 없습니다.");
     }
 
     private void enabled() {
@@ -402,7 +494,7 @@ class AccountSecurity {
                     UPDATE ACCOUNT_SECURITY_INTENT i LEFT JOIN AUTH_TOKEN_FAMILY f ON f.id=i.family_id AND f.member_no=i.member_no
                     SET i.status='EXPIRED',i.target_subject=NULL,i.state_hash=NULL,i.nonce=NULL,i.verifier=NULL,
                         i.proof_until_epoch=NULL,i.proof_provider=NULL,i.proof_connection=NULL,i.proof_password_stamp=NULL,
-                        i.oauth_provider=NULL,i.dispatched_epoch=NULL
+                        i.oauth_provider=NULL,i.dispatched_epoch=NULL,i.withdrawal_receipt_hash=NULL
                     WHERE i.id=? AND i.status NOT IN ('DONE','CANCELLED','EXPIRED')
                         AND (i.expires_epoch<=? OR i.proof_until_epoch<=? OR f.id IS NULL OR f.revoked OR f.expires_at_epoch<=?)
                     """, work.id, cutoff, cutoff, cutoff) == 1) {

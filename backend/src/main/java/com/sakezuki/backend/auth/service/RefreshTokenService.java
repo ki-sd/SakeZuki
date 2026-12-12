@@ -30,7 +30,7 @@ public class RefreshTokenService {
 
     public enum Revocation {
         SESSION_REVOKED, OTHER_SESSIONS_REVOKED, ALL_SESSIONS_REVOKED, PROVIDER_UNLINK,
-        MEMBER_SUSPENSION, REFRESH_REUSE_DETECTED
+        MEMBER_SUSPENSION, MEMBER_WITHDRAWAL, ADMIN_SESSION_REVOCATION, REFRESH_REUSE_DETECTED
     }
 
     public RefreshTokenMapper.Family currentFamily(String raw) {

@@ -17,6 +17,8 @@
 - 사용자는 A1 두 대의 2 OCPU / 12 GB 증설과 기존 A1 자동 생성 작업의 부팅 실행 중지를 확인했다. A1-2 유휴 기준선은 확보했다. 당월 전체 사용량·비용, A1-1 실측, 외부 백업 및 지속 부하 검증은 대기다. [OCI 사전점검](../operations/OCI_A1_PREFLIGHT.md)
 - OPS-02는 이미지 발행을 GitHub Actions ARM64로 옮기고 Jenkins를 CD 전용으로 전환한다. OCI Controller와 별도 전용 Agent 구축 및 GitHub 읽기 스모크는 운영자가 완료했다. GHCR 발행·Artifact 다운로드, 최초 운영 전환 및 Jenkins CD 활성화를 완료했다. 최초 운영 Pipeline은 활성 SHA의 중복 배포를 생략했다. 다음 호환 릴리스에서 실제 슬롯 전환을 확인한다. AUTH-NEXT-10 정책·설계를 재개하고 AUTH-NEXT-11 종합 QA 및 기능별 공개 활성화는 후속 승인에 따른다. [결정과 신뢰 경계](../adr/hybrid-cicd-native-arm64.md)
 
+AUTH-NEXT-10B는 [회원 상태·관리자 Backend와 V26 후보](AUTH-NEXT-10_MEMBER_LIFECYCLE.md)를 검토한다. 운영은 기존 V25 기준을 유지하며 10C 정리 정책과 별도 운영 이행이 남아 있다.
+
 ## 이전 검증과 운영 기록
 
 PR #2 인증·크레딧은 main에 병합됐다. PR #3은 선행 브랜치에 병합됐고, PR #4가 그 결과를 main에 반영했다. 아래 CI는 PR #4 head `70710bb5964f4e42ae56be02f22ff82a1377907b` 대상이다. main 병합 커밋과 SHA는 다르며 Git tree는 동일하다. backend 28 + MySQL 24, frontend 16, Chromium 9 및 Linux Docker HTTP/HTTPS 통과가 기록돼 있다. [PR #2](https://github.com/ki-sd/SakeZuki/pull/2) · [PR #3](https://github.com/ki-sd/SakeZuki/pull/3) · [PR #4](https://github.com/ki-sd/SakeZuki/pull/4) · [CI](https://github.com/ki-sd/SakeZuki/actions/runs/44987630641)

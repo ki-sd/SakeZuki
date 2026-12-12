@@ -31,7 +31,7 @@ public class IdentityService {
                 || !"https".equals(target.getScheme()) || target.getUserInfo() != null || target.getFragment() != null
                 || !target.getHost().equalsIgnoreCase(origin.getHost()) || port(target) != port(origin))
             throw new IllegalStateException("본인확인 이동 주소 설정이 올바르지 않습니다.");
-        mapper.challenge(new IdentityMapper.Challenge(id, member, challenge.reference(), Instant.now().plusSeconds(600).getEpochSecond(), false));
+        transactions.registerChallenge(new IdentityMapper.Challenge(id, member, challenge.reference(), Instant.now().plusSeconds(600).getEpochSecond(), false));
         return new Started(id, challenge.redirectUrl());
     }
     private int port(URI uri) { return uri.getPort() == -1 ? 443 : uri.getPort(); }
