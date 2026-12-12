@@ -5,7 +5,7 @@
 | 영역 | main 구현 |
 | --- | --- |
 | 백엔드·프런트엔드 | Java 21, Spring Boot, Spring Security, MyBatis와 Next.js App Router, React, TypeScript. 사케 검색·상세, 양방향 추천, 편집 추천 예시, 마이페이지와 제보·검수 화면 |
-| 데이터베이스 | MySQL 8.4. [Flyway 구현 V1–V25](../../backend/src/main/resources/db/migration). V19–V25는 가입 cohort, 회원 식별, 온보딩, 지급분, Turnstile, 계정 연결과 로그인 세션을 다룬다. |
+| 데이터베이스 | MySQL 8.4. [Flyway 구현 V1–V26](../../backend/src/main/resources/db/migration). V19–V25는 가입 cohort, 회원 식별, 온보딩, 지급분, Turnstile, 계정 연결과 로그인 세션을 다룬다. |
 | 회원·세션 | 기존 로그인과 Google·NAVER 신규 가입 게이트, 온보딩, 계정 연결·해제와 세션 조회·폐기 구현. 두 슬롯의 공유 인증 상태는 MySQL JDBC를 사용한다. [가입 게이트](AUTH-NEXT-02_SIGNUP_GATE.md) · [세션과 V25 전환](AUTH-NEXT-08_SESSION_MANAGEMENT.md) |
 | 크레딧·추천 | 새 추천 1크레딧, 멱등성·실패 복구, 기존 기록 30일 무료 열람. DB 후보를 Gemini가 재랭킹하며 공용 캐시를 사용한다. 선택형 음식→사케 개인화도 병합됐다. 공개 가입·신규 최초 지급·개인화의 코드 기본값은 비활성이다. [지급분](AUTH-NEXT-05_CREDIT_LIFECYCLE.md) · [개인화](AUTH-NEXT-09_PERSONALIZED_RECOMMENDATION.md) |
 | 이미지·제보 | 이미지 정규화·R2 저장·카탈로그 공개 제공, 제보 승인과 복구 도구 병합. V25 운영 전환과 DB 복원 리허설은 완료됐다. 실제 이미지 공개 전환 및 객체 복구는 별도다. [이미지 공개](IMG-04_PUBLIC_CATALOG_IMAGES.md) · [UGC 리허설](UGC-04B_OPERATIONAL_READINESS.md) |
@@ -17,7 +17,7 @@
 - 사용자는 A1 두 대의 2 OCPU / 12 GB 증설과 기존 A1 자동 생성 작업의 부팅 실행 중지를 확인했다. A1-2 유휴 기준선은 확보했다. 당월 전체 사용량·비용, A1-1 실측, 외부 백업 및 지속 부하 검증은 대기다. [OCI 사전점검](../operations/OCI_A1_PREFLIGHT.md)
 - OPS-02는 이미지 발행을 GitHub Actions ARM64로 옮기고 Jenkins를 CD 전용으로 전환한다. OCI Controller와 별도 전용 Agent 구축 및 GitHub 읽기 스모크는 운영자가 완료했다. GHCR 발행·Artifact 다운로드, 최초 운영 전환 및 Jenkins CD 활성화를 완료했다. 최초 운영 Pipeline은 활성 SHA의 중복 배포를 생략했다. 다음 호환 릴리스에서 실제 슬롯 전환을 확인한다. AUTH-NEXT-10 정책·설계를 재개하고 AUTH-NEXT-11 종합 QA 및 기능별 공개 활성화는 후속 승인에 따른다. [결정과 신뢰 경계](../adr/hybrid-cicd-native-arm64.md)
 
-AUTH-NEXT-10B는 [회원 상태·관리자 Backend와 V26 후보](AUTH-NEXT-10_MEMBER_LIFECYCLE.md)를 검토한다. 운영은 기존 V25 기준을 유지하며 10C 정리 정책과 별도 운영 이행이 남아 있다.
+AUTH-NEXT-10B는 PR #58로 main에 병합됐다. 운영은 기존 V25이며 [10C 탈퇴 정리·재가입과 V27](AUTH-NEXT-10_WITHDRAWAL_CLEANUP.md)은 별도 전환과 기능 활성화 승인이 필요하다.
 
 ## 이전 검증과 운영 기록
 

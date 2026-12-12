@@ -6,7 +6,7 @@
 
 1. [현재 상태](PROJECT_STATE.md)와 [작업 범위](WORKSTREAMS.md)에서 현재 원격 기준과 작업 충돌을 확인한다. AUTH-NEXT-09까지 병합됐다. 최신 구현과 A1-2 운영 스키마는 V25이며 최초 활성 릴리스는 OPS-03 Blue다.
 2. OPS-03의 GHCR 발행·Artifact 수신, 운영 DB 격리 복원, V18 → V25 적용, 최초 Blue 슬롯 전환 및 Jenkins CD 활성화가 완료됐다. 실제 후속 자동 전환과 호환 슬롯 롤백은 남아 있다. [운영 현황](../operations/OCI_CICD_RUNTIME.md) · [최초 전환 런북](../operations/OCI_FIRST_CUTOVER.md)
-3. AUTH-NEXT-10B 회원 상태·탈퇴 Backend의 [V26과 10C 경계](AUTH-NEXT-10_MEMBER_LIFECYCLE.md)를 확인한다. 탈퇴 운영 활성화는 정리 구현과 정책 승인 이후다. AUTH-NEXT-11은 10 이후 종합 QA와 공개 활성화 조건을 확인한다. AUTH-NEXT-10은 세션 폐기, 회원 프로필과 추천 이력의 보존 경계에서 이어간다. 탈퇴·재가입·보존 정책은 승인 후 확정한다. AUTH-NEXT-11은 공개 가입·최초 지급·계정 기능·개인화의 종합 QA와 승인 조건을 확인한다. [세션 관리](AUTH-NEXT-08_SESSION_MANAGEMENT.md) · [개인화와 과금](AUTH-NEXT-09_PERSONALIZED_RECOMMENDATION.md) · [기존 QA 기준](../qa/README.md)
+3. 10B는 PR #58로 병합됐다. 10C는 [탈퇴 정리와 최초 혜택](AUTH-NEXT-10_WITHDRAWAL_CLEANUP.md)을 구현한다. 이어서 10D UI, UGC-NEXT-01, RECOMMEND-NEXT-01, AUTH-NEXT-11 순서로 진행한다. 운영 활성화 전 보존·R2·복원 계약을 확인한다.
 4. [Cloud 설정](CLOUD_SETUP.md)에 따라 공유 도구를 재사용하고 전체 회귀 및 이미지 검증은 GitHub Actions에서 확인한다. UGC 운영 전환은 [격리 리허설](UGC-04B_OPERATIONAL_READINESS.md#최종-독립-qa와-병합)과 [복구 런북](../operations/UGC_BACKUP_RECOVERY_RUNBOOK.md)을 참조한다.
 
 ## 중단 시 체크포인트

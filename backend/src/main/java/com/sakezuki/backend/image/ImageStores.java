@@ -8,4 +8,8 @@ public interface ImageStores {
     enum Area { STAGING, DELIVERY, PRIVATE_DELIVERY }
 
     Optional<ImageStorage.Readable> storage(Area area);
+
+    default void erase(Area area, ImageStorage.ObjectKey key) throws java.io.IOException {
+        throw new java.io.IOException("Object erasure is not configured");
+    }
 }

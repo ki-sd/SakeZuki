@@ -40,6 +40,7 @@ class Fixture(Deployment):
         self.account_contracts = {}
         self.session_contracts = {}
         self.lifecycle_contracts = {}
+        self.cleanup_contracts = {}
         self.save()
         replace(self.routes, self.rendered(self.live))
 
@@ -62,6 +63,8 @@ class Fixture(Deployment):
             release["generation"], "auth-next-02:CLOSED:false:00000000-0000-0000-0000-000000000000")}
         if release["generation"] in self.lifecycle_contracts:
             ready["memberLifecycleContract"] = self.lifecycle_contracts[release["generation"]]
+        if release["generation"] in self.cleanup_contracts:
+            ready["memberCleanupContract"] = self.cleanup_contracts[release["generation"]]
         return json.dumps(ready)
 
     def https(self, path, local, marker=None):
@@ -163,6 +166,18 @@ class ReleaseTests(unittest.TestCase):
         self.d.lifecycle_contracts[1] = self.d.lifecycle_contracts[3] = self.d.lifecycle_contracts[2]
         self.deploy(3)
         self.d.lifecycle_contracts[1] = "auth-next-10b:v26:true:false"
+        with self.assertRaisesRegex(DeployError, "contracts differ"):
+            self.d.run("rollback")
+        self.d.active_matches(self.d.state["active"])
+
+    def test_cleanup_policy_and_key_versions_must_match(self):
+        baseline = "auth-next-10c:v27:true:true:withdrawal-v1:30:365:90:30:"
+        self.d.cleanup_contracts[2] = baseline + "v1.v1"
+        with self.assertRaisesRegex(DeployError, "contracts differ"):
+            self.deploy(2)
+        self.d.cleanup_contracts[1] = self.d.cleanup_contracts[3] = baseline + "v1.v1"
+        self.deploy(3)
+        self.d.cleanup_contracts[1] = baseline + "v2.v1.v2"
         with self.assertRaisesRegex(DeployError, "contracts differ"):
             self.d.run("rollback")
         self.d.active_matches(self.d.state["active"])

@@ -55,6 +55,7 @@ JOIN IMAGE_ASSET a ON a.id=j.asset_id AND a.source_type='SAKE_GUIDE'
 JOIN IMAGE_OBJECT o ON o.asset_id=a.id AND o.id=j.delivery_id
 LEFT JOIN SAKE_IMAGE si ON si.active_primary_sake=j.sake_no
 WHERE j.run_id=@run AND j.state='SUCCEEDED'
+  AND NOT a.erasure_sealed
   AND o.storage_area='DELIVERY' AND o.storage_state='VERIFIED'
   AND o.stored_sha256=a.transformed_sha256 AND o.stored_bytes=a.transformed_bytes
   AND o.object_version=a.transform_version

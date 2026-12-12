@@ -10,6 +10,7 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
@@ -138,6 +139,17 @@ public final class R2ImageStorage implements ImageStorage.Readable, AutoCloseabl
     @Override
     public void close() {
         client.close();
+    }
+
+    public void delete(ObjectKey key) throws IOException {
+        try {
+            client.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(key.value()).build());
+        } catch (S3Exception failure) {
+            if (failure.awsErrorDetails() != null && "NoSuchKey".equals(failure.awsErrorDetails().errorCode())) return;
+            throw new IOException("Object erasure failed");
+        } catch (SdkException failure) {
+            throw new IOException("Object erasure failed");
+        }
     }
 
     private static String requireBucket(String bucket) {

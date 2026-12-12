@@ -1,5 +1,8 @@
 package com.sakezuki.backend.auth.account;
 
+import com.sakezuki.backend.auth.withdrawal.InitialBenefit;
+import com.sakezuki.backend.auth.withdrawal.WithdrawalScrub;
+
 import com.sakezuki.backend.auth.mapper.RefreshTokenMapper;
 import com.sakezuki.backend.auth.service.RefreshTokenService;
 import com.sakezuki.backend.security.jwt.JwtTokenProvider;
@@ -66,6 +69,8 @@ class AccountSecurity {
     private final PlatformTransactionManager transactions;
     private final MemberLifecycleProperties lifecycleProperties;
     private final MemberLifecycle lifecycle;
+    private final InitialBenefit initialBenefit;
+    private final WithdrawalScrub withdrawalScrub;
 
     Session authenticate(Jwt jwt, String cookie) {
         var session = browser(cookie);
@@ -131,6 +136,7 @@ class AccountSecurity {
     @Transactional
     public WithdrawalStart beginWithdrawal(Session session, boolean google) {
         allowed(Operation.WITHDRAW);
+        withdrawalScrub.requireIntakeAvailable();
         var member = lock(session);
         if (!member.passwordAvailable() && !(google && config.googleReauthenticationEnabled()
                 && connections(session).stream().anyMatch(c -> c.provider == Provider.GOOGLE))) {
@@ -165,9 +171,9 @@ class AccountSecurity {
                 byte[].class, id.toString());
         if (receipt == null) throw new IllegalStateException("Withdrawal receipt missing");
         db.update("""
-                INSERT INTO MEMBER_WITHDRAWAL(member_no,confirmed_epoch,receipt_hash,receipt_expires_epoch)
-                VALUES (?,?,?,?)
-                """, session.member, time, receipt, intent.expires);
+                INSERT INTO MEMBER_WITHDRAWAL(member_no,confirmed_epoch,receipt_hash,receipt_expires_epoch,lifecycle_id)
+                SELECT no,?,?,?,lifecycle_id FROM MEMBER WHERE no=?
+                """, time, receipt, intent.expires, session.member);
         // 회원 잠금을 공유하는 발급·예약 경로는 커밋 이후 새 작업을 거부한다.
         db.update("UPDATE MEMBER SET status='WITHDRAWN' WHERE no=?", session.member);
         lifecycle.revoke(session.member, RefreshTokenService.Revocation.MEMBER_WITHDRAWAL, time);
@@ -177,6 +183,7 @@ class AccountSecurity {
                   AND status NOT IN ('DONE','CANCELLED','EXPIRED') ORDER BY id
                 """, String.class, session.member)) clear(UUID.fromString(pending), Stage.CANCELLED);
         audit(session, "WITHDRAW", null, "SUCCESS");
+        withdrawalScrub.onConfirmed(session.member, time);
     }
 
     boolean withdrawalAccepted(String receipt) {
@@ -344,6 +351,8 @@ class AccountSecurity {
             requireAlternative(session, member, connections.stream()
                     .filter(c -> c.provider == Provider.GOOGLE ? google : naver).toList(), target, intent.provider);
             currentRevoked = refresh.revokeByConnection(session.member, target, intent.provider.name(), session.family);
+            var removed = connections.stream().filter(c -> c.no == target).findFirst().orElseThrow();
+            initialBenefit.unlinking(session.member, removed.provider.name(), removed.subject);
             if (db.update("DELETE FROM SOCIAL_ACCOUNT WHERE no=? AND member_no=?", target, session.member) != 1)
                 throw new IllegalStateException("Locked social connection no longer exists");
         }
@@ -374,6 +383,7 @@ class AccountSecurity {
         } catch (DuplicateKeyException conflict) {
             throw conflict(session, intent);
         }
+        initialBenefit.linked(session.member, intent.provider.name(), intent.targetSubject);
     }
 
     private ResponseStatusException conflict(Session session, Intent intent) {
