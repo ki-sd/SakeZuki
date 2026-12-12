@@ -7,10 +7,10 @@
 | 작업 | 상태 | 다음 확인 |
 | --- | --- | --- |
 | OCI A1 사전점검·문서 정합화 | 저장소 검토 완료 · 운영 실측 차단 | [사전점검 근거](../operations/OCI_A1_PREFLIGHT.md). 관련 리전·비용·자동 생성·백업 상태를 운영자가 확인한다. |
-| OPS-02 하이브리드 CI/CD | 병합 · Jenkins Controller 및 전용 Agent 스모크 운영자 확인 | [증설 ADR](../adr/oci-a1-resource-scaling.md) · [Blue/Green 런북](../operations/JENKINS_BLUE_GREEN.md) |
-| OPS-03 최초 운영 전환 | V18 → V25 리허설 · 운영 전환 승인 대기 | [최초 전환 런북](../operations/OCI_FIRST_CUTOVER.md) |
-| AUTH-NEXT-10 회원 탈퇴·관리자 | CI/CD 구축 완료 대기 | 회원 상태·세션 폐기·데이터 정리 경계를 조율한다. 탈퇴·보존·재가입 정책은 승인 대기다. |
-| AUTH-NEXT-11 종합 QA | CI/CD 구축 완료 대기 | 종합 격리 QA 및 공개 활성화 검토. [단계별 완료 기준](AUTH-NEXT-01_DELIVERY.md) |
+| OPS-02 하이브리드 CI/CD | 운영 구성 완료 · 실제 발행·Artifact·제한 SSH 확인 | [증설 ADR](../adr/oci-a1-resource-scaling.md) · [Blue/Green 런북](../operations/JENKINS_BLUE_GREEN.md) |
+| OPS-03 최초 운영 전환 | V25·Blue 최초 전환 및 CD 활성화 완료 | [운영 결과](../operations/OCI_CICD_RUNTIME.md) · 후속 슬롯 전환 및 롤백 확인 |
+| AUTH-NEXT-10 회원 탈퇴·관리자 | 착수 가능 · 정책 승인 대기 | 회원 상태·세션 폐기·데이터 정리 경계를 조율한다. 탈퇴·보존·재가입 정책은 승인 대기다. |
+| AUTH-NEXT-11 종합 QA | AUTH-NEXT-10 이후 | 종합 격리 QA 및 공개 활성화 검토. [단계별 완료 기준](AUTH-NEXT-01_DELIVERY.md) |
 
 ## 구현을 병합한 작업과 기존 검증 기록
 

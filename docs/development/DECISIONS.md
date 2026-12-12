@@ -30,11 +30,13 @@ AUTH-NEXT-09는 음식→사케의 공용 생성 결과에서 동의한 취향�
 
 ## 운영 배포와 A1 증설
 
-PR #42에서 Jenkins·Nginx Blue/Green 구성을 채택했다. 인증 상태는 기존 MySQL의 Spring Session JDBC로 공유하며 실제 Jenkins 연결과 운영 전환은 별도 승인 대상이다. [구현과 전환 절차](../operations/JENKINS_BLUE_GREEN.md)
+PR #42에서 Jenkins·Nginx Blue/Green 구성을 채택했다. 인증 상태는 기존 MySQL의 Spring Session JDBC로 공유하며 2026-12-12 최초 운영 전환을 승인받아 적용했다. 스키마 변경과 기능별 운영 활성화는 별도 승인 대상이다. [구현과 전환 절차](../operations/JENKINS_BLUE_GREEN.md)
 
 [OCI Ampere A1 증설 ADR](../adr/oci-a1-resource-scaling.md)은 Oracle Support의 비용 정책 회신과 두 대의 순차 증설안을 기록한다. 사용자는 두 대의 증설을 확인했다. A1-2 실측과 당월 사용량·복구 등 미확인 항목을 [사전점검](../operations/OCI_A1_PREFLIGHT.md)에 기록했다.
 
 OPS-02는 EC2·QEMU 빌드 경로를 네이티브 GitHub ARM64 발행으로 대체하고 Jenkins를 CD로 한정한다. [하이브리드 CI/CD ADR](../adr/hybrid-cicd-native-arm64.md)
+
+OPS-03에서 마이그레이션 계정과 DML 전용 런타임 계정을 분리하고 런타임 DB TLS를 강제했다. 기존 VIEW DEFINER와 영속 볼륨을 유지한다. 운영 V25 전환 후 V18 앱을 단순 재기동하지 않으며, 다음 호환 릴리스부터 슬롯 롤백을 검증한다. [운영 결과](../operations/OCI_CICD_RUNTIME.md)
 
 ## 관리자 검수 화면의 세션과 읽기 응답
 

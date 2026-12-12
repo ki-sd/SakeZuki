@@ -1,6 +1,6 @@
 # OCI 최초 Blue/Green 전환
 
-운영자가 승인된 점검 시간대에 실행한다. 출발점은 레거시 Compose의 MySQL 8.4.13과 Flyway V18이다. Jenkins Controller·전용 Agent 연결과 GitHub 읽기 API는 운영자 검증을 마쳤다. GHCR 발행, 실제 Artifact 다운로드, V25 적용, Blue/Green 전환 및 자동 배포는 승인 후 확인한다. [운영 현황](OCI_CICD_RUNTIME.md)
+운영자가 승인된 점검 시간대에 실행한다. 출발점은 레거시 Compose의 MySQL 8.4.13과 Flyway V18이다. Jenkins Controller·전용 Agent 연결과 GitHub 읽기 API는 운영자 검증을 마쳤다. 이 문서는 최초 전환 절차를 보존한다. 2026-12-12 실제 전환과 자동 배포의 최초 중복 배포 방지 확인 결과는 [OPS-03 운영 기록](OCI_CICD_RUNTIME.md#ops-03-최초-운영-전환-결과-2026-12-12-kst)에 별도로 기록했다. 호환 슬롯 간 자동 전환과 롤백은 후속 릴리스에서 확인한다. [운영 현황](OCI_CICD_RUNTIME.md)
 
 ## 1. 대상과 복구 계획 확인
 
