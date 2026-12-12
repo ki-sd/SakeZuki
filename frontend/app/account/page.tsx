@@ -12,6 +12,8 @@ import { errorMessage } from "@/app/api/auth";
 import { getAccount, getHistory, getLedger, startVerification } from "@/app/api/account";
 
 import { getOnboarding, purposes, tastes } from "@/app/api/onboarding";
+import { getMemberFeatures, memberFeaturesKey } from "@/app/api/memberFeatures";
+import { readWithdrawalOAuth } from "@/components/account/withdrawalOAuth";
 
 const date = (epoch: number) => new Date(epoch * 1000).toLocaleString("ko-KR");
 const kinds: Record<string, string> = { GRANT: "최초 무료 지급", RESERVE: "추천 예약", COMMIT: "추천 완료", REFUND: "예약 복구", EXPIRE: "무료 크레딧 만료" };
@@ -20,6 +22,7 @@ export default function AccountPage() {
     const [page, setPage] = useState(0); const [ledgerPage, setLedgerPage] = useState(0);
     const [consent, setConsent] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
     const enabled = status === "authenticated";
+    const features = useQuery({ queryKey: memberFeaturesKey, queryFn: getMemberFeatures, enabled, retry: false });
     const restricted = !!member?.onboardingRequired;
     // 회원과 페이지를 모두 키에 넣어 계정 전환 때 다른 사람의 기록이 재사용되지 않게 한다.
     const account = useQuery({ queryKey: ["account", member?.memberNo], queryFn: getAccount, enabled, retry: false });
@@ -28,6 +31,11 @@ export default function AccountPage() {
     const profile = useQuery({ queryKey: ["onboarding", member?.memberNo], queryFn: getOnboarding,
         enabled: enabled && !!account.data && !account.data.demo, retry: false });
     useEffect(() => { if (status === "anonymous") router.replace("/login?returnTo=%2Faccount"); }, [status, router]);
+    useEffect(() => {
+        if (!member || window.location.hash !== "#login-security" || !readWithdrawalOAuth(member.memberNo)) return;
+        const failed = new URLSearchParams(window.location.search).get("security") === "oauth-error";
+        router.replace("/account/withdrawal" + (failed ? "?reauth-error=1" : ""));
+    }, [member, router]);
     async function verify() {
         if (!account.data || !consent || busy) return;
         setBusy(true); setError("");
@@ -77,7 +85,7 @@ export default function AccountPage() {
                             <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} />
                                 <span><a href={account.data.termsUrl} target="_blank" rel="noopener noreferrer" className="underline">이용약관</a> 및 <a href={account.data.privacyUrl} target="_blank" rel="noopener noreferrer" className="underline">개인정보 처리방침</a>에 동의합니다.</span></label>
                             <button className="ui-button" disabled={!consent || busy} onClick={verify}>본인확인 시작</button>
-                        </div> : <p className="mt-2 text-sm text-stone-600">가입 크레딧은 본인확인 없이 쓸 수 있습니다.</p>)}</>}
+                        </div> : !account.data.credits?.initialBenefitLimited && <p className="mt-2 text-sm text-stone-600">가입 크레딧은 본인확인 없이 쓸 수 있습니다.</p>)}</>}
                     </>)}
                 <div className="mt-6 flex flex-wrap gap-3">
                     {!restricted && <Link href="/account/submissions" className="ui-button-secondary">내 사케 제보</Link>}
@@ -88,6 +96,10 @@ export default function AccountPage() {
                 </div>
             </section>
             {member && account.data && !account.data.demo && <LoginSecurity key={member.memberNo} memberNo={member.memberNo} />}
+            {account.data && !account.data.demo && features.data?.withdrawal && <section className="ui-panel space-y-3 p-6 sm:p-8" aria-labelledby="account-management-title">
+                <h2 id="account-management-title" className="text-xl font-semibold">계정 관리</h2>
+                <Link href="/account/withdrawal" className="ui-button-secondary text-red-800">회원 탈퇴</Link>
+            </section>}
             {!restricted && <section className="ui-panel p-6 sm:p-8" aria-labelledby="history-title">
                 <h2 id="history-title" className="text-xl font-semibold">최근 추천 기록</h2><p className="mt-3 text-sm leading-7 text-stone-600">받은 추천은 {account.data?.historyDays ?? 30}일 동안 무료로 다시 볼 수 있습니다.</p>
                 {history.isError && <div role="alert" className="mt-4"><p>{errorMessage(history.error)}</p><button className="ui-button-secondary mt-3" onClick={() => history.refetch()}>기록 다시 불러오기</button></div>}

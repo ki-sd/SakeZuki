@@ -144,9 +144,9 @@ export default function VerificationStep({ memberNo, version }: { memberNo: numb
                 })}>새 보안 검증 시작</button>
             </div>}
         {view === "VERIFIED" && attempt && <div className="space-y-3">
-            <p role="status" className="break-keep">{policy.data.grantEnabled ? "보안 검증을 완료했습니다. 최초 크레딧을 받을 수 있습니다." : "보안 검증을 완료했습니다. 현재 최초 지급을 이용할 수 없습니다."}</p>
+            <p role="status" className="break-keep">{policy.data.grantEnabled ? "보안 검증을 완료했습니다. 최초 무료 크레딧은 지급 조건을 충족하면 받을 수 있습니다." : "보안 검증을 완료했습니다. 현재 최초 지급을 이용할 수 없습니다."}</p>
             {policy.data.grantEnabled && <button className="ui-button" disabled={disabled}
-                onClick={() => void run("최초 지급을 확인하고 있습니다.", async valid => {
+                onClick={() => void run("온보딩 완료 상태를 확인하고 있습니다.", async valid => {
                     if (await checkProgress(valid) || !valid()) return;
                     try {
                         await completeOnboarding(version, attempt.id);
@@ -155,7 +155,7 @@ export default function VerificationStep({ memberNo, version }: { memberNo: numb
                         throw failure;
                     }
                     if (valid() && !await checkProgress(valid)) throw new Error("Completion is pending");
-                })}>최초 크레딧 받기</button>}
+                })}>온보딩 완료</button>}
         </div>}
         {busy && <p role="status">{busy}</p>}
         {error && <p role="alert" className="break-keep text-sm text-red-700">{error}</p>}

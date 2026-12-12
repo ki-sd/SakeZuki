@@ -68,12 +68,16 @@ class AccountSecurityMySqlTests {
         var original = token(fixture);
         assertEquals(200, get("/api/user/me", original));
         var request = security.beginWithdrawal(fixture.session, false);
+        assertEquals(AccountSecurity.Stage.REAUTH_REQUIRED, security.withdrawalStatus(fixture.session, request.id()).stage());
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> security.withdrawalStatus(security.browser(second.rawToken()), request.id())).getStatusCode().value());
         var initialProof = security.credential(fixture.session);
         assertTrue(security.matches(initialProof, "isolated-password"));
         assertEquals(404, assertThrows(ResponseStatusException.class,
                 () -> security.password(security.browser(second.rawToken()), request.id(), initialProof, true))
                 .getStatusCode().value());
         security.password(fixture.session, request.id(), initialProof, true);
+        assertEquals(AccountSecurity.Stage.PROVED, security.withdrawalStatus(fixture.session, request.id()).stage());
         assertEquals(404, assertThrows(ResponseStatusException.class,
                 () -> security.confirm(fixture.session, request.id(), true, true, true)).getStatusCode().value());
         db.update("UPDATE ACCOUNT_SECURITY_INTENT SET proof_until_epoch=0 WHERE id=?", request.id().toString());

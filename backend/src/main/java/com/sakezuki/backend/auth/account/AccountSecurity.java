@@ -134,6 +134,18 @@ class AccountSecurity {
     }
 
     @Transactional
+    public View withdrawalStatus(Session session, UUID id) {
+        allowed(Operation.WITHDRAW);
+        withdrawalScrub.requireIntakeAvailable();
+        lock(session);
+        var intent = intent(session, id);
+        // OAuth 복귀 시 같은 회원과 세션의 탈퇴 intent만 조회한다.
+        if (intent.operation != Operation.WITHDRAW)
+            throw failure(HttpStatus.NOT_FOUND, "작업을 찾을 수 없습니다.");
+        return intent.view(now());
+    }
+
+    @Transactional
     public WithdrawalStart beginWithdrawal(Session session, boolean google) {
         allowed(Operation.WITHDRAW);
         withdrawalScrub.requireIntakeAvailable();
