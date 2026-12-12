@@ -1,6 +1,6 @@
 # 현재 프로젝트 상태
 
-2026-12-12 KST OPS-03 기준 원격 `main`은 `7450555e1a16f261efd9af99274b6417ff895809`다. [PR #55 병합 후 CI](https://github.com/ki-sd/SakeZuki/actions/runs/48923922137)가 통과했다. AUTH-NEXT-09가 [PR #53](https://github.com/ki-sd/SakeZuki/pull/53)으로 병합됐다. [병합 후 CI](https://github.com/ki-sd/SakeZuki/actions/runs/48787095209)와 [PR HEAD CI](https://github.com/ki-sd/SakeZuki/actions/runs/48737034440)가 통과했다. Antigravity 독립 QA 판정은 사용자 제공 기준 READY다.
+2026-12-12 KST OPS-03 최초 운영 기준선은 `9c0e4bfefe98a0808b50eef98dca5e4d1c1e39fa`([PR #56](https://github.com/ki-sd/SakeZuki/pull/56) 병합)다. [main CI 및 ARM64 발행](https://github.com/ki-sd/SakeZuki/actions/runs/48936041357/attempts/2)이 통과했다. AUTH-NEXT-09가 [PR #53](https://github.com/ki-sd/SakeZuki/pull/53)으로 병합됐다. [병합 후 CI](https://github.com/ki-sd/SakeZuki/actions/runs/48787095209)와 [PR HEAD CI](https://github.com/ki-sd/SakeZuki/actions/runs/48737034440)가 통과했다. Antigravity 독립 QA 판정은 사용자 제공 기준 READY다.
 
 | 영역 | main 구현 |
 | --- | --- |
@@ -8,14 +8,14 @@
 | 데이터베이스 | MySQL 8.4. [Flyway 구현 V1–V25](../../backend/src/main/resources/db/migration). V19–V25는 가입 cohort, 회원 식별, 온보딩, 지급분, Turnstile, 계정 연결과 로그인 세션을 다룬다. |
 | 회원·세션 | 기존 로그인과 Google·NAVER 신규 가입 게이트, 온보딩, 계정 연결·해제와 세션 조회·폐기 구현. 두 슬롯의 공유 인증 상태는 MySQL JDBC를 사용한다. [가입 게이트](AUTH-NEXT-02_SIGNUP_GATE.md) · [세션과 V25 전환](AUTH-NEXT-08_SESSION_MANAGEMENT.md) |
 | 크레딧·추천 | 새 추천 1크레딧, 멱등성·실패 복구, 기존 기록 30일 무료 열람. DB 후보를 Gemini가 재랭킹하며 공용 캐시를 사용한다. 선택형 음식→사케 개인화도 병합됐다. 공개 가입·신규 최초 지급·개인화의 코드 기본값은 비활성이다. [지급분](AUTH-NEXT-05_CREDIT_LIFECYCLE.md) · [개인화](AUTH-NEXT-09_PERSONALIZED_RECOMMENDATION.md) |
-| 이미지·제보 | 이미지 정규화·R2 저장·카탈로그 공개 제공, 제보 승인과 복구 도구 병합. 운영 전환·복구 리허설은 격리 완료. [이미지 공개](IMG-04_PUBLIC_CATALOG_IMAGES.md) · [UGC 리허설](UGC-04B_OPERATIONAL_READINESS.md) |
-| 배포 | Jenkins·Nginx Blue/Green 구현은 [PR #42](https://github.com/ki-sd/SakeZuki/pull/42)로 병합됐다. GitHub Actions의 격리 전환과 공유 인증 검증은 통과했다. [운영 런북](../operations/JENKINS_BLUE_GREEN.md) |
+| 이미지·제보 | 이미지 정규화·R2 저장·카탈로그 공개 제공, 제보 승인과 복구 도구 병합. V25 운영 전환과 DB 복원 리허설은 완료됐다. 실제 이미지 공개 전환 및 객체 복구는 별도다. [이미지 공개](IMG-04_PUBLIC_CATALOG_IMAGES.md) · [UGC 리허설](UGC-04B_OPERATIONAL_READINESS.md) |
+| 배포 | Jenkins·Nginx Blue/Green 구현은 [PR #42](https://github.com/ki-sd/SakeZuki/pull/42)로 병합됐다. GitHub Actions의 격리 전환과 공유 인증 검증을 통과했으며 OPS-03에서 실제 V25·Blue를 시드하고 Jenkins CD를 활성화했다. [운영 런북](../operations/JENKINS_BLUE_GREEN.md) |
 
 ## 운영 상태와 다음 단계
 
-- 운영자 확인 기준 A1-2는 레거시 Compose와 MySQL 8.4.13·Flyway V18이며, 기존 HTTPS와 readiness가 정상이다. 정확한 실행 이미지 SHA와 운영 백업 복원은 확인 대기다. [최신 운영 상태](../operations/OCI_CICD_RUNTIME.md)
-- 사용자는 A1 두 대의 2 OCPU / 12 GB 증설과 기존 A1 자동 생성 작업의 부팅 실행 중지를 확인했다. A1-2 유휴 기준선은 확보했다. 당월 전체 사용량·비용, A1-1 실측, 실제 운영 배포 및 복구 검증은 대기다. [OCI 사전점검](../operations/OCI_A1_PREFLIGHT.md)
-- OPS-02는 이미지 발행을 GitHub Actions ARM64로 옮기고 Jenkins를 CD 전용으로 전환한다. OCI Controller와 별도 전용 Agent 구축 및 GitHub 읽기 스모크는 운영자가 완료했다. GHCR 발행·Artifact 다운로드와 최초 운영 전환·자동 배포는 별도 승인 대기다. AUTH-NEXT-10·11은 최초 전환과 자동 배포 검증을 마칠 때까지 보류한다. [결정과 신뢰 경계](../adr/hybrid-cicd-native-arm64.md)
+- 운영자 확인 기준 A1-2는 MySQL 8.4.13·Flyway V25와 Blue 슬롯을 운영한다. 기존 DB 백업 복원, 정확한 이미지 revision, 공개 HTTPS 및 readiness 검증을 완료했다. [최신 운영 상태](../operations/OCI_CICD_RUNTIME.md)
+- 사용자는 A1 두 대의 2 OCPU / 12 GB 증설과 기존 A1 자동 생성 작업의 부팅 실행 중지를 확인했다. A1-2 유휴 기준선은 확보했다. 당월 전체 사용량·비용, A1-1 실측, 외부 백업 및 지속 부하 검증은 대기다. [OCI 사전점검](../operations/OCI_A1_PREFLIGHT.md)
+- OPS-02는 이미지 발행을 GitHub Actions ARM64로 옮기고 Jenkins를 CD 전용으로 전환한다. OCI Controller와 별도 전용 Agent 구축 및 GitHub 읽기 스모크는 운영자가 완료했다. GHCR 발행·Artifact 다운로드, 최초 운영 전환 및 Jenkins CD 활성화를 완료했다. 최초 운영 Pipeline은 활성 SHA의 중복 배포를 생략했다. 다음 호환 릴리스에서 실제 슬롯 전환을 확인한다. AUTH-NEXT-10 정책·설계를 재개하고 AUTH-NEXT-11 종합 QA 및 기능별 공개 활성화는 후속 승인에 따른다. [결정과 신뢰 경계](../adr/hybrid-cicd-native-arm64.md)
 
 ## 이전 검증과 운영 기록
 

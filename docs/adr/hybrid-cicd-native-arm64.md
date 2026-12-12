@@ -19,4 +19,4 @@ PR과 fork는 읽기 권한의 네이티브 ARM64 스모크를 실행한다. 운
 
 ## 배치 결과
 
-OPS-03에서 운영자는 별도 OCI E2.1.Micro Controller를 재구축하고, 기존 A1-Creater E2.1.Micro 호스트를 전용 Agent로 전환했다. Controller executor는 0, Agent는 1이다. A1-1에는 Jenkins를 설치하지 않았으며 애플리케이션은 A1-2에 둔다. 전용 Agent의 WebSocket, Pipeline과 읽기 전용 GitHub API를 운영자가 검증했다. 실제 발행 및 Artifact 수신, A1-2 최초 전환과 자동 배포는 승인 대기다. [운영 실측](../operations/OCI_CICD_RUNTIME.md) · [최초 전환](../operations/OCI_FIRST_CUTOVER.md)
+OPS-03에서 운영자는 별도 OCI E2.1.Micro Controller를 재구축하고, 기존 A1-Creater E2.1.Micro 호스트를 전용 Agent로 전환했다. Controller executor는 0, Agent는 1이다. A1-1에는 Jenkins를 설치하지 않았으며 애플리케이션은 A1-2에 둔다. 전용 Agent의 WebSocket, Pipeline과 읽기 전용 GitHub API를 운영자가 검증했다. 2026-12-12 실제 ARM64 발행과 Artifact 수신, A1-2 V25·Blue 최초 전환 및 Jenkins 자동 배포 활성화를 완료했다. 운영 Job은 이미 활성인 SHA를 정상적으로 건너뛰었다. 실제 후속 슬롯 전환과 호환 롤백은 미검증이다. [운영 실측](../operations/OCI_CICD_RUNTIME.md) · [최초 전환](../operations/OCI_FIRST_CUTOVER.md)

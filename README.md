@@ -61,6 +61,7 @@ SakeZuki는 사케를 검색하고 음식과 사케의 조합을 추천받는 �
   <img src="https://img.shields.io/badge/JUnit_Jupiter-25A162?style=flat-square&amp;logo=junit5&amp;logoColor=white" alt="JUnit Jupiter">
   <img src="https://img.shields.io/badge/Playwright_Chromium-2EAD33?style=flat-square" alt="Playwright Chromium">
   <img src="https://img.shields.io/badge/GitHub_Actions-2088FF?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="GitHub Actions">
+  <img src="https://img.shields.io/badge/Jenkins-D24939?style=flat-square&amp;logo=jenkins&amp;logoColor=white" alt="Jenkins">
 </p>
 
 ## 아키텍처
@@ -109,7 +110,7 @@ Google 로그인에는 OAuth2/OIDC를 사용합니다. Access Token은 브라우
 
 이미지 승인 Worker는 MySQL의 `SKIP LOCKED`로 작업을 가져와 임대(Lease)를 받습니다. 저장소 I/O는 DB 트랜잭션 밖에서 수행합니다. 작업자가 중단되면 임대 만료 뒤 다른 작업자가 이어받을 수 있고, 이전 작업자가 뒤늦게 돌아와도 세대 번호(Fencing)가 맞지 않으면 결과를 확정할 수 없습니다. 재시도할 때는 이미 저장한 객체를 확인해서 재사용합니다.
 
-스키마 변경은 Flyway로 관리합니다. 마이그레이션 계정과 애플리케이션 실행 계정을 나눠 각 역할에 필요한 권한만 부여하도록 구성했습니다. 운영 전환을 준비하면서 쓰기를 멈추고 별도 MySQL 환경에 백업을 복원하는 절차를 시험했습니다.
+스키마 변경은 Flyway로 관리합니다. 마이그레이션 계정과 애플리케이션 실행 계정을 나눠 각 역할에 필요한 권한만 부여하도록 구성했습니다. 실제 운영 DB를 별도 MySQL 환경에 복원해 V18에서 V25로 이행한 뒤, 쓰기를 멈추고 최종 백업을 확보해 운영 전환을 마쳤습니다.
 
 ## 데이터베이스 설계
 
@@ -164,7 +165,27 @@ MySQL은 호스트의 `127.0.0.1:3307`에 연결됩니다. Backend를 시작하�
 
 처음에는 AWS EC2의 Ubuntu 환경에 배포했고, 이후 OCI ARM64에 Docker Compose로 서비스를 띄워 내부 접속을 확인했습니다. Nginx가 화면과 API 요청을 받아 각각 Next.js와 Spring Boot로 전달하며, MySQL도 별도 컨테이너에서 실행합니다.
 
-배포 구성은 GitHub Actions에서 네이티브 ARM64 이미지를 검증·발행하고 Jenkins에서 OCI Blue/Green 배포를 조율합니다. 실제 Jenkins 연결과 운영 전환은 승인 대기입니다. 실제 본인확인 사업자와 결제(PG) 연동은 아직 남아 있습니다. OCI의 현재 운영 상태와 Jenkins·Blue/Green 적용 조건은 [프로젝트 상태](docs/development/PROJECT_STATE.md)와 [운영 런북](docs/operations/JENKINS_BLUE_GREEN.md)을 참고하세요.
+저사양 OCI 인스턴스에서 이미지 빌드까지 처리하지 않도록 GitHub Actions의 네이티브 ARM64 Runner에서 테스트·빌드·GHCR 발행을 수행하고, Jenkins는 배포만 조율하도록 분리했습니다. 전용 Agent는 성공한 main 실행의 릴리스 매니페스트, 이미지 digest, Git revision, Flyway tree를 확인한 뒤 제한 SSH로 OCI에 배포를 요청합니다.
+
+```mermaid
+flowchart LR
+    Main["GitHub main"] --> CI["GitHub Actions · ARM64"]
+    CI --> Registry["GHCR"]
+    CI --> Manifest["Release Artifact"]
+    Controller["Jenkins Controller"] --> Agent["전용 Deployment Agent"]
+    Manifest --> Agent
+    Agent -->|제한 SSH| Deploy["OCI A1-2 배포 엔진"]
+    Registry -->|digest Pull| Deploy
+    Deploy --> Proxy["Nginx"]
+    Proxy --> Blue["Blue · Backend / Frontend"]
+    Proxy -.-> Green["Green · 후속 슬롯"]
+    Blue --> DB["공용 MySQL · Spring Session JDBC"]
+    Green --> DB
+```
+
+2026년 12월 12일 실제 운영 DB 복원과 V25 마이그레이션, 최초 Blue 슬롯 기동, 공개 HTTPS 전환, Jenkins 자동 배포 활성화를 완료했습니다. 운영 Pipeline은 이미 활성인 릴리스를 정상적으로 건너뛰었습니다. 후속 슬롯 간 자동 전환과 롤백은 다음 호환 릴리스에서 확인할 예정입니다.
+
+실제 본인확인 사업자와 결제(PG) 연동은 아직 남아 있습니다. [CI/CD 운영 결과](docs/operations/OCI_CICD_RUNTIME.md) · [하이브리드 CI/CD 결정](docs/adr/hybrid-cicd-native-arm64.md) · [Blue/Green 운영 런북](docs/operations/JENKINS_BLUE_GREEN.md)
 
 ## Documentation
 

@@ -84,7 +84,7 @@ python3 deploy/blue-green/apply_shared_schema.py --verify-only --login-path "$RU
 - `sudo /opt/sakezuki-release/release.py status`로 디스크와 실제 Nginx를 대조한다. 강제 종료나 연결 중단 이후 `recover`는 인식 가능한 미완료 전환을 정리한다. `rollback`은 보존된 이전 로컬 digest를 기동하고 똑같은 readiness, HTTPS, drain 절차를 거친다. 롤백 후 같은 오래된 자동 배포 작업은 차단된다. 표식 불명, 롤백 실패 또는 drain 보류 시 두 슬롯을 유지한다. 확인은 Nginx 표식, `nginx -t`, 상태 JSON, 슬롯 컨테이너 상태를 조합해 수행한다.
 - Flyway는 슬롯 시작 시 적용 이력만 검증한다. 자동 전환은 마이그레이션 디렉터리 Git tree 변경을 전부 차단한다. 변경이 필요한 경우 먼저 추가와 이중 호환을 검토해 승인된 유지보수에서 expand 스키마를 적용한다. 양쪽 버전으로 호환성을 검증한 뒤 새 기준선을 운영자가 설정한다. 삭제 및 비호환 변경은 이전 슬롯이 필요 없는 별도 contract 작업으로 진행한다. 애플리케이션 롤백은 DB를 역마이그레이션하지 않는다.
 - Next의 `/_next/static/` 해시 파일은 전환 전 공용 정적 디렉터리에 추가한다. 같은 경로의 바이트가 다르면 새 슬롯 배포를 막는다. 이전 브라우저가 로드할 코드와 API 계약은 검증 대상이다. 지속적인 저장 공간 관리를 위해 승인된 유예 기간 후 활성 및 롤백 이미지 파일과 현재 접근 기록을 대조하고, 참조가 사라진 해시·이미지만 명시적으로 정리한다. 자동 전역 prune을 실행하지 않는다.
-- 전용 Agent·Credential 스모크는 운영자가 완료했다. 실제 Deploy Job과 발행 Artifact 수신, OCI 최초 전환, 배포 부하 실측 및 백업 복구는 운영 단계의 확인 항목이다. 단일 호스트, 공용 DB·Nginx 장애나 무한 연결은 슬롯 전환으로 해결되지 않는다.
+- 2026-12-12 운영자는 실제 발행 Artifact 수신, OCI 백업 복원·V25 최초 전환 및 Deploy Job의 활성 SHA 재배포 생략을 확인했다. [운영 결과](OCI_CICD_RUNTIME.md) 이후 호환 슬롯 간 자동 전환·롤백 및 지속 부하 실측은 남아 있다. 단일 호스트, 공용 DB·Nginx 장애나 무한 연결은 슬롯 전환으로 해결되지 않는다.
 
 ## 독립 QA
 
