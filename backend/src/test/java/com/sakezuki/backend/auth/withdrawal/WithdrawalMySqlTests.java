@@ -17,6 +17,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -42,7 +44,8 @@ import static org.junit.jupiter.api.Assertions.*;
         "turnstile.enabled=true", "turnstile.verification-enabled=true", "turnstile.grant-enabled=true",
         "turnstile.site-key=fixture-site", "turnstile.secret=fixture-secret", "turnstile.hostnames[0]=example.test",
         "member-cleanup.enabled=true", "member-cleanup.poll-ms=3600000", "member-cleanup.benefit-enabled=true",
-        "member-cleanup.current-key=fixturev1", "member-cleanup.keys.fixturev1=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
+        "member-cleanup.current-key=fixturev1", "member-cleanup.keys.fixturev1=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+        "member-cleanup.keys.fixturev2=CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC="
 })
 class WithdrawalMySqlTests {
     @DynamicPropertySource static void database(DynamicPropertyRegistry properties) {
@@ -110,7 +113,7 @@ class WithdrawalMySqlTests {
         assertEquals(0, summary.balance());
         assertEquals(summary, credits.completeOnboarding(rejoined, 5, attempt));
         assertTrue(benefit.ready());
-        db.update("UPDATE SOCIAL_INITIAL_BENEFIT SET expires_epoch=0 WHERE active_owner IS NULL AND expires_epoch IS NOT NULL");
+        db.update("UPDATE SOCIAL_INITIAL_BENEFIT SET expires_epoch=0 WHERE member_lifecycle_id=(SELECT lifecycle_id FROM MEMBER_WITHDRAWAL WHERE member_no=?)", member);
         benefit.expire(queue.now());
         assertEquals(0, count("SELECT COUNT(*) FROM SOCIAL_INITIAL_BENEFIT WHERE expires_epoch=0"));
     }
@@ -222,10 +225,101 @@ class WithdrawalMySqlTests {
         long newMember = member(subject);
         credits.grantInitial(newMember);
         assertTrue(credits.summary(newMember).initialBenefitLimited());
-        assertEquals(1, count("SELECT COUNT(*) FROM SOCIAL_INITIAL_BENEFIT WHERE active_owner=? AND expires_epoch IS NULL", member));
+        assertEquals(1, count("SELECT COUNT(*) FROM SOCIAL_INITIAL_BENEFIT WHERE member_lifecycle_id=? AND expires_epoch IS NULL", lifecycle(member)));
         var altered = new WithdrawalPolicy(false, true, "fixture", 365, 90, 30, 30, "fixturev1",
                 Map.of("fixturev1", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
         assertFalse(new InitialBenefit(db, altered, Clock.systemUTC()).ready());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aSharedNaverIdentityRetainsEachPaidMembersIndependentDeadline(boolean bWithdrawsFirst) {
+        String subject = UUID.randomUUID().toString();
+        long a = member(null);
+        long b = member(null);
+        long unpaid = member(null);
+        credits.grantInitial(a);
+        credits.grantInitial(b);
+        linkNaver(a, subject, benefit);
+        unlinkNaver(a, subject, benefit);
+        linkNaver(b, subject, benefit);
+        assertEquals(2, count("""
+                SELECT COUNT(*) FROM SOCIAL_INITIAL_BENEFIT
+                WHERE provider='NAVER' AND expires_epoch IS NULL AND member_lifecycle_id IN (?,?)
+                """, lifecycle(a), lifecycle(b)));
+
+        var rotated = new InitialBenefit(db, new WithdrawalPolicy(false, true, "fixture-rotation", 365, 90, 30, 30,
+                "fixturev2", Map.of("fixturev1", "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+                        "fixturev2", "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=")), Clock.systemUTC());
+        unlinkNaver(b, subject, rotated);
+        assertTrue(rotated.ready());
+        assertEquals(1, count("""
+                SELECT COUNT(*) FROM SOCIAL_INITIAL_BENEFIT
+                WHERE provider='NAVER' AND member_lifecycle_id=? AND key_version='fixturev2'
+                """, lifecycle(b)));
+        linkNaver(unpaid, subject, rotated);
+        assertEquals(0, count("SELECT COUNT(*) FROM SOCIAL_INITIAL_BENEFIT WHERE member_lifecycle_id=?", lifecycle(unpaid)));
+        assertFalse(checkClaim(unpaid, rotated));
+
+        long first = bWithdrawsFirst ? b : a;
+        long second = bWithdrawsFirst ? a : b;
+        String firstId = lifecycle(first);
+        String secondId = lifecycle(second);
+        long firstUntil = queue.now() + 120;
+        long secondUntil = firstUntil + 120;
+        finishWithdrawal(first, firstUntil);
+        assertEquals(0, count("SELECT COUNT(*) FROM MEMBER WHERE no=?", first));
+        assertEquals(0, count("SELECT COUNT(*) FROM SOCIAL_INITIAL_BENEFIT WHERE member_lifecycle_id=? AND NOT (expires_epoch <=> ?)", firstId, firstUntil));
+        assertTrue(count("SELECT COUNT(*) FROM SOCIAL_INITIAL_BENEFIT WHERE member_lifecycle_id=? AND expires_epoch IS NULL", secondId) > 0);
+        benefit.expire(firstUntil);
+        assertEquals(0, count("SELECT COUNT(*) FROM SOCIAL_INITIAL_BENEFIT WHERE member_lifecycle_id=?", firstId));
+        assertFalse(checkClaim(unpaid, rotated));
+
+        finishWithdrawal(second, secondUntil);
+        assertEquals(0, count("SELECT COUNT(*) FROM MEMBER WHERE no=?", second));
+        assertEquals(0, count("SELECT COUNT(*) FROM SOCIAL_INITIAL_BENEFIT WHERE member_lifecycle_id=? AND NOT (expires_epoch <=> ?)", secondId, secondUntil));
+        assertTrue(count("SELECT COUNT(*) FROM SOCIAL_INITIAL_BENEFIT WHERE member_lifecycle_id=? AND expires_epoch=?", secondId, secondUntil) > 0);
+        assertFalse(checkClaim(unpaid, rotated));
+        benefit.expire(secondUntil);
+        assertEquals(0, count("SELECT COUNT(*) FROM SOCIAL_INITIAL_BENEFIT WHERE member_lifecycle_id=?", secondId));
+        credits.grantInitial(unpaid);
+        assertTrue(credits.summary(unpaid).balance() > 0);
+    }
+
+    private String lifecycle(long member) {
+        return db.queryForObject("SELECT lifecycle_id FROM MEMBER WHERE no=?", String.class, member);
+    }
+
+    private boolean checkClaim(long member, InitialBenefit configured) {
+        return Boolean.TRUE.equals(new TransactionTemplate(manager).execute(status -> {
+            db.queryForObject("SELECT no FROM MEMBER WHERE no=? FOR UPDATE", Long.class, member);
+            boolean allowed = configured.claim(member, true);
+            status.setRollbackOnly();
+            return allowed;
+        }));
+    }
+
+    private void linkNaver(long member, String subject, InitialBenefit configured) {
+        new TransactionTemplate(manager).executeWithoutResult(status -> {
+            db.queryForObject("SELECT no FROM MEMBER WHERE no=? FOR UPDATE", Long.class, member);
+            db.update("INSERT INTO SOCIAL_ACCOUNT(member_no,provider,provider_user_id) VALUES (?,'NAVER',?)", member, subject);
+            configured.linked(member, "NAVER", subject);
+        });
+    }
+
+    private void unlinkNaver(long member, String subject, InitialBenefit configured) {
+        new TransactionTemplate(manager).executeWithoutResult(status -> {
+            db.queryForObject("SELECT no FROM MEMBER WHERE no=? FOR UPDATE", Long.class, member);
+            configured.unlinking(member, "NAVER", subject);
+            db.update("DELETE FROM SOCIAL_ACCOUNT WHERE member_no=? AND provider='NAVER'", member);
+        });
+    }
+
+    private void finishWithdrawal(long member, long until) {
+        markWithdrawn(member);
+        db.update("UPDATE MEMBER_WITHDRAWAL SET benefit_until=? WHERE member_no=?", until, member);
+        for (int i = 0; i < 4; i++) step(member);
+        assertEquals("DONE", state(member));
     }
 
     private WithdrawalQueue.Lease claimOnly(long member) {

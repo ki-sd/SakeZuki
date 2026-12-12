@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify a protected recovery export and emit SQL for an offline V27+ restore."""
+"""Verify a v2 recovery export and emit SQL for an offline restore on the revised V27 schema."""
 import argparse
 import hashlib
 import json
@@ -26,8 +26,8 @@ def data(raw):
     if not lines:
         raise ValueError("Missing recovery header")
     header = json.loads(lines[0])
-    if header.get("kind") != "header" or header.get("version") != 1:
-        raise ValueError("Invalid recovery header")
+    if header.get("kind") != "header" or header.get("version") != 2:
+        raise ValueError("Expected recovery format v2")
     return epoch(header.get("captured")), [json.loads(line) for line in lines[1:]]
 
 
@@ -45,8 +45,9 @@ CREATE TEMPORARY TABLE replay_withdrawal (
     policy VARCHAR(32), benefit_until BIGINT, evidence_until BIGINT, target BIGINT
 );
 CREATE TEMPORARY TABLE replay_benefit (
-    provider VARCHAR(8), key_version VARCHAR(24), digest BINARY(32), owner CHAR(64) CHARACTER SET ascii COLLATE ascii_bin,
-    until_epoch BIGINT, policy VARCHAR(32), PRIMARY KEY(provider,key_version,digest)
+    provider VARCHAR(8), key_version VARCHAR(24), digest BINARY(32),
+    lifecycle_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin,
+    until_epoch BIGINT, policy VARCHAR(32), PRIMARY KEY(provider,key_version,digest,lifecycle_id)
 );
 CREATE TEMPORARY TABLE replay_assertion (valid BOOLEAN NOT NULL CHECK(valid=TRUE));
 START TRANSACTION;
@@ -58,9 +59,9 @@ START TRANSACTION;
                       *(epoch(row[field], True) for field in ("benefit_until", "evidence_until", "target"))]
             lines.append(f"INSERT INTO replay_withdrawal VALUES ({','.join(values)});")
         elif row["kind"] == "benefit":
-            owner = "NULL" if row["owner"] is None else token(row["owner"], r"[a-fA-F0-9]{64}")
             values = [token(row["provider"], r"GOOGLE|NAVER"), token(row["key_version"], r"[a-z0-9]{1,24}"),
-                      "UNHEX(" + token(row["digest"], r"[a-fA-F0-9]{64}") + ")", owner,
+                      "UNHEX(" + token(row["digest"], r"[a-fA-F0-9]{64}") + ")",
+                      token(row["lifecycle"], r"[a-fA-F0-9]{64}"),
                       epoch(row["until"], True), token(row["policy"])]
             lines.append(f"INSERT INTO replay_benefit VALUES ({','.join(values)});")
         else:
@@ -82,17 +83,21 @@ INSERT INTO MEMBER_WITHDRAWAL(member_no,lifecycle_id,confirmed_epoch,receipt_exp
                               benefit_until,evidence_until,physical_delete_after_epoch)
 SELECT r.member_no,r.lifecycle_id,r.confirmed,r.confirmed,r.policy,r.benefit_until,r.evidence_until,r.target
 FROM replay_withdrawal r JOIN MEMBER m ON m.no=r.member_no AND m.lifecycle_id=r.lifecycle_id
-ON DUPLICATE KEY UPDATE cleanup_status='PENDING',stage='SCRUB',generation=MEMBER_WITHDRAWAL.generation+1,
+ON DUPLICATE KEY UPDATE benefit_until=COALESCE(r.benefit_until,MEMBER_WITHDRAWAL.benefit_until),
+    cleanup_status='PENDING',stage='SCRUB',generation=MEMBER_WITHDRAWAL.generation+1,
     lease_owner=NULL,lease_until=NULL,attempts=0,due_epoch=0,failure_code=NULL,completed_epoch=NULL;
 -- Replace the historic snapshot with the sealed current benefit state. Already expired rows stay expired.
 DELETE FROM SOCIAL_INITIAL_BENEFIT;
-INSERT INTO SOCIAL_INITIAL_BENEFIT(provider,key_version,digest,active_owner,expires_epoch,policy_version)
-SELECT b.provider,b.key_version,b.digest,IF(w.member_no IS NULL,m.no,NULL),
-       IF(m.no IS NOT NULL AND w.member_no IS NULL,NULL,COALESCE(b.until_epoch,w.benefit_until,{fallback})),b.policy
-FROM replay_benefit b LEFT JOIN MEMBER m ON m.lifecycle_id=b.owner
-LEFT JOIN replay_withdrawal w ON w.lifecycle_id=b.owner
-WHERE (m.no IS NOT NULL AND w.member_no IS NULL AND b.until_epoch IS NULL)
-    OR COALESCE(b.until_epoch,w.benefit_until,{fallback})>UNIX_TIMESTAMP();
+INSERT INTO SOCIAL_INITIAL_BENEFIT(provider,key_version,digest,member_lifecycle_id,expires_epoch,policy_version)
+SELECT provider,key_version,digest,lifecycle_id,expires_epoch,policy FROM (
+    SELECT b.provider,b.key_version,b.digest,b.lifecycle_id,b.policy,
+           CASE WHEN b.until_epoch IS NOT NULL THEN b.until_epoch
+                WHEN m.no IS NOT NULL AND w.member_no IS NULL THEN NULL
+                ELSE COALESCE(w.benefit_until,{fallback}) END AS expires_epoch
+    FROM replay_benefit b LEFT JOIN MEMBER m ON m.lifecycle_id=b.lifecycle_id
+    LEFT JOIN replay_withdrawal w ON w.lifecycle_id=b.lifecycle_id
+) restored
+WHERE expires_epoch IS NULL OR expires_epoch>UNIX_TIMESTAMP();
 COMMIT;
 SELECT w.cleanup_status,COUNT(*) FROM MEMBER_WITHDRAWAL w
 JOIN replay_withdrawal r ON r.lifecycle_id=w.lifecycle_id GROUP BY w.cleanup_status;

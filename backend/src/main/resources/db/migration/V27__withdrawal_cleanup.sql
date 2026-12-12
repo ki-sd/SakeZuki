@@ -40,13 +40,12 @@ CREATE TABLE SOCIAL_INITIAL_BENEFIT (
     provider VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     key_version VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     digest BINARY(32) NOT NULL,
-    active_owner BIGINT NULL,
+    member_lifecycle_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     expires_epoch BIGINT NULL,
     policy_version VARCHAR(32) NOT NULL,
-    PRIMARY KEY (provider,key_version,digest),
-    INDEX benefit_owner (active_owner),
-    INDEX benefit_expiry (expires_epoch),
-    CHECK ((active_owner IS NULL) = (expires_epoch IS NOT NULL))
+    PRIMARY KEY (provider,key_version,digest,member_lifecycle_id),
+    INDEX benefit_member (member_lifecycle_id),
+    INDEX benefit_expiry (expires_epoch)
 );
 
 CREATE TABLE MEMBER_WITHDRAWAL_EVIDENCE (

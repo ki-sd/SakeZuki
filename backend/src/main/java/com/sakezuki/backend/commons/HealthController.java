@@ -58,7 +58,7 @@ public class HealthController {
             database.queryForList("SELECT stage,generation,lease_owner FROM MEMBER_WITHDRAWAL LIMIT 0");
             database.queryForList("SELECT id,erased FROM MEMBER_OBJECT_ERASURE LIMIT 0");
             database.queryForList("SELECT lifecycle_id,expires_epoch FROM MEMBER_WITHDRAWAL_EVIDENCE LIMIT 0");
-            database.queryForList("SELECT digest,key_version FROM SOCIAL_INITIAL_BENEFIT LIMIT 0");
+            database.queryForList("SELECT digest,key_version,member_lifecycle_id,expires_epoch FROM SOCIAL_INITIAL_BENEFIT LIMIT 0");
             database.queryForList("SELECT key_version,verifier FROM MEMBER_BENEFIT_KEY LIMIT 0");
             database.queryForList("SELECT erasure_sealed FROM IMAGE_ASSET LIMIT 0");
             if (lifecycle.isWithdrawalEnabled() && !cleanup.enabled())

@@ -168,25 +168,37 @@ def main(legacy_ref):
                                           policy_version,benefit_until)
             SELECT no,lifecycle_id,UNIX_TIMESTAMP()-60,UNIX_TIMESTAMP()-30,'fixture-v1',UNIX_TIMESTAMP()+3600
             FROM MEMBER WHERE no=99001;
-            INSERT INTO SOCIAL_INITIAL_BENEFIT(provider,key_version,digest,expires_epoch,policy_version)
-            VALUES ('GOOGLE','fixturev1',UNHEX(REPEAT('b',64)),UNIX_TIMESTAMP()+3600,'fixture-v1'),
-                   ('NAVER','fixturev1',UNHEX(REPEAT('c',64)),UNIX_TIMESTAMP()-60,'fixture-v1');
+            INSERT INTO SOCIAL_INITIAL_BENEFIT(provider,key_version,digest,member_lifecycle_id,expires_epoch,policy_version)
+            SELECT 'NAVER','fixturev1',UNHEX(REPEAT('b',64)),lifecycle_id,
+                   IF(no=99001,UNIX_TIMESTAMP()+1800,NULL),'fixture-v1'
+            FROM MEMBER WHERE no IN (99001,99002);
+            INSERT INTO SOCIAL_INITIAL_BENEFIT(provider,key_version,digest,member_lifecycle_id,expires_epoch,policy_version)
+            VALUES ('NAVER','fixturev1',UNHEX(REPEAT('b',64)),REPEAT('c',64),UNIX_TIMESTAMP()+2700,'fixture-v1'),
+                   ('NAVER','fixturev1',UNHEX(REPEAT('b',64)),REPEAT('d',64),UNIX_TIMESTAMP()-60,'fixture-v1');
             """)
-        expiration = query("SELECT expires_epoch FROM SOCIAL_INITIAL_BENEFIT WHERE provider='GOOGLE';")
+        benefit_rows = """
+            SELECT provider,key_version,HEX(digest),member_lifecycle_id,expires_epoch,policy_version
+            FROM SOCIAL_INITIAL_BENEFIT
+        """
+        benefit_order = " ORDER BY provider,key_version,digest,member_lifecycle_id;"
+        expected_benefits = query(benefit_rows + " WHERE expires_epoch IS NULL OR expires_epoch>UNIX_TIMESTAMP()" + benefit_order)
+        assert len(expected_benefits.splitlines()) == 3
         export = (ROOT / "scripts/export_withdrawal_recovery.sql").read_text()
         bundle = temp / "withdrawal.ndjson"
         exported = query(export) + "\n"
+        header = json.loads(exported.splitlines()[0])
+        assert header["version"] == 2
         bundle.write_text(exported)
         query("DELETE FROM MEMBER_WITHDRAWAL; DELETE FROM SOCIAL_INITIAL_BENEFIT;")
         replay = run("python3", str(ROOT / "scripts/replay_withdrawal_recovery.py"), str(bundle),
                      "--sha256", hashlib.sha256(bundle.read_bytes()).hexdigest(), "--active-fallback-days", "365",
-                     "--not-before-epoch", str(json.loads(exported.splitlines()[0])["captured"]),
+                     "--not-before-epoch", str(header["captured"]),
                      capture_output=True)
         assert query(replay) == "PENDING\t1"
         assert query(replay) == "PENDING\t1"
         assert query("SELECT status FROM MEMBER WHERE no IN (99001,99002) ORDER BY no;") == "WITHDRAWN\nACTIVE"
         assert query("SELECT revoked FROM AUTH_TOKEN_FAMILY WHERE member_no=99001;") == "1"
-        assert query("SELECT expires_epoch FROM SOCIAL_INITIAL_BENEFIT;") == expiration
+        assert query(benefit_rows + benefit_order) == expected_benefits
         print(f"PASS: MySQL {query('SELECT VERSION();')}, Flyway V18 → V25 → V26 → V27, data preserved, V27 readiness and offline withdrawal replay")
 
 

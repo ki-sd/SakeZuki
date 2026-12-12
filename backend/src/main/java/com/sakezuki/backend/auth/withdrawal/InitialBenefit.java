@@ -74,8 +74,8 @@ public class InitialBenefit {
             if (paid(member)) for (var identity : identities(member)) bind(member, identity);
         }
         db.update("""
-                UPDATE SOCIAL_INITIAL_BENEFIT SET active_owner=NULL,expires_epoch=?
-                WHERE active_owner=?
+                UPDATE SOCIAL_INITIAL_BENEFIT b JOIN MEMBER m ON m.lifecycle_id=b.member_lifecycle_id
+                SET b.expires_epoch=? WHERE m.no=? AND b.expires_epoch IS NULL
                 """, benefitUntil, member);
     }
 
@@ -123,17 +123,19 @@ public class InitialBenefit {
     private boolean exists(Identity id, String version) {
         return !db.queryForList("""
                 SELECT 1 FROM SOCIAL_INITIAL_BENEFIT WHERE provider=? AND key_version=? AND digest=?
-                    AND (expires_epoch IS NULL OR expires_epoch>?) FOR UPDATE
+                    AND (expires_epoch IS NULL OR expires_epoch>?) LIMIT 1 FOR UPDATE
                 """, Integer.class, id.provider, version, digest(id, version), clock.instant().getEpochSecond()).isEmpty();
     }
 
     private void bind(long member, Identity id) {
         String version = policy.currentKey();
         byte[] hash = digest(id, version);
+        // 같은 소셜 식별자라도 지급받은 회원별로 근거를 남긴다. 재처리로 확정된 만료를 되돌리지 않는다.
         db.update("""
-                INSERT INTO SOCIAL_INITIAL_BENEFIT(provider,key_version,digest,active_owner,policy_version) VALUES(?,?,?,?,?)
-                ON DUPLICATE KEY UPDATE active_owner=?,expires_epoch=NULL,policy_version=?
-                """, id.provider, version, hash, member, policy.version(), member, policy.version());
+                INSERT INTO SOCIAL_INITIAL_BENEFIT(provider,key_version,digest,member_lifecycle_id,policy_version)
+                SELECT ?,?,?,m.lifecycle_id,? FROM MEMBER m WHERE m.no=?
+                ON DUPLICATE KEY UPDATE expires_epoch=SOCIAL_INITIAL_BENEFIT.expires_epoch
+                """, id.provider, version, hash, policy.version(), member);
     }
 
     private byte[] digest(Identity id, String version) {
