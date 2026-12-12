@@ -1,7 +1,9 @@
 package com.sakezuki.backend.auth;
 
 import com.sakezuki.backend.identity.*;
+import com.sakezuki.backend.credit.CreditMapper;
 import com.sakezuki.backend.credit.CreditProperties;
+import com.sakezuki.backend.credit.CreditTransactions;
 import com.sakezuki.backend.recommend.service.GenerationGuard;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
@@ -18,15 +20,25 @@ class IdentityAndGenerationTests {
     }
     @Test void providerRedirectIsRestrictedToExactHttpsOrigin() {
         var provider=mock(IdentityProvider.class);when(provider.available()).thenReturn(true);
-        var mapper=mock(IdentityMapper.class);var tx=mock(IdentityTransactions.class);
-        var service=new IdentityService(provider,policy(),mapper,tx);
+        var mapper = mock(IdentityMapper.class);
+        var credits = mock(CreditMapper.class);
+        when(credits.lockMember(1L)).thenReturn("ACTIVE");
+        var policy = policy();
+        var service = new IdentityService(provider, policy, mapper,
+                new IdentityTransactions(mapper, credits, mock(CreditTransactions.class), policy));
         for(String url:new String[]{"https://evil.invalid/","http://identity.example.invalid/","https://identity.example.invalid.evil.invalid/","https://user@identity.example.invalid/"}) {
             when(provider.start(anyString())).thenReturn(new IdentityProvider.Challenge("reference",url));
             assertThrows(IllegalStateException.class,()->service.start(1L,"v1","v1"));
         }
         verify(mapper,never()).challenge(any());
+        clearInvocations(credits, mapper);
         when(provider.start(anyString())).thenReturn(new IdentityProvider.Challenge("reference","https://identity.example.invalid:443/start"));
-        assertNotNull(service.start(1L,"v1","v1").requestId());verify(mapper).challenge(any());
+        assertNotNull(service.start(1L,"v1","v1").requestId());
+        var writes = inOrder(credits, mapper);
+        writes.verify(credits).lockMember(1L);
+        writes.verify(mapper).consent(eq(1L), eq("v1"), eq("v1"), anyLong());
+        writes.verify(credits).lockMember(1L);
+        writes.verify(mapper).challenge(any());
     }
     @Test void identityCompletionUsesServerProviderResultAndRejectsOtherMemberChallenge() {
         var provider=mock(IdentityProvider.class);when(provider.available()).thenReturn(true);

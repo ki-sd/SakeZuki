@@ -56,7 +56,8 @@ class ImageApprovalService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public JobView request(long actor, UUID id, UUID key, Request request) {
-        access.lockCurrent(actor);
+        var owner = reviews.find(id, false).map(AdminReviewRepository.Head::owner).orElse(actor);
+        boolean ownerAvailable = access.lockApproval(actor, owner);
         String hash = ImageTransform.sha256(("image-approval-v1\n" + id + "\n" + json.writeValueAsString(request))
                 .getBytes(StandardCharsets.UTF_8));
         var replay = jobs.byKey(actor,key);
@@ -64,6 +65,7 @@ class ImageApprovalService {
             if (!hash.equals(replay.get().hash())) throw SubmissionErrors.conflict();
             return view(replay.get(),actor);
         }
+        if (!ownerAvailable) throw SubmissionErrors.conflict();
         if (!enabled) throw SubmissionErrors.error(503,"이미지 승인 작업이 비활성화되어 있습니다.");
         if (approval.approval(actor,key).isPresent()) throw SubmissionErrors.conflict();
         if (request.expectedVersion()==null || request.expectedVersion()<0) throw SubmissionInput.invalid("expectedVersion");
@@ -128,8 +130,10 @@ class ImageApprovalService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void complete(ImageApprovalJobs.Job job, ImageAssetService.ObjectVersion delivery) {
-        access.lockCurrent(job.actor());
-        var head = locked(UUID.fromString(job.submission()));
+        var id = UUID.fromString(job.submission());
+        var owner = reviews.find(id, false).map(AdminReviewRepository.Head::owner).orElseThrow(SubmissionErrors::missing);
+        if (!access.lockApproval(job.actor(), owner)) throw SubmissionErrors.conflict();
+        var head = locked(id);
         jobs.fence(job);
         verifyHead(head,job.expectedVersion(),job.revision());
         var data = requireAttachment(head,job.asset());

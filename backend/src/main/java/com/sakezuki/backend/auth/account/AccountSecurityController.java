@@ -38,6 +38,32 @@ class AccountSecurityController {
                 oauth.available(AccountSecurity.Provider.NAVER)));
     }
 
+    record WithdrawalReceipt(String receipt) {
+        @Override public String toString() { return "WithdrawalReceipt[redacted]"; }
+    }
+    record WithdrawalStatus(boolean accepted) {}
+
+    @PostMapping("/withdrawal")
+    ResponseEntity<?> beginWithdrawal(@AuthenticationPrincipal Jwt jwt, HttpServletRequest request) {
+        var session = caller(jwt, request, AccountSecurityRate.Operation.CREATE);
+        return body(account.beginWithdrawal(session, oauth.available(AccountSecurity.Provider.GOOGLE)));
+    }
+
+    @PostMapping("/withdrawal/{id}/confirm")
+    ResponseEntity<?> confirmWithdrawal(@AuthenticationPrincipal Jwt jwt, HttpServletRequest request,
+                                        @PathVariable UUID id, @RequestBody Confirmation confirmation) {
+        var session = caller(jwt, request, AccountSecurityRate.Operation.CHANGE);
+        account.confirmWithdrawal(session, id, confirmation.consent, oauth.available(AccountSecurity.Provider.GOOGLE));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, AuthCookies.clear(properties, request).toString())
+                .body(new WithdrawalStatus(true));
+    }
+
+    @PostMapping("/withdrawal/receipt")
+    ResponseEntity<?> receipt(@RequestBody WithdrawalReceipt input) {
+        return body(new WithdrawalStatus(account.withdrawalAccepted(input.receipt)));
+    }
+
     @PostMapping("/intents")
     ResponseEntity<?> create(@AuthenticationPrincipal Jwt jwt, HttpServletRequest request, @RequestBody Begin begin) {
         var session = caller(jwt, request, AccountSecurityRate.Operation.CREATE);

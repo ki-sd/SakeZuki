@@ -13,12 +13,18 @@ public final class OpsCutoverFlywayProbe {
         String user = System.getenv("CUTOVER_DB_USER");
         var settings = Flyway.configure().dataSource(url, user, System.getenv("CUTOVER_DB_PASSWORD"));
         if (args[0].equals("bootstrap-v18")) settings.locations("filesystem:" + args[1]).target("18");
+        if (args[0].equals("migrate")) settings.target("25");
+        if (args[0].equals("upgrade-v26")) settings.target("26");
 
         var flyway = settings.load();
         switch (args[0]) {
-            case "bootstrap-v18", "migrate" -> {
+            case "bootstrap-v18", "migrate", "upgrade-v26" -> {
                 if (!"cutover_migrator".equals(user)) throw new IllegalArgumentException("Migrator required");
-                int expected = args[0].equals("bootstrap-v18") ? 18 : 7;
+                int expected = switch (args[0]) {
+                    case "bootstrap-v18" -> 18;
+                    case "migrate" -> 7;
+                    default -> 1;
+                };
                 if (flyway.migrate().migrationsExecuted != expected) {
                     throw new IllegalStateException("Unexpected migration count");
                 }
@@ -26,8 +32,8 @@ public final class OpsCutoverFlywayProbe {
             case "validate" -> {
                 if (!"cutover_runtime".equals(user)) throw new IllegalArgumentException("Runtime user required");
                 flyway.validate();
-                if (flyway.info().pending().length != 0 || !"25".equals(flyway.info().current().getVersion().getVersion())) {
-                    throw new IllegalStateException("Expected a fully applied V25");
+                if (flyway.info().pending().length != 0 || !"26".equals(flyway.info().current().getVersion().getVersion())) {
+                    throw new IllegalStateException("Expected a fully applied V26");
                 }
             }
             default -> throw new IllegalArgumentException("Unknown cutover phase");

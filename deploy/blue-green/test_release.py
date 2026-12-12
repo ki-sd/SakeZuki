@@ -39,6 +39,7 @@ class Fixture(Deployment):
         self.verification_contracts = {}
         self.account_contracts = {}
         self.session_contracts = {}
+        self.lifecycle_contracts = {}
         self.save()
         replace(self.routes, self.rendered(self.live))
 
@@ -47,7 +48,7 @@ class Fixture(Deployment):
             raise DeployError(self.stage_failure)
 
     def slot_probe(self, release, kind, port, path):
-        return json.dumps({"status": "UP", "oauthProviderContract": self.oauth_contracts.get(release["generation"], "auth-next-03:off"),
+        ready = {"status": "UP", "oauthProviderContract": self.oauth_contracts.get(release["generation"], "auth-next-03:off"),
                            "creditContract": self.credit_contracts.get(release["generation"], "auth-next-05:v22:Asia/Seoul:10:1209600:3:10"),
                            "accountSecurityContract": self.account_contracts.get(release["generation"],
                                "auth-next-07:v24:false:false:false"),
@@ -58,7 +59,10 @@ class Fixture(Deployment):
                            "onboardingContract": self.onboarding_contracts.get(release["generation"], "auth-next-04:v21:" + "0" * 64),
                            "memberIdentityContract": self.identity_contracts.get(release["generation"], "auth-next-03a:v20"),
                            "signupPolicy": self.policies.get(
-            release["generation"], "auth-next-02:CLOSED:false:00000000-0000-0000-0000-000000000000")})
+            release["generation"], "auth-next-02:CLOSED:false:00000000-0000-0000-0000-000000000000")}
+        if release["generation"] in self.lifecycle_contracts:
+            ready["memberLifecycleContract"] = self.lifecycle_contracts[release["generation"]]
+        return json.dumps(ready)
 
     def https(self, path, local, marker=None):
         value = self.marker(self.live)
@@ -150,6 +154,18 @@ class ReleaseTests(unittest.TestCase):
         self.d.oauth_contracts[1] = None
         with self.assertRaisesRegex(DeployError, "contract is incompatible"):
             self.d.run("rollback")
+
+    def test_lifecycle_schema_and_flags_must_match_for_switch_and_rollback(self):
+        self.d.lifecycle_contracts[2] = "auth-next-10b:v26:false:false"
+        with self.assertRaisesRegex(DeployError, "contracts differ"):
+            self.deploy(2)
+        self.assertEqual(1, self.d.state["active"]["generation"])
+        self.d.lifecycle_contracts[1] = self.d.lifecycle_contracts[3] = self.d.lifecycle_contracts[2]
+        self.deploy(3)
+        self.d.lifecycle_contracts[1] = "auth-next-10b:v26:true:false"
+        with self.assertRaisesRegex(DeployError, "contracts differ"):
+            self.d.run("rollback")
+        self.d.active_matches(self.d.state["active"])
 
     def test_old_member_identity_contract_blocks_switch_and_rollback(self):
         self.d.identity_contracts[1] = None

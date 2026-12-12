@@ -22,6 +22,13 @@ public class IdentityTransactions {
     private final IdentityProperties properties;
 
     @Transactional
+    public void registerChallenge(IdentityMapper.Challenge challenge) {
+        // 외부 사업자 응답 뒤 회원 상태를 다시 잠그고 확인한다.
+        active(challenge.memberNo());
+        identities.challenge(challenge);
+    }
+
+    @Transactional
     public void consent(Long member, String terms, String privacy) {
         active(member);
         if (properties.getTermsVersion().isBlank() || properties.getPrivacyVersion().isBlank()

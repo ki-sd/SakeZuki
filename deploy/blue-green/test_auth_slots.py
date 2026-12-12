@@ -970,6 +970,11 @@ def main():
                 INSERT INTO AUTH_REFRESH_TOKEN(token_hash,family_id)
                 VALUES (REPEAT('a',64),'00000000-0000-0000-0000-000000000025');
                 """)
+            before_lifecycle = start_backend(jar, slots[0], {**env, "SPRING_FLYWAY_TARGET": "25"},
+                                             temp / "bootstrap-v25.log", shared=False)
+            cleanup.callback(stop, before_lifecycle)
+            until_ready(slots[0], before_lifecycle, expected=503)
+            stop(before_lifecycle)
             bootstrap = start_backend(jar, slots[0], env, temp / "bootstrap.log", shared=False)
             cleanup.callback(stop, bootstrap)
             until_ready(slots[0], bootstrap)
@@ -984,7 +989,7 @@ def main():
                 """, capture_output=True).strip() == "1"
             assert run(*mysql, input="SELECT CONCAT(source,':',remaining,':',daily_limited) FROM CREDIT_GRANT WHERE member_no=98001;",
                        capture_output=True).strip() == "LEGACY:10:0"
-            print("PASS: V20 through V24 readiness rejected; V25 preserves credentials, links, legacy credit, sessions and history")
+            print("PASS: V20 through V25 readiness rejected; V26 preserves credentials, links, legacy credit, sessions and history")
             check_or_apply(mysql)
             check_or_apply(mysql)
             processes = []

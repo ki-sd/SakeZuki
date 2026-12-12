@@ -11,6 +11,7 @@ import java.util.Map;
 @RestController @RequiredArgsConstructor
 public class HealthController {
     private final JdbcTemplate database;
+    private final com.sakezuki.backend.auth.account.MemberLifecycleProperties lifecycle;
     private final com.sakezuki.backend.auth.account.AccountSecurityProperties accountSecurity;
     private final com.sakezuki.backend.onboarding.TurnstileProperties turnstile;
     private final com.sakezuki.backend.credit.CreditProperties credits;
@@ -48,6 +49,12 @@ public class HealthController {
             database.queryForList("SELECT member_no,operation,hits FROM ACCOUNT_SECURITY_RATE LIMIT 0");
             database.queryForList("SELECT login_method,login_connection_no,created_at_epoch,last_refresh_at_epoch,browser,operating_system,revoked_at_epoch,revoke_reason FROM AUTH_TOKEN_FAMILY LIMIT 0");
             database.queryForList("SELECT session_id FROM ACCOUNT_SECURITY_AUDIT LIMIT 0");
+            database.queryForList("SELECT withdrawal_receipt_hash FROM ACCOUNT_SECURITY_INTENT LIMIT 0");
+            database.queryForList("SELECT confirmed_epoch,cleanup_status,physical_delete_after_epoch FROM MEMBER_WITHDRAWAL LIMIT 0");
+            database.queryForList("SELECT revoked_count FROM MEMBER_ADMIN_AUDIT LIMIT 0");
+            if (!Integer.valueOf(1).equals(database.queryForObject(
+                    "SELECT id FROM MEMBER_LIFECYCLE_GUARD WHERE id=1", Integer.class)))
+                throw new IllegalStateException("Member lifecycle guard missing");
             String creditContract = "auth-next-05:v22:" + com.sakezuki.backend.credit.CreditTransactions.SERVICE_ZONE
                     + ":" + credits.getOnboardingGrant() + ":" + credits.getOnboardingValidity().getSeconds()
                     + ":" + credits.getOnboardingDailyLimit() + ":" + credits.getInitialGrant();
@@ -56,7 +63,8 @@ public class HealthController {
                     "memberIdentityContract", "auth-next-03a:v20",
                     "onboardingContract", "auth-next-04:v21:" + examples.contract(), "creditContract", creditContract,
                     "verificationContract", turnstile.contract(), "accountSecurityContract", accountSecurity.contract(),
-                    "sessionManagementContract", "auth-next-08:v25:family-required"));
+                    "sessionManagementContract", "auth-next-08:v25:family-required",
+                    "memberLifecycleContract", "auth-next-10b:v26:" + lifecycle.isWithdrawalEnabled() + ":" + lifecycle.isAdminEnabled()));
         } catch (RuntimeException error) {
             return ResponseEntity.status(503).header("Cache-Control", "no-store").body(Map.of("status", "DOWN"));
         }
