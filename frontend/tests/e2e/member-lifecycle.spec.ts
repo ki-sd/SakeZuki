@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { AdminMember } from "../../app/api/adminMembers";
+import type { LoginSession } from "../../app/api/loginSessions";
 
 const id = "8c206ddd-45f2-48e3-a4f8-b58489967418";
 const receipt = "x".repeat(43);
@@ -17,7 +18,10 @@ async function session(page: Page, options = { admin: false, enabled: true }) {
     await page.route("**/api/user/credits/ledger*", route => route.fulfill({ json: [] }));
     await page.route("**/api/user/recommendations*", route => route.fulfill({ json: [] }));
     await page.route("**/api/user/onboarding", route => route.fulfill({ json: { stage: "OPTIONAL", version: 0 } }));
-    await page.route("**/api/auth/sessions", route => route.fulfill({ json: { current: null, others: [] } }));
+    const now = Math.floor(Date.now() / 1000);
+    const current: LoginSession = { id, loginMethod: "PASSWORD", browser: "CHROME", operatingSystem: "LINUX",
+        createdAt: now, lastRefreshAt: now, expiresAt: now + 3600 };
+    await page.route("**/api/auth/sessions", route => route.fulfill({ json: { current, others: [] } }));
     return { refreshCount: () => refreshes };
 }
 
