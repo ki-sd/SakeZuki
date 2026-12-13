@@ -38,7 +38,6 @@ CREATE TABLE SUBMISSION_IMAGE_EDIT (
     submission_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     base_revision INT NOT NULL,
     actor_no BIGINT NULL,
-    request_key CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     fingerprint CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     source_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
     root_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -49,12 +48,26 @@ CREATE TABLE SUBMISSION_IMAGE_EDIT (
     generation BIGINT NOT NULL DEFAULT 1,
     lease_until DATETIME(6) NULL,
     created_at DATETIME(6) NOT NULL DEFAULT (UTC_TIMESTAMP(6)),
-    UNIQUE (submission_id, fingerprint),
-    UNIQUE (actor_no, request_key),
+    source_key CHAR(36) CHARACTER SET ascii COLLATE ascii_bin
+        GENERATED ALWAYS AS (COALESCE(source_id,'')) STORED,
+    UNIQUE (submission_id, source_key, fingerprint),
     UNIQUE (submission_id, id),
     INDEX (actor_no, created_at),
     FOREIGN KEY (submission_id, base_revision) REFERENCES SUBMISSION_REVISION(submission_id, revision_no),
     FOREIGN KEY (actor_no) REFERENCES MEMBER(no)
+) ENGINE=InnoDB;
+
+CREATE TABLE SUBMISSION_IMAGE_EDIT_REQUEST (
+    actor_no BIGINT NOT NULL,
+    request_key CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    submission_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    edit_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT (UTC_TIMESTAMP(6)),
+    PRIMARY KEY (actor_no, request_key),
+    INDEX (actor_no, created_at),
+    FOREIGN KEY (actor_no) REFERENCES MEMBER(no),
+    FOREIGN KEY (submission_id, edit_id) REFERENCES SUBMISSION_IMAGE_EDIT(submission_id, id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE SUBMISSION_IMAGE_SELECTION (
@@ -70,9 +83,11 @@ CREATE TABLE SUBMISSION_IMAGE_SELECTION (
 
 ALTER TABLE SUBMISSION_IMAGE_APPROVAL_JOB
     MODIFY attachment_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    ADD COLUMN material_policy_version VARCHAR(32) CHARACTER SET ascii NULL,
     ADD COLUMN selected_asset_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
     ADD CONSTRAINT fk_image_job_selection FOREIGN KEY (submission_id, revision_no, selected_asset_id)
         REFERENCES SUBMISSION_IMAGE_SELECTION(submission_id, revision_no, asset_id),
+    ADD CHECK (selected_asset_id IS NULL OR material_policy_version IS NOT NULL),
     ADD CHECK ((attachment_id IS NOT NULL AND selected_asset_id IS NULL AND attachment_id=asset_id)
         OR (attachment_id IS NULL AND selected_asset_id IS NOT NULL AND selected_asset_id=asset_id));
 

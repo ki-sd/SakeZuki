@@ -6,18 +6,38 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import time
 
 
-def statements(bundle, expected_sha256):
-    if hashlib.sha256(bundle).hexdigest() != expected_sha256:
+def unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return result
+
+
+def epoch(value, now):
+    if type(value) is not int or not 0 < value <= now:
+        raise ValueError("invalid recovery epoch")
+    return value
+
+
+def statements(bundle, expected_sha256, not_before_epoch):
+    if hashlib.sha256(bundle).hexdigest() != expected_sha256.lower():
         raise ValueError("bundle checksum mismatch")
-    records = [json.loads(line) for line in bundle.decode("utf-8").splitlines()]
-    if not records or records[0] != {"format": "sakezuki-ugc-image-stops", "version": 1}:
+    records = [json.loads(line, object_pairs_hook=unique_object) for line in bundle.decode("utf-8").splitlines()]
+    header = records[0] if records else None
+    if (not isinstance(header, dict) or set(header) != {"format", "version", "captured"}
+            or header["format"] != "sakezuki-ugc-image-stops"
+            or type(header["version"]) is not int or header["version"] != 2):
         raise ValueError("unsupported bundle format")
+    now = int(time.time())
+    if epoch(header["captured"], now) < epoch(not_before_epoch, now):
+        raise ValueError("recovery export predates the trusted watermark")
     keys = set()
     result = ["START TRANSACTION;"]
     for row in records[1:]:
-        if set(row) != {"asset", "sakeNo", "reason", "stoppedAt"}:
+        if not isinstance(row, dict) or set(row) != {"asset", "sakeNo", "reason", "stoppedAt"}:
             raise ValueError("invalid stop record")
         asset, sake, reason, stopped = (row[name] for name in ("asset", "sakeNo", "reason", "stoppedAt"))
         if not isinstance(asset, str) or not re.fullmatch(r"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", asset):
@@ -40,9 +60,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--sha256", required=True)
+    parser.add_argument("--not-before-epoch", required=True, type=int, help="capture floor from an independently trusted record")
     args = parser.parse_args()
     try:
-        print(statements(args.bundle.read_bytes(), args.sha256))
+        print(statements(args.bundle.read_bytes(), args.sha256, args.not_before_epoch))
     except (OSError, ValueError, TypeError) as failure:
         parser.exit(1, f"Invalid recovery export: {failure}\n")
 

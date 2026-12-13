@@ -30,6 +30,6 @@ public class ReviewImagePolicy {
     int validDays() { return validDays; }
     public String contract() { return "ugc-next-01b:v28:"+(enabled ? version+":"+validDays : "off"); }
     void require() {
-        if (!enabled) throw SubmissionErrors.error(503,"이미지 검수 확장 기능이 비활성화되어 있습니다.");
+        if (!enabled()) throw SubmissionErrors.error(503,"이미지 검수 확장 기능이 비활성화되어 있습니다.");
     }
 }

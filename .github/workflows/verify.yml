@@ -61,6 +61,7 @@ jobs:
         run: |
           export PYTHONDONTWRITEBYTECODE=1
           python3 scripts/test_auth_harness_cleanup.py
+          python3 scripts/test_ugc_image_stops.py
           python3 scripts/test_catalog_image_pilot_run.py
           python3 scripts/test_catalog_image_pilot_ui.py
           python3 scripts/test_catalog_image_operating.py

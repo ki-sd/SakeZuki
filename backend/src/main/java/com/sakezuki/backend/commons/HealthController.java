@@ -62,8 +62,9 @@ public class HealthController {
             database.queryForList("SELECT digest,key_version,member_lifecycle_id,expires_epoch FROM SOCIAL_INITIAL_BENEFIT LIMIT 0");
             database.queryForList("SELECT key_version,verifier FROM MEMBER_BENEFIT_KEY LIMIT 0");
             database.queryForList("SELECT erasure_sealed,ugc_root_asset_id FROM IMAGE_ASSET LIMIT 0");
-            database.queryForList("SELECT selected_asset_id FROM SUBMISSION_IMAGE_APPROVAL_JOB LIMIT 0");
+            database.queryForList("SELECT selected_asset_id,material_policy_version FROM SUBMISSION_IMAGE_APPROVAL_JOB LIMIT 0");
             database.queryForList("SELECT generation,lease_until FROM SUBMISSION_IMAGE_EDIT LIMIT 0");
+            database.queryForList("SELECT request_hash,edit_id FROM SUBMISSION_IMAGE_EDIT_REQUEST LIMIT 0");
             database.queryForList("SELECT asset_id FROM SUBMISSION_IMAGE_SELECTION LIMIT 0");
             database.queryForList("SELECT scope_flags,valid_until FROM SUBMISSION_MATERIAL_LICENSE LIMIT 0");
             database.queryForList("SELECT root_or_asset,sake_no FROM UGC_IMAGE_STOP LIMIT 0");

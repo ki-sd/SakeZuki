@@ -20,6 +20,19 @@ final class SubmissionErrors {
         return error(409, "제보 상태, 버전 또는 요청 키가 현재 요청과 일치하지 않습니다.");
     }
 
+    static final class LicenseRequired extends ResponseStatusException {
+        private final String code;
+
+        LicenseRequired(String material) {
+            super(HttpStatusCode.valueOf(409), material+"_LICENSE_REQUIRED: "
+                    + ("IMAGE".equals(material) ? "원천 이미지" : "제보 정보")
+                    + "의 유효한 이용허락을 제보자에게 요청해 주세요.");
+            code=material+"_LICENSE_REQUIRED";
+        }
+
+        String code() { return code; }
+    }
+
     static UUID uuid(String value, int status) {
         try {
             UUID parsed = UUID.fromString(value);

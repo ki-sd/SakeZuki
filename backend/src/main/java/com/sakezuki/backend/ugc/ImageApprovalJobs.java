@@ -29,7 +29,7 @@ class ImageApprovalJobs {
     }
 
     record Job(long id, String submission, int revision, long expectedVersion, long actor, String key, String hash,
-               String reason, UUID asset, boolean selected, long grant, ImageAssetService.ObjectVersion staging, Long delivery,
+               String reason, UUID asset, boolean selected, String materialPolicy, long grant, ImageAssetService.ObjectVersion staging, Long delivery,
                String state, long generation, int attempts, boolean validLease, String failure, LocalDateTime due,
                LocalDateTime lastAttempt, Long sake) {}
 
@@ -51,14 +51,14 @@ class ImageApprovalJobs {
     }
 
     void insert(AdminReviewRepository.Head head, long actor, UUID key, String hash, String reason, UUID asset, boolean selected,
-                long grant, ImageAssetService.ObjectVersion staging) {
+                String materialPolicy, long grant, ImageAssetService.ObjectVersion staging) {
         sql.sql("""
                 INSERT INTO SUBMISSION_IMAGE_APPROVAL_JOB
                    (submission_id,revision_no,expected_version,actor_no,request_key,request_hash,reason,
-                    attachment_id,selected_asset_id,asset_id,rights_event_id,staging_object_id,staging_attempt)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    attachment_id,selected_asset_id,material_policy_version,asset_id,rights_event_id,staging_object_id,staging_attempt)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """).params(head.id(),head.revision(),head.version(),actor,key.toString(),hash,reason,selected ? null : asset.toString(),
-                selected ? asset.toString() : null,asset.toString(),grant,staging.id(),staging.attempt()).update();
+                selected ? asset.toString() : null,materialPolicy,asset.toString(),grant,staging.id(),staging.attempt()).update();
     }
 
     boolean hasDueWork() {
@@ -138,7 +138,7 @@ class ImageApprovalJobs {
     private static Job row(ResultSet rs, int index) throws SQLException {
         return new Job(rs.getLong("id"),rs.getString("submission_id"),rs.getInt("revision_no"),rs.getLong("expected_version"),
                 rs.getLong("actor_no"),rs.getString("request_key"),rs.getString("request_hash"),rs.getString("reason"),
-                UUID.fromString(rs.getString("asset_id")),rs.getString("selected_asset_id")!=null,rs.getLong("rights_event_id"),
+                UUID.fromString(rs.getString("asset_id")),rs.getString("selected_asset_id")!=null,rs.getString("material_policy_version"),rs.getLong("rights_event_id"),
                 new ImageAssetService.ObjectVersion(rs.getLong("staging_object_id"),rs.getLong("staging_attempt")),
                 rs.getObject("delivery_object_id",Long.class),rs.getString("state"),rs.getLong("generation"),
                 rs.getInt("attempts"),rs.getBoolean("valid_lease"),rs.getString("failure_code"),

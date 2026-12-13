@@ -68,6 +68,7 @@ class WithdrawalAssets {
         db.update("""
                 DELETE e FROM SUBMISSION_IMAGE_EDIT e JOIN CATALOG_SUBMISSION s ON s.id=e.submission_id WHERE s.owner_no=?
                 """, member);
+        db.update("DELETE FROM SUBMISSION_IMAGE_EDIT_REQUEST WHERE actor_no=?", member);
         // 관리자 탈퇴는 다른 작성자의 제보와 승인된 공개 자료를 보존한다.
         db.update("UPDATE SUBMISSION_IMAGE_EDIT SET actor_no=NULL,reason='' WHERE actor_no=?", member);
         db.update("UPDATE UGC_IMAGE_STOP SET actor_no=NULL WHERE actor_no=?", member);

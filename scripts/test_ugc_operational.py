@@ -299,7 +299,7 @@ def snapshot(fixture,schema,version):
     if version >= 27:
         tables += ["MEMBER_BENEFIT_GUARD","SOCIAL_INITIAL_BENEFIT","MEMBER_WITHDRAWAL_EVIDENCE","MEMBER_OBJECT_ERASURE"]
     if version >= 28:
-        tables += ["SUBMISSION_IMAGE_EDIT","SUBMISSION_IMAGE_SELECTION","SUBMISSION_MATERIAL_LICENSE","UGC_IMAGE_STOP"]
+        tables += ["SUBMISSION_IMAGE_EDIT","SUBMISSION_IMAGE_EDIT_REQUEST","SUBMISSION_IMAGE_SELECTION","SUBMISSION_MATERIAL_LICENSE","UGC_IMAGE_STOP"]
     columns = {"CREDIT_LEDGER": "id,member_no,reference_id,kind,delta,balance_after,created_at_epoch"}
     return {table: hashlib.sha256(
                 fixture.sql(f"SELECT {columns.get(table, '*')} FROM `{table}` ORDER BY "

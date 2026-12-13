@@ -189,10 +189,14 @@ class WithdrawalMySqlTests {
                 VALUES (?,'ADMIN','fixture','image/png',10,8,8,REPEAT('a',64),'image/jpeg',10,800,1200,REPEAT('a',64),'image-v3',?)
                 """,output,root);
         db.update("""
-                INSERT INTO SUBMISSION_IMAGE_EDIT(id,submission_id,base_revision,actor_no,request_key,fingerprint,source_id,
+                INSERT INTO SUBMISSION_IMAGE_EDIT(id,submission_id,base_revision,actor_no,fingerprint,source_id,
                     root_id,input_hash,edit_spec,reason,ready)
-                VALUES (?,?,1,?,UUID(),REPEAT('a',64),?,?,REPEAT('a',64),JSON_OBJECT(),'fixture',TRUE)
+                VALUES (?,?,1,?,REPEAT('a',64),?,?,REPEAT('a',64),JSON_OBJECT(),'fixture',TRUE)
                 """,output,submission,editor,root,root);
+        for (long actor : new long[]{owner,editor}) db.update("""
+                INSERT INTO SUBMISSION_IMAGE_EDIT_REQUEST(actor_no,request_key,request_hash,submission_id,edit_id)
+                VALUES (?,UUID(),REPEAT('b',64),?,?)
+                """,actor,submission,output);
         db.update("INSERT INTO SUBMISSION_IMAGE_SELECTION VALUES (?,1,?)",submission,output);
         db.update("""
                 INSERT INTO SUBMISSION_MATERIAL_LICENSE (submission_id,revision_no,material,source_asset_id,policy_version,scope_flags)
@@ -216,9 +220,15 @@ class WithdrawalMySqlTests {
                     JOIN IMAGE_RIGHTS_EVENT r ON r.asset_id=o.asset_id WHERE s.name_ja=?
                     """,output,name);
         }
+        markWithdrawn(editor);
+        for (int i=0;i<8 && !"DONE".equals(state(editor));i++) step(editor);
+        assertEquals("DONE",state(editor));
+        assertEquals(1,count("SELECT COUNT(*) FROM SUBMISSION_IMAGE_EDIT_REQUEST WHERE edit_id=? AND actor_no=?",output,owner));
+        assertEquals(0,count("SELECT COUNT(*) FROM SUBMISSION_IMAGE_EDIT_REQUEST WHERE edit_id=? AND actor_no=?",output,editor));
         markWithdrawn(owner);
         for (int i=0;i<8 && !"DONE".equals(state(owner));i++) step(owner);
         assertEquals("DONE",state(owner));
+        assertEquals(0,count("SELECT COUNT(*) FROM SUBMISSION_IMAGE_EDIT_REQUEST WHERE edit_id=?",output));
         assertEquals(0,count("SELECT COUNT(*) FROM SUBMISSION_IMAGE_EDIT WHERE submission_id=?",submission));
         assertEquals(0,count("SELECT COUNT(*) FROM IMAGE_OBJECT WHERE asset_id=? AND storage_area='STAGING'",output));
         assertEquals(2,count("SELECT COUNT(*) FROM PUBLIC_SAKE_IMAGE WHERE asset_id=?",output));

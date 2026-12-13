@@ -204,6 +204,27 @@ def main(legacy_ref):
         assert query("SELECT status FROM MEMBER WHERE no IN (99001,99002) ORDER BY no;") == "WITHDRAWN\nACTIVE"
         assert query("SELECT revoked FROM AUTH_TOKEN_FAMILY WHERE member_no=99001;") == "1"
         assert query(benefit_rows + benefit_order) == expected_benefits
+        # 정지 원장 v2를 실제 MySQL에서 내보내고, 이전 스냅샷에 두 번 재적용한다.
+        query("""
+            INSERT INTO UGC_IMAGE_STOP(root_or_asset,sake_no,reason_code,stopped_at)
+            VALUES ('00000000-0000-0000-0000-000000000081',0,'RIGHTS','2025-01-01 00:00:00.000000');
+            """)
+        stops = temp / "ugc-stops.jsonl"
+        raw_stops = query((ROOT / "scripts/export_ugc_image_stops.sql").read_text()).encode()
+        stops.write_bytes(raw_stops)
+        capture = json.loads(raw_stops.splitlines()[0])
+        assert type(capture["captured"]) is int and abs(int(time.time()) - capture["captured"]) < 60
+        query("DELETE FROM UGC_IMAGE_STOP WHERE root_or_asset='00000000-0000-0000-0000-000000000081';")
+        query("""
+            INSERT INTO UGC_IMAGE_STOP(root_or_asset,sake_no,reason_code,stopped_at)
+            VALUES ('00000000-0000-0000-0000-000000000082',1,'REPORT','2025-01-01 00:00:00.000000');
+            """)
+        restore_stops = run("python3", str(ROOT / "scripts/replay_ugc_image_stops.py"), str(stops),
+                            "--sha256", hashlib.sha256(raw_stops).hexdigest(),
+                            "--not-before-epoch", str(capture["captured"] - 10), capture_output=True)
+        query(restore_stops)
+        query(restore_stops)
+        assert query("SELECT reason_code FROM UGC_IMAGE_STOP ORDER BY root_or_asset;") == "RIGHTS\nREPORT"
         print(f"PASS: MySQL {query('SELECT VERSION();')}, Flyway V18 → V25 → V26 → V27 → V28, data preserved, V28 readiness and offline withdrawal replay")
 
 

@@ -82,6 +82,8 @@ class ImageApprovalWorker {
             jobs.fail(job,failure.code(),false);
         } catch (IOException failure) {
             jobs.fail(job,"STORAGE_IO",true);
+        } catch (SubmissionErrors.LicenseRequired failure) {
+            jobs.fail(job,failure.code(),false);
         } catch (ResponseStatusException failure) {
             int code = failure.getStatusCode().value();
             jobs.fail(job,code==401 || code==403 ? "ADMIN_ACCESS_CHANGED" : "CATALOG_OR_SUBMISSION_CONFLICT",false);

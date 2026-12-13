@@ -81,6 +81,7 @@ class ReviewImages {
         catch (IllegalArgumentException invalid) { throw SubmissionInput.invalid("rotation"); }
         try (var permit=images.admit()) {
             var edit=tx.execute(status -> claim(actor,id,key,request,settings,mime,upload));
+            if (edit==null) throw SubmissionErrors.conflict();
             if (edit.ready()) return receipt(edit.id());
             try {
                 var input=edit.source()==null ? null : images.readSubmissionStaging(edit.source());
@@ -113,26 +114,33 @@ class ReviewImages {
     private ReviewImageState.Edit claim(long actor, UUID id, UUID key, EditRequest request, ImageTransform.Edit edit,
                                         String mime, byte[] upload) {
         var head=locked(actor,id,request.expectedVersion());
+        var previous=state.byKey(actor,key);
+        if (previous.isPresent() && !previous.get().submission().equals(head.id())) throw SubmissionErrors.conflict();
         UUID source=request.sourceAsset();
         UUID created=UUID.randomUUID();
         UUID root=source==null ? created : state.root(source);
         verifySource(head,source,root);
-        String hash=source==null ? ImageTransform.sha256(upload) : state.verifiedHash(source).orElseThrow(SubmissionErrors::conflict);
+        var input=source==null ? new ReviewImageState.VerifiedInput(mime,ImageTransform.sha256(upload))
+                : state.verifiedInput(source).orElseThrow(SubmissionErrors::conflict);
         String spec=json.writeValueAsString(edit);
-        String fingerprint=ImageTransform.sha256(("image-v3\n"+source+"\n"+mime+"\n"+hash+"\n"+spec)
+        String fingerprint=ImageTransform.sha256(("image-v3\n"+input.mime()+"\n"+input.hash()+"\n"+spec)
                 .getBytes(StandardCharsets.UTF_8));
-        var previous=state.byKey(actor,key);
-        if (previous.isPresent() && !state.byFingerprint(head.id(),fingerprint).map(ReviewImageState.Edit::id)
-                .filter(previous.get().id()::equals).isPresent()) throw SubmissionErrors.conflict();
-        var existing=state.byFingerprint(head.id(),fingerprint);
+        String requestHash=ImageTransform.sha256(("review-edit-v1\n"+head.id()+"\n"+head.version()+"\n"+source
+                +"\n"+fingerprint+"\n"+request.reason()).getBytes(StandardCharsets.UTF_8));
+        if (previous.isPresent() && !previous.get().hash().equals(requestHash)) throw SubmissionErrors.conflict();
+        var existing=previous.isPresent() ? state.byId(previous.get().editId())
+                : state.byFingerprint(head.id(),source,fingerprint);
         if (existing.isEmpty()) {
-            state.insert(created,head,actor,key,fingerprint,source,root,hash,spec,request.reason());
+            state.insert(created,head,actor,fingerprint,source,root,input.hash(),spec,request.reason());
+            state.bindRequest(actor,key,requestHash,head.id(),created);
             return state.byId(created).orElseThrow();
         }
         var saved=existing.get();
         verifySource(head,saved.source(),saved.root());
+        if (previous.isEmpty()) state.bindRequest(actor,key,requestHash,head.id(),saved.id());
         if (saved.ready()) return saved;
-        if (saved.leased()) throw SubmissionErrors.conflict();
+        // 다른 세대가 처리 중이어도 이 키의 연결은 커밋한 뒤 호출자에게 경합을 알린다.
+        if (saved.leased()) return null;
         state.reclaim(saved);
         return state.byId(saved.id()).orElseThrow();
     }
@@ -156,19 +164,36 @@ class ReviewImages {
         if (user) requireEditLicense(head,root);
     }
 
-    void requireEditLicense(AdminReviewRepository.Head head, UUID root) {
-        state.imageLicense(head.id(),head.revision(),root,policy.version()).orElseThrow(() ->
-                SubmissionErrors.error(409,"원천 이미지의 편집 및 공개 이용허락이 필요합니다."));
+    private void requireEditLicense(AdminReviewRepository.Head head, UUID root) {
+        requireImageLicense(head,root,policy.version(),true);
     }
 
     record ApprovedRights(Instant expiresAt, ReviewImageState.License license) {}
 
-    ApprovedRights validateApproval(AdminReviewRepository.Head head, UUID asset, Instant requestedUntil) {
-        var edit=state.byId(asset).filter(e -> e.submission().equals(head.id()) && e.ready()).orElseThrow(SubmissionErrors::conflict);
-        state.lockRoot(edit.root());
-        if (state.stopped(edit.root())) throw SubmissionErrors.conflict();
-        if (edit.source()==null || state.byId(edit.root()).filter(e -> e.source()==null && e.submission().equals(head.id())).isPresent()) return new ApprovedRights(requestedUntil,null);
-        var license=state.imageLicense(head.id(),head.revision(),edit.root(),policy.version()).orElseThrow(SubmissionErrors::conflict);
+    ApprovedRights validateApproval(AdminReviewRepository.Head head, UUID asset, boolean selected,
+                                    String materialPolicy, Instant requestedUntil) {
+        if (selected) {
+            var edit=state.byId(asset).filter(e -> e.submission().equals(head.id()) && e.ready())
+                    .orElseThrow(SubmissionErrors::conflict);
+            state.lockRoot(edit.root());
+            if (state.stopped(edit.root())) throw SubmissionErrors.conflict();
+            // 독립 교체 원천은 사용자 첨부의 동의를 상속하지 않는다.
+            if (edit.source()==null || state.byId(edit.root()).filter(e -> e.source()==null && e.submission().equals(head.id())).isPresent())
+                return new ApprovedRights(requestedUntil,null);
+            return boundGrant(requireImageLicense(head,edit.root(),materialPolicy,true),requestedUntil);
+        }
+        state.lockRoot(asset);
+        if (state.explicitlyStopped(asset)) throw SubmissionErrors.conflict();
+        return materialPolicy==null ? new ApprovedRights(requestedUntil,null)
+                : boundGrant(requireImageLicense(head,asset,materialPolicy,false),requestedUntil);
+    }
+
+    private ReviewImageState.License requireImageLicense(AdminReviewRepository.Head head, UUID root, String version, boolean edited) {
+        int scope=ReviewImageState.PUBLIC_SCOPE | (edited ? ReviewImageState.EDIT : 0);
+        return state.imageLicense(head,root,version,scope).orElseThrow(() -> new SubmissionErrors.LicenseRequired("IMAGE"));
+    }
+
+    private static ApprovedRights boundGrant(ReviewImageState.License license, Instant requestedUntil) {
         var expiry=license.expiresAt()==null ? null : license.expiresAt().toInstant(ZoneOffset.UTC);
         if (expiry==null) return new ApprovedRights(requestedUntil,license);
         if (requestedUntil!=null && requestedUntil.isAfter(expiry)) throw SubmissionInput.invalid("rights.validUntil");

@@ -92,18 +92,17 @@ class ImageApprovalService {
         jobs.requireInactive(head.id());
         var asset = request.attachmentId();
         boolean selected = imageState.selected(head.id(),head.revision()).isPresent();
-        ReviewImageState.License license=null;
         if (selected) {
             reviewPolicy.require();
             requireSelection(head,asset);
-            var checked=edits.validateApproval(head,asset,until);
-            until=checked.expiresAt();
-            license=checked.license();
         } else {
-            imageState.lockRoot(asset);
-            if (imageState.explicitlyStopped(asset)) throw SubmissionErrors.conflict();
             requireAttachment(head,asset);
         }
+        String materialPolicy=reviewPolicy.enabled() ? reviewPolicy.version() : null;
+        imageState.requireInformationLicense(head,materialPolicy);
+        var checked=edits.validateApproval(head,asset,selected,materialPolicy,until);
+        until=checked.expiresAt();
+        var license=checked.license();
         ImageAssetService.ObjectVersion staging;
         try {
             staging = publication.lockVerifiedSubmissionStaging(asset);
@@ -119,7 +118,7 @@ class ImageApprovalService {
             sql.sql("UPDATE IMAGE_RIGHTS_EVENT SET ugc_policy_version=?,ugc_scope_flags=? WHERE id=?")
                     .params(license.policy(),license.scope(),grant).update();
         }
-        jobs.insert(head,actor,key,hash,request.reason(),asset,selected,grant,staging);
+        jobs.insert(head,actor,key,hash,request.reason(),asset,selected,materialPolicy,grant,staging);
         return view(jobs.byKey(actor,key).orElseThrow(),actor);
     }
 
@@ -161,18 +160,16 @@ class ImageApprovalService {
         jobs.fence(job);
         verifyHead(head,job.expectedVersion(),job.revision());
         catalog.lockWrites();
-        SubmissionInput data;
-        if (job.selected()) {
-            data=requireSelection(head,job.asset());
-            edits.validateApproval(head,job.asset(),null);
-        } else {
-            imageState.lockRoot(job.asset());
-            if (imageState.explicitlyStopped(job.asset())) throw SubmissionErrors.conflict();
-            data=requireAttachment(head,job.asset());
-        }
+        var data=job.selected() ? requireSelection(head,job.asset()) : requireAttachment(head,job.asset());
+        // 접수 당시 정책을 고정해 플래그가 바뀌어도 검증을 건너뛰거나 구 작업을 소급 차단하지 않는다.
+        var grantExpiry=sql.sql("SELECT valid_until FROM IMAGE_RIGHTS_EVENT WHERE id=?")
+                .param(job.grant()).query((rs,row) -> java.util.Optional.ofNullable(rs.getObject(1,LocalDateTime.class)))
+                .single().map(t -> t.toInstant(ZoneOffset.UTC)).orElse(null);
+        var checked=edits.validateApproval(head,job.asset(),job.selected(),job.materialPolicy(),grantExpiry);
+        if (!java.util.Objects.equals(grantExpiry,checked.expiresAt())) throw new SubmissionErrors.LicenseRequired("IMAGE");
         jobs.fence(job);
         images.requirePrepared(job.asset(),promotion(job),delivery);
-        var receipt = approval.complete(job.actor(),UUID.fromString(job.key()),job.hash(),job.reason(),head,data,
+        var receipt = approval.complete(job.actor(),UUID.fromString(job.key()),job.hash(),job.reason(),head,data,job.materialPolicy(),
                 sake -> publication.publishPrimary(sake,job.asset(),job.grant(),delivery));
         jobs.complete(job,receipt.sakeNo(),delivery.id());
     }
