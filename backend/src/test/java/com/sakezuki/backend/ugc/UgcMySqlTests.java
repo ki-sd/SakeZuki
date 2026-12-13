@@ -2013,6 +2013,48 @@ class UgcMySqlTests {
         assertEquals(0,countCatalogName(checked.name()));
     }
 
+    @Test
+    void reviewUiReadsCurrentLicensesAndTrustedRightsTargets() throws Exception {
+        doReturn(true).when(reviewPolicy).enabled();
+        var fixture=newImageApproval();
+        String ownerPath=ROOT+"/"+fixture.submission()+"/material-licenses";
+        String reviewPath=adminPath(fixture.submission())+"/review-image";
+        var unauthorized=get(member("ROLE_USER"),ownerPath);
+        assertEquals(404,unauthorized.statusCode(),string(unauthorized));
+        assertEquals(403,get(fixture.owner(),reviewPath).statusCode());
+
+        var policy=node(get(fixture.owner(),ROOT+"/material-policy"));
+        assertTrue(policy.path("enabled").asBoolean());
+        assertEquals("ugc-dev-v1",policy.path("policyVersion").asString());
+        assertTrue(policy.path("terms").path("development").asBoolean());
+        var before=node(get(fixture.owner(),ownerPath));
+        assertTrue(before.path("writable").asBoolean());
+        assertEquals(fixture.asset(),before.path("sourceAsset").asString());
+        assertTrue(before.path("licenses").path("information").isNull());
+        acceptInformation(fixture.owner(),fixture.submission(),0);
+        acceptImage(fixture,0);
+        var accepted=node(get(fixture.owner(),ownerPath));
+        var admin=node(get(fixture.admin(),reviewPath));
+        assertEquals(accepted.path("licenses"),admin.path("licenses"));
+        assertEquals(fixture.asset(),admin.path("userAttachment").asString());
+
+        enqueue(fixture);
+        assertFalse(node(get(fixture.owner(),ownerPath)).path("writable").asBoolean());
+        var pending=node(get(fixture.admin(),reviewPath)).path("pendingRightsTarget");
+        assertEquals(fixture.asset(),pending.path("asset").asString());
+        assertTrue(pending.path("sakeNo").isNull());
+        imageWorker.runOnce();
+        long sake=jobView(fixture).path("approval").path("sakeNo").asLong();
+        assertTrue(sake>0);
+        String rightsPath="/api/admin/sake-submissions/image-rights/targets?sakeNo="+sake;
+        assertEquals(403,get(fixture.owner(),rightsPath).statusCode());
+        var published=node(get(fixture.admin(),rightsPath)).get(0);
+        assertEquals(fixture.asset(),published.path("asset").asString());
+        assertEquals(pending.path("root"),published.path("root"));
+        assertTrue(published.path("publiclyAvailable").asBoolean());
+        assertFalse(published.path("rootStopped").asBoolean());
+    }
+
     private void acceptInformation(Member owner,String submission,long version) throws Exception {
         var response=post(owner,ROOT+"/"+submission+"/material-licenses",null,
                 Map.of("expectedVersion",version,"material","INFORMATION","accepted",true,"policyVersion","ugc-dev-v1"));

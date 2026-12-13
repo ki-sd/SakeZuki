@@ -38,6 +38,8 @@ export function displayValue(value: string | number | boolean | Range | null | u
 }
 
 export const failureLabels: Record<string, string> = {
+    INFORMATION_LICENSE_REQUIRED: "제보 정보의 유효한 이용허락을 다시 확인해 주세요.",
+    IMAGE_LICENSE_REQUIRED: "원천 이미지의 유효한 이용허락을 다시 확인해 주세요.",
     DELIVERY_PUT_IO: "승격 이미지 저장 중 통신에 실패했습니다.",
     DELIVERY_GET_IO: "승격 이미지 확인 중 통신에 실패했습니다.",
     STAGING_IO: "비공개 첨부 읽기 중 통신에 실패했습니다.",

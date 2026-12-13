@@ -34,10 +34,14 @@ class ImageApprovalJobs {
                LocalDateTime lastAttempt, Long sake) {}
 
     void requireInactive(String submission) {
-        if (sql.sql("SELECT id FROM SUBMISSION_IMAGE_APPROVAL_JOB WHERE active_submission=?")
-                .param(submission).query(Long.class).optional().isPresent()) {
+        if (hasActive(submission)) {
             throw SubmissionErrors.error(409,"이미지 승인 작업이 진행 중입니다.");
         }
+    }
+
+    boolean hasActive(String submission) {
+        return sql.sql("SELECT id FROM SUBMISSION_IMAGE_APPROVAL_JOB WHERE active_submission=?")
+                .param(submission).query(Long.class).optional().isPresent();
     }
 
     Optional<Job> byKey(long actor, UUID key) {

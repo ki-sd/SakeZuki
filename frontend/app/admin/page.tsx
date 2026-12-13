@@ -1,4 +1,5 @@
 import Link from "next/link";
+import {ImageRightsLink} from "@/components/admin/ImageRightsPanel";
 import { MemberManagementLink } from "@/components/admin/MemberManagementGate";
 
 export default function AdminPage() {
@@ -7,6 +8,7 @@ export default function AdminPage() {
         <nav aria-label="관리자 메뉴" className="flex flex-wrap gap-3">
             <Link className="ui-button" href="/admin/submissions">사케 제보 검수</Link>
             <MemberManagementLink />
+            <ImageRightsLink />
         </nav>
     </section>;
 }

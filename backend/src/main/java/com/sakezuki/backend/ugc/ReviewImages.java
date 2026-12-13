@@ -58,14 +58,75 @@ class ReviewImages {
     record Consent(Long expectedVersion, String policyVersion, String material, UUID sourceAsset, Boolean accepted) {}
     record Stop(UUID asset, Long sakeNo, String reason) {}
     record Preview(UUID asset, String sha256, String transformVersion) {}
-    record Current(int revision, long version, UUID userAttachment, UUID selectedAsset, boolean enabled, String policyVersion) {}
+    record LicenseStatus(ReviewImageState.License information, ReviewImageState.License image,
+                         ReviewImageState.License imageEdit) {}
+    record Current(int revision, long version, UUID userAttachment, UUID selectedAsset, boolean enabled,
+                   String policyVersion, boolean independentSelection, boolean editableSelection, LicenseStatus licenses,
+                   RightsTarget pendingRightsTarget) {}
+    record OwnerLicenses(int revision, long version, UUID sourceAsset, boolean writable, LicenseStatus licenses) {}
+    record RightsTarget(Long sakeNo, UUID asset, UUID root, boolean publiclyAvailable, boolean rootStopped) {}
 
-    Current current(long actor, UUID id) {
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Current current(long actor, UUID id) {
         access.requireCurrent(actor);
         var head = reviews.find(id,false).orElseThrow(SubmissionErrors::missing);
-        var attachment=reviews.current(head).attachmentId();
-        return new Current(head.revision(),head.version(),attachment==null ? null : UUID.fromString(attachment),
-                state.selected(head.id(),head.revision()).orElse(null),policy.enabled(),policy.version());
+        UUID attachment=attachment(head);
+        UUID selected=state.selected(head.id(),head.revision()).orElse(null);
+        var selection=selected==null ? null : state.byId(selected).orElse(null);
+        boolean independent=selection!=null && state.byId(selection.root()).filter(root -> root.source()==null).isPresent();
+        return new Current(head.revision(),head.version(),attachment,selected,policy.enabled(),policy.version(),independent,
+                selection!=null && selection.source()==null,licenses(head,attachment),pendingRightsTarget(head));
+    }
+
+    private RightsTarget pendingRightsTarget(AdminReviewRepository.Head head) {
+        if (!policy.enabled() || !"PENDING".equals(head.status())) return null;
+        return jobs.latest(head.id(),false).filter(job -> job.revision()==head.revision() && job.due()!=null)
+                .map(job -> {
+                    UUID root=state.root(job.asset());
+                    return new RightsTarget(null,job.asset(),root,false,state.explicitlyStopped(root));
+                }).orElse(null);
+    }
+
+    ReviewImagePolicy.Presentation presentation() { return policy.presentation(); }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public OwnerLicenses ownerLicenses(long owner, UUID id) {
+        var head=reviews.find(id,false).filter(row -> row.owner()==owner).orElseThrow(SubmissionErrors::missing);
+        UUID attachment=attachment(head);
+        boolean writable=policy.enabled() && "PENDING".equals(head.status()) && !jobs.hasActive(head.id());
+        return new OwnerLicenses(head.revision(),head.version(),attachment,writable,licenses(head,attachment));
+    }
+
+    private UUID attachment(AdminReviewRepository.Head head) {
+        String id=reviews.current(head).attachmentId();
+        return id==null ? null : UUID.fromString(id);
+    }
+
+    private LicenseStatus licenses(AdminReviewRepository.Head head, UUID attachment) {
+        if (!policy.enabled()) return new LicenseStatus(null,null,null);
+        var info=state.informationLicense(head,policy.version()).orElse(null);
+        if (attachment==null || state.stopped(attachment)) return new LicenseStatus(info,null,null);
+        int scope=ReviewImageState.PUBLIC_SCOPE;
+        return new LicenseStatus(info,state.imageLicense(head,attachment,policy.version(),scope).orElse(null),
+                state.imageLicense(head,attachment,policy.version(),scope | ReviewImageState.EDIT).orElse(null));
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public java.util.List<RightsTarget> rightsTargets(long actor, long sakeNo) {
+        access.requireCurrent(actor);
+        policy.require();
+        if (sakeNo<1) throw SubmissionInput.invalid("sakeNo");
+        // 상품 링크에서 조회하므로 탈퇴로 제보가 삭제되어도 공개 자산을 찾을 수 있다.
+        return sql.sql("""
+                SELECT links.asset_id,COALESCE(a.ugc_root_asset_id,a.id),
+                    EXISTS (SELECT 1 FROM PUBLIC_SAKE_IMAGE p WHERE p.sake_no=? AND p.asset_id=a.id),
+                    EXISTS (SELECT 1 FROM UGC_IMAGE_STOP stop WHERE stop.sake_no=0
+                        AND stop.root_or_asset=COALESCE(a.ugc_root_asset_id,a.id))
+                FROM (SELECT asset_id,MAX(id) latest FROM SAKE_IMAGE WHERE sake_no=? GROUP BY asset_id) links
+                JOIN IMAGE_ASSET a ON a.id=links.asset_id
+                ORDER BY links.latest DESC LIMIT 50
+                """).params(sakeNo,sakeNo).query((rs,row) -> new RightsTarget(sakeNo,UUID.fromString(rs.getString(1)),
+                UUID.fromString(rs.getString(2)),rs.getBoolean(3),rs.getBoolean(4))).list();
     }
 
     Preview stage(long actor, UUID id, UUID key, EditRequest request, String mime, byte[] upload) {

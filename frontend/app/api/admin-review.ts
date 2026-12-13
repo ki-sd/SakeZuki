@@ -25,7 +25,7 @@ export type ReviewDetail = {
     events: { revision: number; actor: number; role: string; from: string | null; to: string; reason: string | null; createdAt: string }[];
 };
 export type ApprovalJob = {
-    id: number; revisionNo: number; state: JobState; attempts: number; failureCode: string | null;
+    id: number; revisionNo: number; assetId: string; state: JobState; attempts: number; failureCode: string | null;
     leaseUntil: string | null; nextAttemptAt: string | null; lastAttemptAt: string | null;
     currentGrant: boolean; activePublicReference: boolean; requestedByCurrentAdmin: boolean;
     approval: { sakeNo: number; currentRevision: number } | null;
@@ -51,11 +51,19 @@ class UnsupportedPreviewFormat extends Error {}
 
 export function reviewError(error: unknown) {
     if (error instanceof UnsupportedPreviewFormat) return "이미지 형식을 확인할 수 없습니다.";
+    if (axios.isAxiosError(error) && typeof error.response?.data === "string") {
+        if (error.response.data.startsWith("INFORMATION_LICENSE_REQUIRED:")) return "제보 정보의 유효한 이용허락이 필요합니다. 제보자에게 확인을 요청해 주세요.";
+        if (error.response.data.startsWith("IMAGE_LICENSE_REQUIRED:")) return "원천 이미지의 유효한 이용허락이 필요합니다. 제보자에게 확인을 요청해 주세요.";
+    }
     switch (statusCode(error)) {
         case 401: return "관리자 인증이 만료되었거나 계정을 이용할 수 없습니다.";
         case 403: return "현재 계정에 이 작업의 관리자 권한이 없습니다.";
         case 404: return "제보 또는 작업을 찾을 수 없습니다.";
         case 409: return "다른 검수로 상태가 바뀌었거나 요청이 충돌했습니다. 최신 리비전과 영수증을 확인해 주세요.";
+        case 413: return "파일은 10MiB 이하로 올려 주세요.";
+        case 415: return "JPEG 또는 PNG 이미지를 선택해 주세요.";
+        case 422: return "편집 좌표, 이미지 형식 또는 입력한 값을 확인해 주세요.";
+        case 429: return "편집 요청 한도에 도달했습니다. 잠시 기다리거나 기존 결과를 확인해 주세요.";
         case 503: return "승인 작업이 비활성화되었거나 서버가 잠시 요청을 처리할 수 없습니다. 현재 작업 상태를 확인해 주세요.";
         default: return errorMessage(error);
     }

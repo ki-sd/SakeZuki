@@ -7,6 +7,10 @@ import {
     accessDenied, readDuplicates, readJob, readReview, reviewError, statusCode, writeReview,
     type ApprovalJob, type Duplicates, type ReviewDetail as Detail, type ReviewWrite,
 } from "@/app/api/admin-review";
+import {readReviewImage} from "@/app/api/ugc-review";
+import ReviewImageEditor,{SelectedReviewImage} from "./ReviewImageEditor";
+import ReviewLicenseStatus from "./ReviewLicenseStatus";
+import ImageRightsPanel from "./ImageRightsPanel";
 import { useSessionGuard } from "@/components/auth/AuthProvider";
 import SubmissionForm from "@/components/submissions/SubmissionForm";
 import { submissionDate } from "@/commons/submission-date";
@@ -15,7 +19,8 @@ import { relationName } from "./ReviewList";
 import RevisionReview from "./RevisionReview";
 import { displayValue, failureLabels, jobInterval, jobLabels, reviewActions, reviewLabels, rightsUtc, keyedWrite, sameReview } from "./review-state";
 
-type Confirmation = { title: string; write: ReviewWrite; reason?: string; rights?: { evidence: string; validFrom: string; validUntil: string | null } };
+type ApprovalImage = {asset:string;source:string;until:string|null;independent:boolean};
+type Confirmation = { title: string; image?:ApprovalImage; write: ReviewWrite; reason?: string; rights?: { evidence: string; validFrom: string; validUntil: string | null } };
 type Mode = "edit" | "revision" | "reject" | "approve" | "image" | null;
 
 function DuplicatePanel({ result }: { result: Duplicates }) {
@@ -58,8 +63,8 @@ function JobPanel({ job, status, blocked, open }: { job: ApprovalJob; status: De
     </div>;
 }
 
-function ActionForm({ mode, detail, reviewed, open }: { mode: Exclude<Mode, "edit" | null>; detail: Detail;
-    reviewed: boolean; open: (confirmation: Confirmation) => void }) {
+function ActionForm({ mode, detail, reviewed, open, approvalImage }: { mode: Exclude<Mode, "edit" | null>; detail: Detail;
+    reviewed: boolean; open: (confirmation: Confirmation) => void; approvalImage:ApprovalImage|null }) {
     const [error, setError] = useState("");
     const image = mode === "image";
     const approval = mode === "image" || mode === "approve";
@@ -86,8 +91,11 @@ function ActionForm({ mode, detail, reviewed, open }: { mode: Exclude<Mode, "edi
                 setError("권리가 현재 유효하도록 UTC 시작과 종료 시각을 확인해 주세요.");
                 return;
             }
-            const evidence = String(values.get("evidence") ?? "").trim();
-            if (!evidence || values.get("grant") !== "on" || !current.attachment) {
+            const basis = String(values.get("evidence") ?? "").trim();
+            const source = String(values.get("source") ?? "").trim();
+            const evidence = approvalImage?.independent ? `출처 ${source} / 권리 근거 ${basis}` : basis;
+            if (!basis || (approvalImage?.independent && !source) || evidence.length > 500
+                || values.get("grant") !== "on" || !approvalImage) {
                 setError("현재 첨부와 공개 권리 근거를 명시적으로 확인해 주세요.");
                 return;
             }
@@ -96,10 +104,10 @@ function ActionForm({ mode, detail, reviewed, open }: { mode: Exclude<Mode, "edi
         const path = image ? "/image-approvals" : approval ? "/approvals" : "/decisions";
         const body = approval ? {
             ...base, identityConfirmed,
-            ...(rights ? { attachmentId: current.attachment?.id, rights: { ...rights, decision: "GRANTED", scope: "PUBLIC_WEB" } } : {}),
+            ...(rights ? { attachmentId: approvalImage?.asset, rights: { ...rights, decision: "GRANTED", scope: "PUBLIC_WEB" } } : {}),
         } : { ...base, decision: mode === "revision" ? "REQUEST_REVISION" : "REJECT" };
         setError("");
-        open({ title: names[mode], reason, rights, write: keyedWrite(path, body) });
+        open({ title: names[mode], reason, rights, image: image ? approvalImage ?? undefined : undefined, write: keyedWrite(path, body) });
     }
     return <form onSubmit={prepare} className="space-y-4">
         <h3 className="font-semibold">{names[mode]}</h3>
@@ -112,8 +120,11 @@ function ActionForm({ mode, detail, reviewed, open }: { mode: Exclude<Mode, "edi
         {image && <fieldset className="min-w-0 space-y-3 rounded border border-stone-200 p-3">
             <legend className="font-medium">관리자 권리 판단</legend>
             <label className="flex items-start gap-2 text-sm"><input name="grant" type="checkbox" required /> 공개 웹 이용 권리를 확보했습니다.</label>
+            {approvalImage?.independent && <label className="grid gap-1 text-sm">교체 이미지 출처
+                <input name="source" className="ui-input w-full" required maxLength={180} />
+            </label>}
             <label className="grid gap-1 text-sm">권리 근거
-                <input name="evidence" className="ui-input w-full" required maxLength={500} />
+                <input name="evidence" className="ui-input w-full" required maxLength={approvalImage?.independent ? 300 : 500} />
             </label>
             <div className="grid min-w-0 gap-3 sm:grid-cols-2">
                 <label className="grid min-w-0 gap-1 text-sm">권리 시작 (UTC)
@@ -139,6 +150,26 @@ function DetailWorkspace({ detail, commit, stored, busy, clear }: {
     const [mode, setMode] = useState<Mode>(null);
     const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
     const [showDuplicates, setShowDuplicates] = useState(false);
+    const [verifiedAsset,setVerifiedAsset]=useState<string|null>(null);
+    const [selecting,setSelecting]=useState(false);
+    const imageQuery=useQuery({queryKey:["review-image",submission.id,submission.version],queryFn:async ({signal})=>{
+        try { return await readReviewImage(submission.id,signal); }
+        catch(error){if (!signal.aborted) deny(error);throw error;}
+    }});
+    const imageReview=imageQuery.data?.version===submission.version && imageQuery.data.revision===current.number ? imageQuery.data : null;
+    const extension=imageReview?.enabled===true;
+    async function reloadSelection() {
+        setShowDuplicates(false);setConfirmation(null);setMode(null);setVerifiedAsset(null);
+        await Promise.all([
+            cache.invalidateQueries({queryKey:["review",submission.id]},{throwOnError:true}),
+            cache.invalidateQueries({queryKey:["review-image",submission.id]},{throwOnError:true}),
+        ]);
+        const latest = cache.getQueryData<Detail>(["review", submission.id]);
+        if (latest && latest.submission.status === "PENDING") {
+            await cache.prefetchQuery({queryKey:["duplicates",submission.id,latest.submission.version],
+                queryFn:({signal})=>readDuplicates(submission.id,signal)});
+        }
+    }
     const confirmationTitle = useRef<HTMLHeadingElement>(null);
     const summary = submission.approvalJob;
     useEffect(() => { if (confirmation || stored) confirmationTitle.current?.focus(); }, [confirmation, stored]);
@@ -163,16 +194,26 @@ function DetailWorkspace({ detail, commit, stored, busy, clear }: {
 
     const actions = reviewActions(submission.status, !!summary?.active || !!job.data && jobInterval(job.data.state, 0) !== false);
     const duplicateResult = duplicates.data;
-    const reviewed = !!duplicateResult && !duplicates.isError && duplicateResult.version === submission.version &&
+    const reviewed = showDuplicates && !!duplicateResult && !duplicates.isError && duplicateResult.version === submission.version &&
         duplicateResult.currentRevision === current.number;
-    const canImage = current.attachment?.status === "READY" && !!current.attachment.previewUrl &&
-        current.data.imageConsent === true && !!current.data.imageRights;
+    const legacyImage = current.attachment?.status === "READY" && !!current.attachment.previewUrl &&
+        current.data.imageConsent === true && !!current.data.imageRights ? current.attachment.id : null;
+    const selected=imageReview?.selectedAsset ?? null;
+    const effectiveImage=selected ?? legacyImage;
+    const sourceLicense=selected ? imageReview?.licenses.imageEdit : imageReview?.licenses.image;
+    const imageAllowed=!extension || !!imageReview.licenses.information
+        && (!!sourceLicense || !!selected && imageReview.independentSelection);
+    const approvalImage:ApprovalImage|null=effectiveImage ? {asset:effectiveImage,
+        source:selected ? (imageReview?.independentSelection ? "관리자 교체 원천" : "사용자 첨부의 서버 편집본") : "사용자 첨부",
+        until:sourceLicense?.expiresAt ?? null, independent:!!selected && !!imageReview?.independentSelection} : null;
+    const canImage=!!imageReview && imageAllowed && !!effectiveImage && (!selected || verifiedAsset===selected);
+    const canApprove=!!imageReview && (!extension || !selected && !imageReview.userAttachment && !!imageReview.licenses.information);
     const candidate = stored ?? confirmation;
     const isApproval = candidate?.write.path === "/approvals" || candidate?.write.path === "/image-approvals";
-    const scopedConfirm = !!candidate && (candidate.write.path.startsWith("/approval-job/") ? submission.status === "PENDING"
+    const scopedConfirm = !selecting && !!candidate && (candidate.write.path.startsWith("/approval-job/") ? submission.status === "PENDING"
         && !!job.data && candidate.write.path.startsWith(`/approval-job/${job.data.id}/`)
         && (candidate.write.path.endsWith("/retry") ? job.data.state === "RETRYABLE_FAILURE" && job.data.requestedByCurrentAdmin
-            : jobInterval(job.data.state, 0) !== false) : actions.edit && (!isApproval || reviewed));
+            : jobInterval(job.data.state, 0) !== false) : actions.edit && (!isApproval || reviewed && (candidate.image ? canImage && candidate.image.asset===effectiveImage : canApprove)));
     const retrying = !!stored;
     return <>
         <header className="ui-panel min-w-0 space-y-2 p-4 sm:p-6">
@@ -204,6 +245,19 @@ function DetailWorkspace({ detail, commit, stored, busy, clear }: {
             {job.data?.state === "COMPLETED" && (!approval || job.data.approval?.sakeNo !== approval.sakeNo ||
                 job.data.approval?.currentRevision !== approval.revisionNo) && <p role="status">최종 승인 원장을 다시 확인해 주세요.</p>}
         </section>}
+        {imageQuery.isError && <p role="alert" className="ui-panel p-4">이미지 선택과 이용허락을 확인하지 못했습니다.{" "}
+            <button className="underline" onClick={()=>void imageQuery.refetch()}>다시 확인</button></p>}
+        {extension && actions.edit && <>
+            <ReviewLicenseStatus review={imageReview}/>
+            {selected && <section className="ui-panel p-4 sm:p-6">
+                <SelectedReviewImage key={selected} id={submission.id} asset={selected} onVerified={setVerifiedAsset}/>
+            </section>}
+            <ReviewImageEditor id={submission.id} review={imageReview} busy={busy || retrying}
+                onReload={reloadSelection} onSelect={setSelecting}/>
+        </>}
+        {extension && imageReview.pendingRightsTarget && <ImageRightsPanel pendingTarget={imageReview.pendingRightsTarget}
+            onStopped={async ()=>{await imageQuery.refetch();await job.refetch();}}/>}
+        {extension && approval?.includesImage && <ImageRightsPanel initialSakeNo={approval.sakeNo}/>}
         <RevisionReview id={submission.id} current={current}
             history={[original, ...previous].filter(item => item.number !== current.number)} />
         <section className="ui-panel space-y-3 p-4 sm:p-6">
@@ -221,7 +275,7 @@ function DetailWorkspace({ detail, commit, stored, busy, clear }: {
                 {([["edit","관리자 리비전 수정"],["revision","보완 요청"],["reject","반려"],
                     ["approve","이미지 없이 승인"],["image","이미지 포함 승인"]] as const).map(([value, label]) =>
                     <button type="button" key={value} className="ui-button-secondary" aria-pressed={mode === value}
-                        disabled={busy || retrying || (value === "image" && !canImage)} onClick={() => { setConfirmation(null); setMode(mode === value ? null : value); }}>{label}</button>)}
+                        disabled={busy || retrying || selecting || (value === "image" && !canImage) || (value === "approve" && !canApprove)} onClick={() => { setConfirmation(null); setMode(mode === value ? null : value); }}>{label}</button>)}
             </div>
             {mode === "edit" && <SubmissionForm initial={{ data: current.data, attachmentId: current.attachment?.id ?? null }}
                 admin={{ disabled: busy || retrying }} onSave={async (data, reason) => {
@@ -230,7 +284,7 @@ function DetailWorkspace({ detail, commit, stored, busy, clear }: {
                         body: JSON.stringify({ expectedVersion: submission.version, reason, data }) } });
                 }} />}
             {mode && mode !== "edit" && !retrying && <div className="ui-panel p-4 sm:p-6">
-                <ActionForm key={mode} detail={detail} mode={mode} reviewed={reviewed} open={setConfirmation} />
+                <ActionForm key={mode} detail={detail} mode={mode} reviewed={reviewed} approvalImage={approvalImage} open={setConfirmation} />
             </div>}
         </section>}
         {candidate && <section className="ui-panel space-y-3 border-amber-400 p-4 sm:p-6" aria-labelledby="confirm-title">
@@ -240,6 +294,10 @@ function DetailWorkspace({ detail, commit, stored, busy, clear }: {
                 <br />양조장 {relationName(current.brewery)} · 브랜드 {relationName(current.brand)}</p>
             {candidate.reason && <p className="break-words [overflow-wrap:anywhere]">사유 {candidate.reason}</p>}
             {isApproval && <p>동일성 명시 확인 · {candidate.rights ? "이미지 포함" : "이미지 없이 공개"}</p>}
+            {candidate.image && <div className="space-y-1 text-sm">
+                <p className="break-all">승인 이미지 {candidate.image.asset} · {candidate.image.source}</p>
+                {candidate.image.until && <p>원천 이용허락 만료 {submissionDate(candidate.image.until)}</p>}
+            </div>}
             {candidate.rights && <p className="break-words [overflow-wrap:anywhere]">공개 웹 권리 허가 · {candidate.rights.evidence}
                 <br />유효기간 (UTC) {candidate.rights.validFrom} ~ {candidate.rights.validUntil ?? "종료 시각 미지정"}</p>}
             {retrying && <p>이전 응답이 확정되지 않았습니다. 처음과 같은 본문과 요청 키로 재확인합니다.</p>}
@@ -273,6 +331,7 @@ export default function ReviewDetail({ id }: { id: string }) {
     const refresh = useCallback(async () => {
         await cache.invalidateQueries({ queryKey: ["review", id] }, { throwOnError: true });
         await cache.invalidateQueries({ queryKey: ["job", id] }, { throwOnError: true });
+        await cache.invalidateQueries({queryKey:["review-image",id]}, {throwOnError:true});
     }, [cache, id]);
     useLayoutEffect(() => {
         const controller = new AbortController();

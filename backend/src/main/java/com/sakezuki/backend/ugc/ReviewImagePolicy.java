@@ -25,6 +25,25 @@ public class ReviewImagePolicy {
         this.version = version;
     }
 
+    record Terms(String information, String image, boolean development) {}
+    record Presentation(boolean enabled, String policyVersion, Terms terms) {}
+
+    @Value("${ugc.image-review.terms-version:}") private String termsVersion;
+    @Value("${ugc.image-review.information-terms:}") private String informationTerms;
+    @Value("${ugc.image-review.image-terms:}") private String imageTerms;
+
+    Presentation presentation() {
+        if (!enabled()) return new Presentation(false,null,null);
+        if (DEVELOPMENT.equals(version)) return new Presentation(true,version,new Terms(
+                "제보 정보의 서비스 내 저장·복제·공개와 정보 정정을 허용합니다. 탈퇴 이후에도 유효한 허락 범위에서 계속 이용할 수 있습니다.",
+                "첨부 이미지의 서비스 내 저장·복제·공개와 편집·가공을 허용합니다. 탈퇴 이후에도 유효한 허락 범위에서 계속 이용할 수 있습니다.",
+                true));
+        // 승인한 문구 버전과 쓰기 정책 버전이 맞을 때만 동의 문구를 제공한다.
+        var terms=version.equals(termsVersion) && !informationTerms.isBlank() && !imageTerms.isBlank()
+                ? new Terms(informationTerms,imageTerms,false) : null;
+        return new Presentation(true,version,terms);
+    }
+
     boolean enabled() { return enabled; }
     String version() { return version; }
     int validDays() { return validDays; }
