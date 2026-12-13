@@ -25,7 +25,7 @@ class PersonalizedSakeOrder {
         return decisions.get(new Key(NAMESPACE, conditionHash, taste, second, third));
     }
 
-    private static boolean hasEvidence(SakeTasteEvidence evidence) {
+    static boolean hasEvidence(SakeTasteEvidence evidence) {
         if (evidence == null) return false;
         return evidence.meterMin() != null && evidence.meterMax() != null
                 && evidence.acidityMin() != null && evidence.acidityMax() != null
@@ -34,7 +34,7 @@ class PersonalizedSakeOrder {
                 && evidence.acidityMin().signum() > 0;
     }
 
-    private static boolean matches(SakeTasteEvidence evidence, Taste taste) {
+    static boolean matches(SakeTasteEvidence evidence, Taste taste) {
         var meterMin = evidence.meterMin();
         var meterMax = evidence.meterMax();
         var acidityMin = evidence.acidityMin();

@@ -23,6 +23,7 @@ public class HealthController {
 
     private final com.sakezuki.backend.recommend.examples.PublicRecommendationExamples examples;
     private final com.sakezuki.backend.ugc.ReviewImagePolicy reviewImages;
+    private final com.sakezuki.backend.recommend.CandidateRecommendationPolicy recommendation;
 
     @GetMapping("/api/health/ready")
     public ResponseEntity<?> ready() {
@@ -68,6 +69,7 @@ public class HealthController {
             database.queryForList("SELECT asset_id FROM SUBMISSION_IMAGE_SELECTION LIMIT 0");
             database.queryForList("SELECT scope_flags,valid_until FROM SUBMISSION_MATERIAL_LICENSE LIMIT 0");
             database.queryForList("SELECT root_or_asset,sake_no FROM UGC_IMAGE_STOP LIMIT 0");
+            database.queryForList("SELECT evaluation_namespace,food_key,generation,payload,expires_at FROM RECOMMEND_CANDIDATE_EVALUATION LIMIT 0");
             if (lifecycle.isWithdrawalEnabled() && !cleanup.enabled())
                 throw new IllegalStateException("Withdrawal intake requires cleanup");
             if (!Integer.valueOf(1).equals(database.queryForObject(
@@ -89,6 +91,7 @@ public class HealthController {
                     "memberLifecycleContract", "auth-next-10b:v26:" + lifecycle.isWithdrawalEnabled() + ":" + lifecycle.isAdminEnabled()));
             contracts.put("memberCleanupContract", cleanup.contract());
             contracts.put("ugcImageReviewContract",reviewImages.contract());
+            contracts.put("recommendationContract",recommendation.contract());
             return ResponseEntity.ok().header("Cache-Control", "no-store").body(contracts);
         } catch (RuntimeException error) {
             return ResponseEntity.status(503).header("Cache-Control", "no-store").body(Map.of("status", "DOWN"));

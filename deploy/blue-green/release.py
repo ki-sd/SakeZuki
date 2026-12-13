@@ -211,7 +211,11 @@ class Deployment:
         require("ugcImageReviewContract" not in ready or isinstance(image_review, str)
                 and re.fullmatch(r"ugc-next-01b:v28:(?:off|[a-z0-9-]{1,32}:[0-9]{1,5})", image_review),
                 "Slot UGC image review contract is incompatible")
-        return policy, oauth, identity, onboarding, credit, verification, account, sessions, lifecycle, cleanup, image_review
+        recommendation = ready.get("recommendationContract", "recommend-next-01b:v29:off")
+        require(isinstance(recommendation, str)
+                and re.fullmatch(r"recommend-next-01b:v29:(?:off|[0-9a-f]{64})", recommendation),
+                "Slot recommendation contract is incompatible")
+        return policy, oauth, identity, onboarding, credit, verification, account, sessions, lifecycle, cleanup, image_review, recommendation
 
     def slot_ready(self, release):
         self.slot_policy(release)

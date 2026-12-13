@@ -133,6 +133,11 @@ def main(legacy_ref):
         assert query("SELECT version FROM flyway_schema_history WHERE installed_rank=28 AND success;") == "28"
         assert query(SNAPSHOT) == before
 
+        flyway("upgrade-v29")
+        assert query("SELECT version FROM flyway_schema_history WHERE installed_rank=29 AND success;") == "29"
+        assert query(SNAPSHOT) == before
+        assert query("SELECT COUNT(*) FROM RECOMMEND_CANDIDATE_EVALUATION;") == "0"
+
         query(f"CREATE USER 'cutover_runtime'@'%' IDENTIFIED BY '{runtime_password}';"
               f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{SCHEMA}`.* TO 'cutover_runtime'@'%';")
         check_or_apply(mysql)
@@ -163,6 +168,7 @@ def main(legacy_ref):
         assert ready["memberLifecycleContract"] == "auth-next-10b:v26:false:false"
         assert ready["memberCleanupContract"] == "auth-next-10c:v27:false:false:withdrawal-v1:30:365:90:30:off"
         assert ready["ugcImageReviewContract"] == "ugc-next-01b:v28:off"
+        assert ready["recommendationContract"] == "recommend-next-01b:v29:off"
         assert ready["signupPolicy"].startswith("auth-next-02:CLOSED:false:")
         assert query(SNAPSHOT) == before
         stop(backend)
@@ -225,7 +231,7 @@ def main(legacy_ref):
         query(restore_stops)
         query(restore_stops)
         assert query("SELECT reason_code FROM UGC_IMAGE_STOP ORDER BY root_or_asset;") == "RIGHTS\nREPORT"
-        print(f"PASS: MySQL {query('SELECT VERSION();')}, Flyway V18 → V25 → V26 → V27 → V28, data preserved, V28 readiness and offline withdrawal replay")
+        print(f"PASS: MySQL {query('SELECT VERSION();')}, Flyway V18 → V25 → V26 → V27 → V28 → V29, data preserved, V29 readiness and offline withdrawal replay")
 
 
 if __name__ == "__main__":

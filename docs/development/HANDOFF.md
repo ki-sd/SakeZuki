@@ -11,6 +11,8 @@
 
 [UGC-NEXT-01C 이미지 검수 UI와 운영 인수인계](UGC-NEXT-01C_IMAGE_REVIEW_UI.md)는 세부 계약과 RECOMMEND-NEXT-01 시작 범위를 기록한다. 운영 이미지 검수는 문구·보존·복구 및 V28 수동 전환 승인 이후 활성화한다.
 
+[RECOMMEND-NEXT-01B 공용 후보 평가](RECOMMEND-NEXT-01B_CANDIDATE_RANKING.md)는 V29 수동 전환, 운영 캐시 감사와 AUTH-NEXT-11 실제 모델 비교의 인수인계를 담고 있다.
+
 ## 중단 시 체크포인트
 
 안전한 변경을 커밋·push하고 필요한 경우 Draft PR을 만든다. 사용자 로컬 파일이나 민감 데이터가 섞이면 분리 전에는 커밋하지 않는다. 작업별 Issue/PR 또는 해당 문서에 아래 최소 정보만 적는다.

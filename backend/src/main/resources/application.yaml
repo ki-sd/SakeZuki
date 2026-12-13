@@ -96,6 +96,10 @@ credits:
   daily-generation-limit: ${CREDITS_DAILY_GENERATION_LIMIT:100}
 
 recommend:
+  candidates:
+    enabled: ${RECOMMEND_CANDIDATES_ENABLED:false}
+    ttl: ${RECOMMEND_CANDIDATES_TTL:7d}
+    max-rise: ${RECOMMEND_CANDIDATES_MAX_RISE:1}
   personalization:
     enabled: ${RECOMMEND_PERSONALIZATION_ENABLED:false}
 

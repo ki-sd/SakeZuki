@@ -1,5 +1,7 @@
 package com.sakezuki.backend.recommend.service;
 
+import com.sakezuki.backend.recommend.PairingFood;
+import com.sakezuki.backend.recommend.CandidateRecommendationPolicy;
 import com.sakezuki.backend.recommend.dto.*;
 import com.sakezuki.backend.sake.dto.SakeDetailResponse;
 import lombok.RequiredArgsConstructor;
@@ -292,6 +294,28 @@ public class GeminiRecommendServiceImpl implements GeminiRecommendService {
         }
 
         return response.getRecommendations();
+    }
+
+    @Override
+    public List<CandidateAssessment> assessCandidates(PairingFood food,List<CandidateFacts> candidates) {
+        String facts=candidates.stream().map(CandidateFacts::promptLine)
+                .collect(java.util.stream.Collectors.joining("\n"));
+        // 정제된 음식과 제한된 카탈로그 수치만 전달한다. 사용자 입력과 자유 설명은 전달하지 않는다.
+        String prompt="""
+                음식 %s와 다음 사케 후보의 페어링을 비교하세요.
+                최대 %d개만 반환하고 충분히 맞는 후보가 적으면 개수를 줄이세요.
+                후보의 sakeNo만 사용하고 누락된 제품 특성을 추정하지 마세요.
+                grade는 STRONG 또는 GOOD, rank는 등급별 1부터 연속되는 서로 다른 정수입니다.
+                reason은 음식에 맞는 FAT, SALT, SAUCE, UMAMI, TEXTURE 중 하나입니다.
+                evidence는 해당 제품에 값이 있는 STYLE, METER, ACIDITY, POLISHING만 참조하세요.
+                근거가 비어 있으면 음식 일반에 대한 페어링 제안으로 평가하세요.
+                자유 설명이나 제품의 객관적인 관능 점수는 작성하지 마세요.
+
+                %s
+                """.formatted(food.display(),CandidateRecommendationPolicy.OUTPUT_LIMIT,facts);
+        var result=builder.build().prompt().user(prompt).call().entity(CandidateAssessment.Response.class,
+                spec->spec.useProviderStructuredOutput().validateSchema());
+        return result==null ? null : result.candidates();
     }
 
     private String value(Object value){
