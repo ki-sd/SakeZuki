@@ -22,6 +22,11 @@ record SubmissionInput(Names sake, Choice brewery, Choice brand, String designat
     record Revision(Long expectedVersion, SubmissionInput data) {}
     record Cancel(Long expectedVersion, String reason) {}
 
+    SubmissionInput withoutImage() {
+        return new SubmissionInput(sake,brewery,brand,designation,sakeMeter,acidity,polishingPercent,alcoholPercent,
+                riceJa,riceKo,yeastJa,yeastKo,capacityMl,variant,sourceUrl,notes,null,null,null);
+    }
+
     void validate() {
         names(sake, "sake");
         choice(brewery, true, "brewery");

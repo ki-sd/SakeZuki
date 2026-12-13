@@ -21,9 +21,12 @@ class CatalogApprovalService {
     private final JdbcClient sql;
     private final ObjectMapper json;
     private final ImageApprovalJobs jobs;
+    private final ReviewImageState reviewImages;
+    private final ReviewImagePolicy reviewPolicy;
 
     CatalogApprovalService(AdminReviewAccess access, AdminReviewRepository reviews, SubmissionRepository submissions,
-                           CatalogRegistration catalog, JdbcClient sql, ObjectMapper json, ImageApprovalJobs jobs) {
+                           CatalogRegistration catalog, JdbcClient sql, ObjectMapper json, ImageApprovalJobs jobs, ReviewImageState reviewImages,
+                           ReviewImagePolicy reviewPolicy) {
         this.access = access;
         this.reviews = reviews;
         this.submissions = submissions;
@@ -31,6 +34,8 @@ class CatalogApprovalService {
         this.sql = sql;
         this.json = json;
         this.jobs = jobs;
+        this.reviewImages=reviewImages;
+        this.reviewPolicy=reviewPolicy;
     }
 
     record Request(Long expectedVersion, Integer revisionNo, String reason, Boolean identityConfirmed) {}
@@ -61,15 +66,17 @@ class CatalogApprovalService {
         jobs.requireInactive(head.id());
         var revision = reviews.current(head);
         var data = json.readValue(revision.payload(), SubmissionInput.class);
-        if (revision.attachmentId() != null || data.attachmentId() != null) {
+        if (revision.attachmentId() != null || data.attachmentId() != null || reviewImages.selected(head.id(),head.revision()).isPresent()) {
             throw SubmissionErrors.error(409, "첨부 이미지가 있습니다. 첨부를 명시적으로 제외한 관리자 리비전이 필요합니다.");
         }
         data.validate();
-        return complete(actor,key,hash,request.reason(),head,data,ignored -> {});
+        catalog.lockWrites();
+        return complete(actor,key,hash,request.reason(),head,data,reviewPolicy.enabled() ? reviewPolicy.version() : null,ignored -> {});
     }
 
     Receipt complete(long actor, UUID key, String hash, String reason, AdminReviewRepository.Head head,
-                     SubmissionInput data, java.util.function.LongConsumer publishImage) {
+                     SubmissionInput data, String materialPolicy, java.util.function.LongConsumer publishImage) {
+        reviewImages.requireInformationLicense(head,materialPolicy);
         String evidence = "submission:" + head.id() + "/revision:" + head.revision();
         long sake = catalog.publish(data, evidence);
         publishImage.accept(sake);

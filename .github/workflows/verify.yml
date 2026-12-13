@@ -20,6 +20,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Windows Java 21 카탈로그 이미지 변환
+        working-directory: backend
+        shell: pwsh
+        run: .\gradlew.bat --no-daemon :image-core:test --tests '*CatalogImageTest'
       - name: 새 체크아웃에서 사전점검 런타임 준비 및 자체 검증
         shell: pwsh
         run: .\scripts\test_r2_role_preflight.ps1 -OfflineCheck
@@ -57,6 +61,7 @@ jobs:
         run: |
           export PYTHONDONTWRITEBYTECODE=1
           python3 scripts/test_auth_harness_cleanup.py
+          python3 scripts/test_ugc_image_stops.py
           python3 scripts/test_catalog_image_pilot_run.py
           python3 scripts/test_catalog_image_pilot_ui.py
           python3 scripts/test_catalog_image_operating.py
@@ -101,6 +106,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: ARM64 Java 21 카탈로그 이미지 변환
+        working-directory: backend
+        run: bash ./gradlew --no-daemon :image-core:test --tests '*CatalogImageTest'
       - name: 네이티브 ARM64 빌드와 격리 HTTP·HTTPS
         run: bash deploy/blue-green/build_images.sh
 
@@ -120,6 +132,13 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: ARM64 Java 21 카탈로그 이미지 변환
+        working-directory: backend
+        run: bash ./gradlew --no-daemon :image-core:test --tests '*CatalogImageTest'
       - name: 네이티브 ARM64 빌드와 격리 HTTP·HTTPS
         env:
           NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${{ vars.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}

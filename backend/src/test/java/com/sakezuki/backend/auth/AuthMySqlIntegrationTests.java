@@ -194,7 +194,7 @@ class AuthMySqlIntegrationTests {
     }
 
     @Test void flywayAuthHistoryAndActualTablesAreValid() {
-        assertEquals(27, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1", Integer.class));
+        assertEquals(28, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='20' AND success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='4' AND success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='23' AND success=1", Integer.class));

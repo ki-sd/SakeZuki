@@ -17,9 +17,10 @@ public final class OpsCutoverFlywayProbe {
         if (args[0].equals("upgrade-v26")) settings.target("26");
 
         if (args[0].equals("upgrade-v27")) settings.target("27");
+        if (args[0].equals("upgrade-v28")) settings.target("28");
         var flyway = settings.load();
         switch (args[0]) {
-            case "bootstrap-v18", "migrate", "upgrade-v26", "upgrade-v27" -> {
+            case "bootstrap-v18", "migrate", "upgrade-v26", "upgrade-v27", "upgrade-v28" -> {
                 if (!"cutover_migrator".equals(user)) throw new IllegalArgumentException("Migrator required");
                 int expected = switch (args[0]) {
                     case "bootstrap-v18" -> 18;
@@ -33,8 +34,8 @@ public final class OpsCutoverFlywayProbe {
             case "validate" -> {
                 if (!"cutover_runtime".equals(user)) throw new IllegalArgumentException("Runtime user required");
                 flyway.validate();
-                if (flyway.info().pending().length != 0 || !"27".equals(flyway.info().current().getVersion().getVersion())) {
-                    throw new IllegalStateException("Expected a fully applied V27");
+                if (flyway.info().pending().length != 0 || !"28".equals(flyway.info().current().getVersion().getVersion())) {
+                    throw new IllegalStateException("Expected a fully applied V28");
                 }
             }
             default -> throw new IllegalArgumentException("Unknown cutover phase");

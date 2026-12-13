@@ -27,10 +27,11 @@ class AdminReviewService {
     private final AttachmentService attachments;
     private final ObjectMapper json;
     private final ImageApprovalJobs jobs;
+    private final ReviewImageState imageState;
 
     AdminReviewService(AdminReviewAccess access, AdminReviewRepository reviews, SubmissionRepository submissions,
                        SubmissionService validation, AttachmentRepository stored, AttachmentService attachments,
-                       ObjectMapper json, ImageApprovalJobs jobs) {
+                       ObjectMapper json, ImageApprovalJobs jobs, ReviewImageState imageState) {
         this.access = access;
         this.reviews = reviews;
         this.submissions = submissions;
@@ -39,6 +40,7 @@ class AdminReviewService {
         this.attachments = attachments;
         this.json = json;
         this.jobs = jobs;
+        this.imageState=imageState;
     }
 
     enum Action {
@@ -122,6 +124,7 @@ class AdminReviewService {
         validation.validateReferences(data);
         int next = head.revision() + 1;
         submissions.revision(actor, "ADMIN", head.id(), next, head.revision(), "ADMIN_REVISION", payload, data.attachmentId());
+        imageState.selected(head.id(),head.revision()).ifPresent(asset -> imageState.select(head.id(),next,asset));
         reviews.advance(head, next, "PENDING");
         submissions.event(head.id(), next, actor, "ADMIN", "PENDING", "PENDING", request.reason());
         return new Receipt(head.id(), "PENDING", head.version()+1, next);

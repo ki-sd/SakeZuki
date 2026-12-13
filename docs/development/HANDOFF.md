@@ -9,6 +9,8 @@
 3. 10B는 PR #58로 병합됐다. 10C는 [탈퇴 정리와 최초 혜택](AUTH-NEXT-10_WITHDRAWAL_CLEANUP.md)을 구현한다. [10D 회원 탈퇴·관리자 UI](AUTH-NEXT-10_MEMBER_LIFECYCLE_UI.md) 이후 UGC-NEXT-01, RECOMMEND-NEXT-01, AUTH-NEXT-11 순서로 진행한다. 운영 활성화 전 보존·R2·복원 계약을 확인한다.
 4. [Cloud 설정](CLOUD_SETUP.md)에 따라 공유 도구를 재사용하고 전체 회귀 및 이미지 검증은 GitHub Actions에서 확인한다. UGC 운영 전환은 [격리 리허설](UGC-04B_OPERATIONAL_READINESS.md#최종-독립-qa와-병합)과 [복구 런북](../operations/UGC_BACKUP_RECOVERY_RUNBOOK.md)을 참조한다.
 
+UGC-NEXT-01C는 [01B 이미지 검수 API와 권리 계약](UGC-NEXT-01B_IMAGE_REVIEW.md)을 기준으로 UI를 연결한다. 운영 이미지 검수는 문구·보존·복구 및 V28 수동 전환 승인 이후 활성화한다.
+
 ## 중단 시 체크포인트
 
 안전한 변경을 커밋·push하고 필요한 경우 Draft PR을 만든다. 사용자 로컬 파일이나 민감 데이터가 섞이면 분리 전에는 커밋하지 않는다. 작업별 Issue/PR 또는 해당 문서에 아래 최소 정보만 적는다.

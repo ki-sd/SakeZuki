@@ -6,7 +6,9 @@ import javax.imageio.ImageReader;
 import javax.imageio.ImageWriteParam;
 import javax.imageio.stream.MemoryCacheImageInputStream;
 import javax.imageio.stream.MemoryCacheImageOutputStream;
+import java.awt.Color;
 import java.awt.RenderingHints;
+import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -86,6 +88,81 @@ public final class ImageTransform {
         BufferedImage image = decode(mime, decodeBytes, MAX_EDGE);
         return encodeOutput(VERSION, new Info(mime, bytes.length, image.getWidth(), image.getHeight(), sourceHash),
                 image, mime, mime.equals(PNG) && image.getColorModel().hasAlpha(), 0.86f);
+    }
+
+    public static final String CATALOG_VERSION = "image-v3";
+    public static final int CATALOG_INPUT_BYTES = 10 * 1024 * 1024;
+    public static final int CATALOG_MAX_BYTES = 400 * 1024;
+    public record Crop(int x, int y, int width, int height) {}
+    public record Edit(int rotation, Crop crop) {
+        public Edit {
+            if (rotation != 0 && rotation != 90 && rotation != 180 && rotation != 270)
+                throw new IllegalArgumentException("invalid_rotation");
+        }
+    }
+
+    public static Output convertCatalog(String mime, byte[] input, Edit edit) throws ImageFailure {
+        mime = requireMime(mime);
+        if (input == null || input.length > CATALOG_INPUT_BYTES)
+            throw new ImageFailure(INVALID_IMAGE, "input_byte_limit");
+        byte[] bytes = checkedCopy(input);
+        BufferedImage decoded = decode(mime, validateContainer(mime, bytes), MAX_EDGE);
+        var original = new Info(mime, bytes.length, decoded.getWidth(), decoded.getHeight(), sha256(bytes));
+        var oriented = orient(decoded, ExifOrientation.read(mime, bytes));
+        var rotated = orient(oriented, switch (edit.rotation()) { case 90 -> 6; case 180 -> 3; case 270 -> 8; default -> 1; });
+        var crop = edit.crop();
+        // 좌표는 EXIF 보정과 사용자 회전이 끝난 래스터의 픽셀 기준이다.
+        if (crop != null) {
+            if (crop.x() < 0 || crop.y() < 0 || crop.width() <= 0 || crop.height() <= 0
+                    || crop.width() > rotated.getWidth() - crop.x() || crop.height() > rotated.getHeight() - crop.y())
+                throw new ImageFailure(INVALID_IMAGE, "crop_outside_image");
+            rotated = rotated.getSubimage(crop.x(), crop.y(), crop.width(), crop.height());
+        }
+        int width = 800, height = 1200;
+        double scale = Math.min(1.0, Math.min(width / (double) rotated.getWidth(), height / (double) rotated.getHeight()));
+        int w = Math.max(1, (int) Math.round(rotated.getWidth() * scale));
+        int h = Math.max(1, (int) Math.round(rotated.getHeight() * scale));
+        var canvas = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        var graphics = canvas.createGraphics();
+        try {
+            graphics.setColor(Color.WHITE);
+            graphics.fillRect(0, 0, width, height);
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            graphics.drawImage(rotated, (width - w) / 2, (height - h) / 2, w, h, null);
+        } finally {
+            graphics.dispose();
+        }
+        try {
+            for (float quality : new float[]{.90f, .86f, .82f}) {
+                byte[] output = encode(canvas, JPEG, quality);
+                if (output.length > 0 && output.length <= CATALOG_MAX_BYTES)
+                    return new Output(CATALOG_VERSION, original,
+                            new Info(JPEG, output.length, width, height, sha256(output)), output);
+            }
+        } catch (IOException | RuntimeException failure) {
+            throw new ImageFailure(TRANSFORM_FAILED, "image_encoding_failed");
+        }
+        throw new ImageFailure(INVALID_IMAGE, "catalog_output_byte_limit");
+    }
+
+    private static BufferedImage orient(BufferedImage image, int orientation) {
+        if (orientation == 1) return image;
+        int w = image.getWidth(), h = image.getHeight();
+        var transform = switch (orientation) {
+            case 2 -> new AffineTransform(-1, 0, 0, 1, w, 0);
+            case 3 -> new AffineTransform(-1, 0, 0, -1, w, h);
+            case 4 -> new AffineTransform(1, 0, 0, -1, 0, h);
+            case 5 -> new AffineTransform(0, 1, 1, 0, 0, 0);
+            case 6 -> new AffineTransform(0, 1, -1, 0, h, 0);
+            case 7 -> new AffineTransform(0, -1, -1, 0, h, w);
+            case 8 -> new AffineTransform(0, -1, 1, 0, 0, w);
+            default -> throw new IllegalArgumentException("invalid orientation");
+        };
+        var result = new BufferedImage(orientation >= 5 ? h : w, orientation >= 5 ? w : h, BufferedImage.TYPE_INT_ARGB);
+        var graphics = result.createGraphics();
+        try { graphics.drawImage(image, transform, null); }
+        finally { graphics.dispose(); }
+        return result;
     }
 
     /** Use only after an approved external download. The existing upload and storage MIME contracts still apply. */

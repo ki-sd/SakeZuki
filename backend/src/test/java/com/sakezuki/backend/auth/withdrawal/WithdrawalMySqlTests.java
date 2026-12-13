@@ -172,6 +172,70 @@ class WithdrawalMySqlTests {
     }
 
     @Test
+    void withdrawalErasesReviewStagingAndPreservesDerivativeUsedByTwoCatalogEntries() {
+        long owner=member(null), editor=member(null);
+        String root=attachment(owner), submission=UUID.randomUUID().toString(), output=UUID.randomUUID().toString();
+        db.update("INSERT INTO CATALOG_SUBMISSION(id,owner_no,status,creation_key,payload_hash) VALUES (?,?,'APPROVED',UUID(),'fixture')",submission,owner);
+        db.update("UPDATE SUBMISSION_ATTACHMENT SET submission_id=? WHERE id=?",submission,root);
+        db.update("""
+                INSERT INTO SUBMISSION_REVISION(submission_id,revision_no,author_no,author_role,revision_kind,payload,attachment_id)
+                VALUES (?,1,?,'MEMBER','INITIAL',JSON_OBJECT(),?)
+                """,submission,owner,root);
+        db.update("UPDATE CATALOG_SUBMISSION SET current_revision_no=1 WHERE id=?",submission);
+        db.update("""
+                INSERT INTO IMAGE_ASSET(id,source_type,evidence_ref,original_mime,original_bytes,original_width,original_height,
+                    original_sha256,transformed_mime,transformed_bytes,transformed_width,transformed_height,transformed_sha256,
+                    transform_version,ugc_root_asset_id)
+                VALUES (?,'ADMIN','fixture','image/png',10,8,8,REPEAT('a',64),'image/jpeg',10,800,1200,REPEAT('a',64),'image-v3',?)
+                """,output,root);
+        db.update("""
+                INSERT INTO SUBMISSION_IMAGE_EDIT(id,submission_id,base_revision,actor_no,fingerprint,source_id,
+                    root_id,input_hash,edit_spec,reason,ready)
+                VALUES (?,?,1,?,REPEAT('a',64),?,?,REPEAT('a',64),JSON_OBJECT(),'fixture',TRUE)
+                """,output,submission,editor,root,root);
+        for (long actor : new long[]{owner,editor}) db.update("""
+                INSERT INTO SUBMISSION_IMAGE_EDIT_REQUEST(actor_no,request_key,request_hash,submission_id,edit_id)
+                VALUES (?,UUID(),REPEAT('b',64),?,?)
+                """,actor,submission,output);
+        db.update("INSERT INTO SUBMISSION_IMAGE_SELECTION VALUES (?,1,?)",submission,output);
+        db.update("""
+                INSERT INTO SUBMISSION_MATERIAL_LICENSE (submission_id,revision_no,material,source_asset_id,policy_version,scope_flags)
+                VALUES (?,1,'IMAGE',?,'fixture-v1',55)
+                """,submission,root);
+        for (String area : java.util.List.of("STAGING","DELIVERY")) db.update("""
+                INSERT INTO IMAGE_OBJECT(asset_id,storage_area,object_key,object_version,storage_state,stored_bytes,stored_sha256,verified_at)
+                VALUES (?,?,CONCAT('asset/',?,'/image-v3/',REPEAT('a',64),'.jpg'),'image-v3','VERIFIED',10,REPEAT('a',64),UTC_TIMESTAMP())
+                """, output,area,output);
+        db.update("""
+                INSERT INTO IMAGE_RIGHTS_EVENT(asset_id,decision,scope,evidence_ref,decided_by,valid_from,ugc_policy_version,ugc_scope_flags)
+                VALUES (?,'GRANTED','PUBLIC_WEB','fixture',CONCAT('member:',?),UTC_TIMESTAMP()-INTERVAL 1 DAY,'fixture-v1',55)
+                """,output,editor);
+        for (int i=0;i<2;i++) {
+            String name="Shared review "+UUID.randomUUID();
+            db.update("INSERT INTO SAKE(brewery_no,name_ja) VALUES (1,?)",name);
+            db.update("""
+                    INSERT INTO SAKE_IMAGE(sake_no,asset_id,object_id,rights_event_id,is_primary)
+                    SELECT s.no,o.asset_id,o.id,r.id,TRUE FROM SAKE s
+                    JOIN IMAGE_OBJECT o ON o.asset_id=? AND o.storage_area='DELIVERY'
+                    JOIN IMAGE_RIGHTS_EVENT r ON r.asset_id=o.asset_id WHERE s.name_ja=?
+                    """,output,name);
+        }
+        markWithdrawn(editor);
+        for (int i=0;i<8 && !"DONE".equals(state(editor));i++) step(editor);
+        assertEquals("DONE",state(editor));
+        assertEquals(1,count("SELECT COUNT(*) FROM SUBMISSION_IMAGE_EDIT_REQUEST WHERE edit_id=? AND actor_no=?",output,owner));
+        assertEquals(0,count("SELECT COUNT(*) FROM SUBMISSION_IMAGE_EDIT_REQUEST WHERE edit_id=? AND actor_no=?",output,editor));
+        markWithdrawn(owner);
+        for (int i=0;i<8 && !"DONE".equals(state(owner));i++) step(owner);
+        assertEquals("DONE",state(owner));
+        assertEquals(0,count("SELECT COUNT(*) FROM SUBMISSION_IMAGE_EDIT_REQUEST WHERE edit_id=?",output));
+        assertEquals(0,count("SELECT COUNT(*) FROM SUBMISSION_IMAGE_EDIT WHERE submission_id=?",submission));
+        assertEquals(0,count("SELECT COUNT(*) FROM IMAGE_OBJECT WHERE asset_id=? AND storage_area='STAGING'",output));
+        assertEquals(2,count("SELECT COUNT(*) FROM PUBLIC_SAKE_IMAGE WHERE asset_id=?",output));
+        assertEquals("fixture-v1",db.queryForObject("SELECT ugc_policy_version FROM IMAGE_RIGHTS_EVENT WHERE asset_id=?",String.class,output));
+    }
+
+    @Test
     void replacementLeaseRejectsStaleCheckpointWrites() throws Exception {
         long member = member(null);
         markWithdrawn(member);

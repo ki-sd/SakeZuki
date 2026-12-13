@@ -49,6 +49,13 @@ class ImageAssetRepository {
         if (!asset.equals(lockAsset(id))) throw new IllegalStateException("image asset identity conflict");
     }
 
+    void bindReviewRoot(UUID id, UUID root) {
+        sql.sql("UPDATE IMAGE_ASSET SET ugc_root_asset_id=? WHERE id=? AND ugc_root_asset_id IS NULL")
+                .params(root.toString(), id.toString()).update();
+        if (!root.toString().equals(sql.sql("SELECT ugc_root_asset_id FROM IMAGE_ASSET WHERE id=?")
+                .param(id.toString()).query(String.class).single())) throw new IllegalStateException("review root changed");
+    }
+
     Asset lockAsset(UUID id) {
         return lockAsset(id, false);
     }
