@@ -93,7 +93,7 @@ class ReviewImages {
     public OwnerLicenses ownerLicenses(long owner, UUID id) {
         var head=reviews.find(id,false).filter(row -> row.owner()==owner).orElseThrow(SubmissionErrors::missing);
         UUID attachment=attachment(head);
-        boolean writable=policy.enabled() && "PENDING".equals(head.status()) && !jobs.hasActive(head.id());
+        boolean writable=policy.consentTerms()!=null && "PENDING".equals(head.status()) && !jobs.hasActive(head.id());
         return new OwnerLicenses(head.revision(),head.version(),attachment,writable,licenses(head,attachment));
     }
 
@@ -290,9 +290,7 @@ class ReviewImages {
 
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public ReviewImageState.License accept(long owner, UUID id, Consent consent) {
-        policy.require();
-        if (!policy.version().equals(consent.policyVersion()) || !Boolean.TRUE.equals(consent.accepted()))
-            throw SubmissionInput.invalid("policyVersion/accepted");
+        policy.requireConsent(consent.policyVersion(),consent.accepted());
         submissions.lockActiveMember(owner);
         var head=reviews.find(id,true).filter(h -> h.owner()==owner).orElseThrow(SubmissionErrors::missing);
         verifyHead(head,consent.expectedVersion());

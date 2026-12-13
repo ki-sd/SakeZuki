@@ -113,6 +113,17 @@ test("oriented crop, retry, server preview identity and selected-asset approval 
     await button(page,"중복 후보 확인").click();
     await button(page,"이 이미지 선택").click();
     await expect(page.getByRole("heading",{name:"리비전 2 검토"})).toBeVisible();
+    const editor=page.getByRole("region",{name:"이미지 편집과 선택"});
+    await expect(editor.getByLabel("이미지 변경 사유")).toHaveValue("");
+    await expect(preview).toHaveCount(0);
+    await editor.getByLabel("교체 이미지 (JPEG·PNG, 최대 10MiB)").setInputFiles({
+        name:"synthetic-exif.jpg",mimeType:"image/jpeg",buffer:fixture.upload,
+    });
+    await editor.getByLabel("이미지 변경 사유").fill("레이블과 병 전체 확인");
+    await button(page,"서버 미리보기 생성").click();
+    await expect(preview).toBeVisible();
+    expect(fixture.edits[3].key).not.toBe(fixture.edits[2].key);
+    expect(JSON.parse(fixture.edits[3].body!)).toMatchObject({expectedVersion:1,rotation:0});
     await expect(button(page,"중복 후보 확인")).toBeVisible();
     await expect(button(page,"이미지 포함 승인")).toBeDisabled();
     await page.getByLabel("이 서버 이미지에서 병 전체와 라벨을 확인했습니다.").check();
