@@ -33,7 +33,7 @@ VIEWS = ("IMAGE_CURRENT_PUBLIC_GRANT", "IMAGE_DELIVERY_CANDIDATE", "PUBLIC_SAKE_
 USER = "/api/user/sake-submissions"
 ADMIN = "/api/admin/sake-submissions"
 BASE = "http://127.0.0.1:8314"
-RUNTIME_SCHEMA_VERSION = 28
+RUNTIME_SCHEMA_VERSION = 29
 
 
 def report(label, **fields):
@@ -279,7 +279,7 @@ def line(child, command=None):
 
 
 def snapshot(fixture,schema,version):
-    tables = ["SAKE","BREWERY","BRAND","SAKE_RECOMMEND_PROFILE","MEMBER","CREDIT_LEDGER","CREDIT_ACCOUNT","RECOMMEND_SAKE"]
+    tables = ["SAKE","BREWERY","BRAND","SAKE_RECOMMEND_PROFILE","MEMBER","CREDIT_LEDGER","CREDIT_ACCOUNT","RECOMMEND_SAKE","RECOMMEND_FOOD"]
     if version>=14:
         tables += ["SAKE_SOURCE","BREWERY_SOURCE","BRAND_SOURCE","CATALOG_SUBMISSION","SUBMISSION_REVISION","SUBMISSION_EVENT",
                    "SUBMISSION_APPROVAL","SUBMISSION_IMAGE_APPROVAL_JOB","IMAGE_RIGHTS_EVENT","IMAGE_OBJECT","SAKE_IMAGE",
@@ -300,6 +300,8 @@ def snapshot(fixture,schema,version):
         tables += ["MEMBER_BENEFIT_GUARD","SOCIAL_INITIAL_BENEFIT","MEMBER_WITHDRAWAL_EVIDENCE","MEMBER_OBJECT_ERASURE"]
     if version >= 28:
         tables += ["SUBMISSION_IMAGE_EDIT","SUBMISSION_IMAGE_EDIT_REQUEST","SUBMISSION_IMAGE_SELECTION","SUBMISSION_MATERIAL_LICENSE","UGC_IMAGE_STOP"]
+    if version >= 29:
+        tables += ["RECOMMEND_CANDIDATE_EVALUATION"]
     columns = {"CREDIT_LEDGER": "id,member_no,reference_id,kind,delta,balance_after,created_at_epoch"}
     return {table: hashlib.sha256(
                 fixture.sql(f"SELECT {columns.get(table, '*')} FROM `{table}` ORDER BY "
@@ -336,7 +338,7 @@ def transition(f):
     f.probe("validate",str(RUNTIME_SCHEMA_VERSION),role="migrator")
     expect(f.sql("SELECT COUNT(*) FROM flyway_schema_history WHERE success","live"),str(RUNTIME_SCHEMA_VERSION),"history")
     expect(f.sql("SELECT COUNT(*) FROM SAKE","live"),"10337","seed preservation")
-    for table in ("MEMBER","CREDIT_LEDGER","CREDIT_ACCOUNT","RECOMMEND_SAKE"):
+    for table in ("MEMBER","CREDIT_LEDGER","CREDIT_ACCOUNT","RECOMMEND_SAKE","RECOMMEND_FOOD"):
         if table == "CREDIT_LEDGER":
             columns = "id,member_no,reference_id,kind,delta,balance_after,created_at_epoch"
             expect(f.sql(f"SELECT {columns} FROM CREDIT_LEDGER ORDER BY id","live"),

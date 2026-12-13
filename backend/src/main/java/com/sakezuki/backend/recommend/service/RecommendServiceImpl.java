@@ -2,6 +2,8 @@ package com.sakezuki.backend.recommend.service;
 
 import com.sakezuki.backend.onboarding.OnboardingService.Taste;
 import com.sakezuki.backend.recommend.RecommendationCondition;
+import com.sakezuki.backend.recommend.CandidateRecommendationPolicy;
+import com.sakezuki.backend.recommend.PairingFood;
 import com.sakezuki.backend.recommend.dto.*;
 import com.sakezuki.backend.recommend.mapper.RecommendMapper;
 import com.sakezuki.backend.sake.dto.SakeDetailResponse;
@@ -20,6 +22,8 @@ public class RecommendServiceImpl implements RecommendService {
     private final GeminiRecommendService gService;
     private final GenerationGuard generationGuard;
     private final PersonalizedSakeOrder personalizedOrder;
+    private final CandidateRecommendationPolicy candidatePolicy;
+    private final CandidateRecommendationService candidateRecommendations;
 
     // 같은 sakeNo의 추천을 먼저 DB에서 찾는다. 이미 생성된 결과가 있으면 Gemini 호출을 건너뛴다.
     @Override
@@ -55,6 +59,7 @@ public class RecommendServiceImpl implements RecommendService {
 
     @Override
     public SakeRecommendResponse sakeRecommendList(String food, Taste taste) {
+        if (candidatePolicy.enabled()) return candidateRecommendations.recommend(PairingFood.parse(food),taste);
         if(food==null || food.isBlank() || food.trim().length()>200){
             throw new IllegalArgumentException("음식명이 비어있습니다.");
         }

@@ -3,6 +3,10 @@ package com.sakezuki.backend.auth;
 import com.sakezuki.backend.credit.*;
 import com.sakezuki.backend.identity.*;
 import com.sakezuki.backend.onboarding.VerifiedOnboardingAttempts;
+import com.sakezuki.backend.recommend.CandidateRecommendationPolicy;
+import com.sakezuki.backend.recommend.PairingFood;
+import com.sakezuki.backend.recommend.dto.CandidateAssessment;
+import com.sakezuki.backend.recommend.dto.CandidateFacts;
 import com.sakezuki.backend.recommend.dto.SakeRecommendCandidate;
 import com.sakezuki.backend.recommend.dto.SakeRecommendCondition;
 import com.sakezuki.backend.recommend.dto.SakeRerankItem;
@@ -24,6 +28,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.util.*;
@@ -37,7 +42,8 @@ import static org.mockito.Mockito.*;
         "spring.security.oauth2.client.registration.google.client-id=test", "spring.security.oauth2.client.registration.google.client-secret=test",
         "jwt.secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "identity.hash-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "identity.terms-version=test-v1", "identity.privacy-version=test-v1", "logging.level.com.zaxxer.hikari=INFO",
-        "recommend.personalization.enabled=true"})
+        "recommend.personalization.enabled=true",
+        "logging.level.com.sakezuki.backend.recommend.service.CandidateRecommendationService=DEBUG"})
 class CreditMySqlIntegrationTests {
     @DynamicPropertySource static void database(DynamicPropertyRegistry p) {
         p.add("spring.datasource.url", ()->System.getenv("AUTH_TEST_JDBC_URL"));
@@ -61,6 +67,9 @@ class CreditMySqlIntegrationTests {
     @Autowired tools.jackson.databind.ObjectMapper json;
     @Autowired FixtureClock clock;
     @MockitoBean GeminiRecommendService gemini;
+    @MockitoSpyBean CandidateRecommendationPolicy candidatePolicy;
+    @Autowired com.sakezuki.backend.recommend.service.RecommendService recommend;
+    @Autowired com.sakezuki.backend.recommend.mapper.RecommendMapper recommendMapper;
     @MockitoBean VerifiedOnboardingAttempts attempts;
     private static final CreditTransactions.Approval FREE = new CreditTransactions.Approval(CreditTransactions.FREE, 1);
     private static final CreditTransactions.Approval LEGACY = new CreditTransactions.Approval(CreditTransactions.LEGACY, 1);
@@ -530,6 +539,140 @@ class CreditMySqlIntegrationTests {
         org.mockito.Mockito.verify(gemini).analyzeFood(food);
         org.mockito.Mockito.verify(gemini).rerankSake(eq(food), eq(condition), anyList());
         verifyNoMoreInteractions(gemini);
+    }
+
+    @Test void candidateCacheSharesEvaluationAndPreservesPaidSnapshotsAcrossRefresh() throws Exception {
+        long other=member();
+        verify(member,UUID.randomUUID().toString());
+        verify(other,UUID.randomUUID().toString());
+        saveTaste(member,0,"SWEET",true);
+        String legacyKey=UUID.randomUUID().toString();
+        var history=transactions.reserve(other,legacyKey,
+                com.sakezuki.backend.recommend.RecommendationCondition.of("SAKE","legacy fixture",null).hash(),
+                "SAKE","legacy fixture").request();
+        transactions.complete(other,history.id(),"{\"recommendations\":[]}");
+
+        doReturn(true).when(candidatePolicy).enabled();
+        assertEquals("{\"recommendations\":[]}",paid.recommend(other,legacyKey,"SAKE","legacy fixture",null));
+        String invalidKey=UUID.randomUUID().toString();
+        assertEquals(400,assertThrows(ResponseStatusException.class,()->paid.recommend(other,invalidKey,
+                "SAKE","야키토리 소금 개인 연락처",null)).getStatusCode().value());
+        assertNull(mapper.byKey(other,invalidKey));
+        assertEquals(9,mapper.balance(other));
+        verifyNoInteractions(gemini);
+
+        var noConditions=recommendMapper.getSakeRecommendCandidates(new SakeRecommendCondition());
+        var lowNumbers=db.queryForList("""
+                SELECT s.no FROM SAKE s JOIN SAKE_RECOMMEND_PROFILE p ON p.sake_no=s.no
+                JOIN BREWERY b ON b.no=s.brewery_no ORDER BY s.no LIMIT 40
+                """,Long.class);
+        assertEquals(lowNumbers,noConditions.stream().map(SakeRecommendCandidate::getNo).toList());
+        var emptyFacts=recommendMapper.getCandidateFacts(lowNumbers);
+        System.out.printf("빈 조건 후보 번호 %d~%d, 양조장 최대 %d, 특정명칭 최대 %d, 취향 범위 유효 %d/%d%n",
+                lowNumbers.getFirst(),lowNumbers.getLast(),largestGroup(noConditions.stream().map(SakeRecommendCandidate::getBreweryNameKo).toList()),
+                largestGroup(noConditions.stream().map(SakeRecommendCandidate::getSakeType).toList()),
+                emptyFacts.stream().filter(row->row.has(CandidateFacts.Evidence.METER)&&row.has(CandidateFacts.Evidence.ACIDITY)).count(),emptyFacts.size());
+        var ids=List.of(candidateFixture(0,0),candidateFixture(1,-6),candidateFixture(2,0),candidateFixture(3,-7));
+        var condition=assessmentCondition();
+        var selected=List.of(rated(ids.get(0),1),rated(ids.get(1),2),rated(ids.get(2),3),rated(ids.get(3),4));
+        when(gemini.analyzeFood("야키토리 소금")).thenReturn(condition);
+        when(gemini.assessCandidates(eq(PairingFood.parse("야키토리 소금")),anyList())).thenAnswer(call->{
+            List<CandidateFacts> offered=call.getArgument(1);
+            assertEquals(40,offered.size());
+            assertTrue(offered.stream().map(CandidateFacts::sakeNo).toList().containsAll(ids));
+            if (offered.stream().anyMatch(row->row.sakeNo()==ids.get(1) && !row.has(CandidateFacts.Evidence.ACIDITY))
+                    && offered.stream().anyMatch(row->row.sakeNo()==ids.get(3) && !row.has(CandidateFacts.Evidence.ACIDITY)))
+                return List.of(rated(ids.get(0),1),rated(ids.get(2),2),
+                        new CandidateAssessment(ids.get(1),CandidateAssessment.Grade.STRONG,3,
+                                CandidateAssessment.Reason.SALT,List.of(CandidateFacts.Evidence.STYLE)));
+            return selected;
+        });
+        long missStarted=System.nanoTime();
+        String key=UUID.randomUUID().toString();
+        String snapshot=paid.recommend(member,key,"SAKE","야키토리 소금",null);
+        long miss=System.nanoTime()-missStarted;
+        assertEquals(List.of(ids.get(1),ids.get(0),ids.get(3)),recommendationIds(snapshot));
+        assertTrue(json.readTree(snapshot).path("personalized").asBoolean());
+        String shared=paid.recommend(other,UUID.randomUUID().toString(),"SAKE","닭꼬치 소금",null);
+        assertEquals(ids.subList(0,3),recommendationIds(shared));
+        assertFalse(json.readTree(shared).has("personalized"));
+        String commonPayload=db.queryForObject("SELECT payload FROM RECOMMEND_CANDIDATE_EVALUATION WHERE food_label='야키토리 소금'",
+                String.class);
+        assertFalse(commonPayload.contains("fixture raw"));
+        System.out.printf("후보 평가 JSON %d bytes, 모의 HIT 추가 생성 0회%n",
+                commonPayload.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+        org.mockito.Mockito.verify(gemini).analyzeFood("야키토리 소금");
+        org.mockito.Mockito.verify(gemini).assessCandidates(any(),anyList());
+        assertEquals(8,mapper.balance(other));
+        assertEquals(9,mapper.balance(member));
+
+        var hitTimes=new long[30];
+        var factTimes=new long[30];
+        for (int i=0;i<hitTimes.length;i++) {
+            long hitStarted=System.nanoTime();
+            recommend.sakeRecommendList("야키토리 소금");
+            hitTimes[i]=System.nanoTime()-hitStarted;
+            long factsStarted=System.nanoTime();
+            recommendMapper.getCandidateFacts(ids);
+            factTimes[i]=System.nanoTime()-factsStarted;
+        }
+        System.out.printf("추천 모의 MISS(유료) %.2fms, HIT(엔진) %s, 근거 조회 %s%n",
+                miss/1e6,percentiles(hitTimes),percentiles(factTimes));
+        verifyNoMoreInteractions(gemini);
+
+        db.update("UPDATE SAKE_RECOMMEND_PROFILE SET acidity_min=NULL WHERE sake_no=?",ids.get(3));
+        assertEquals(ids.subList(0,3),recommendationIds(paid.recommend(other,UUID.randomUUID().toString(),"SAKE","야키토리 소금",null)));
+        verifyNoMoreInteractions(gemini);
+        db.update("UPDATE SAKE_RECOMMEND_PROFILE SET acidity_min=NULL WHERE sake_no=?",ids.get(1));
+        assertEquals(List.of(ids.get(0),ids.get(2),ids.get(1)),recommendationIds(
+                paid.recommend(other,UUID.randomUUID().toString(),"SAKE","야키토리 소금",null)));
+        db.update("UPDATE RECOMMEND_CANDIDATE_EVALUATION SET generated_at=1,expires_at=2 WHERE food_label='야키토리 소금'");
+        paid.recommend(other,UUID.randomUUID().toString(),"SAKE","야키토리 소금",null);
+        org.mockito.Mockito.verify(gemini,times(3)).assessCandidates(any(),anyList());
+        assertEquals(snapshot,paid.recommend(member,key,"SAKE","야키토리 소금",null));
+        assertEquals(9,mapper.balance(member));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM RECOMMEND_CANDIDATE_EVALUATION WHERE food_label='야키토리 소금'",Integer.class));
+    }
+
+    @Test void invalidCandidateEvaluationRefundsAndDoesNotPublish() {
+        verify(member,UUID.randomUUID().toString());
+        doReturn(true).when(candidatePolicy).enabled();
+        when(gemini.analyzeFood("치즈 크림소스")).thenReturn(assessmentCondition());
+        when(gemini.assessCandidates(any(),anyList())).thenReturn(List.of(rated(999_999_999L,1)));
+        String key=UUID.randomUUID().toString();
+        assertThrows(IllegalStateException.class,()->paid.recommend(member,key,"SAKE","치즈 크림소스",null));
+        assertEquals("FAILED",mapper.byKey(member,key).status());
+        assertEquals(10,mapper.balance(member));
+        assertEquals(0,db.queryForObject("""
+                SELECT COUNT(*) FROM RECOMMEND_CANDIDATE_EVALUATION WHERE food_label='치즈 크림소스' AND payload IS NOT NULL
+                """,Integer.class));
+    }
+
+    private long candidateFixture(int index,int meter) {
+        long no=tasteFixture("純米酒",index+89900,meter,14);
+        db.update("UPDATE SAKE_RECOMMEND_PROFILE SET polishing_ratio_min=99.7,polishing_ratio_max=99.7 WHERE sake_no=?",no);
+        return no;
+    }
+
+    private static SakeRecommendCondition assessmentCondition() {
+        return new SakeRecommendCondition(List.of("純米酒"),null,null,null,null,99.7,99.7,"fixture raw");
+    }
+
+    private static CandidateAssessment rated(long no,int rank) {
+        return new CandidateAssessment(no,CandidateAssessment.Grade.STRONG,rank,
+                CandidateAssessment.Reason.SALT,List.of(CandidateFacts.Evidence.ACIDITY));
+    }
+
+    private static long largestGroup(List<String> values) {
+        return values.stream().filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.groupingBy(java.util.function.Function.identity(),java.util.stream.Collectors.counting()))
+                .values().stream().mapToLong(Long::longValue).max().orElse(0);
+    }
+
+    private static String percentiles(long[] values) {
+        Arrays.sort(values);
+        return String.format(java.util.Locale.ROOT,"n=%d p50=%.2fms p95=%.2fms",values.length,
+                values[(int)Math.ceil(values.length*.50)-1]/1e6,values[(int)Math.ceil(values.length*.95)-1]/1e6);
     }
 
     private long tasteFixture(String type, int index, int meter, int acidityTenths) {

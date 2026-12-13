@@ -41,6 +41,7 @@ class Fixture(Deployment):
         self.session_contracts = {}
         self.lifecycle_contracts = {}
         self.cleanup_contracts = {}
+        self.recommendation_contracts = {}
         self.save()
         replace(self.routes, self.rendered(self.live))
 
@@ -65,6 +66,8 @@ class Fixture(Deployment):
             ready["memberLifecycleContract"] = self.lifecycle_contracts[release["generation"]]
         if release["generation"] in self.cleanup_contracts:
             ready["memberCleanupContract"] = self.cleanup_contracts[release["generation"]]
+        if release["generation"] in self.recommendation_contracts:
+            ready["recommendationContract"] = self.recommendation_contracts[release["generation"]]
         return json.dumps(ready)
 
     def https(self, path, local, marker=None):
@@ -252,6 +255,14 @@ class ReleaseTests(unittest.TestCase):
         self.d.account_contracts[1] = "auth-next-07:v24:false:true:false"
         with self.assertRaisesRegex(DeployError, "contracts differ"):
             self.d.run("rollback")
+
+    def test_recommendation_contract_rejects_different_enabled_slots(self):
+        self.d.recommendation_contracts[2] = "recommend-next-01b:v29:" + "a" * 64
+        with self.assertRaisesRegex(DeployError, "contracts differ"):
+            self.deploy(2)
+        self.d.recommendation_contracts[1] = "recommend-next-01b:v29:" + "a" * 64
+        self.d.recommendation_contracts[3] = "recommend-next-01b:v29:" + "a" * 64
+        self.deploy(3)
 
     def test_old_slot_readiness_without_policy_cannot_switch(self):
         self.d.policies[1] = None

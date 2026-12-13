@@ -40,6 +40,7 @@ public class CreditTransactions {
     private final IdentityProperties identityPolicy;
     private final ObjectProvider<VerifiedOnboardingAttempts> attempts;
     private final InitialBenefit initialBenefit;
+    private final com.sakezuki.backend.recommend.CandidateRecommendationPolicy candidatePolicy;
 
     public record Reservation(CreditMapper.Request request, boolean owner, OnboardingService.Taste taste) {}
     public record Approval(String category, Integer cost) {
@@ -82,6 +83,9 @@ public class CreditTransactions {
             return new Reservation(existing, false, null);
         }
 
+        // 이전 요청 재생을 먼저 확인하고, 새 요청만 차감 전에 정제 가능 여부를 검사한다.
+        if ("SAKE".equals(kind) && candidatePolicy.enabled())
+            com.sakezuki.backend.recommend.PairingFood.parse(input);
         var instant = clock.instant();
         long now = instant.getEpochSecond();
         LocalDate date = instant.atZone(SERVICE_ZONE).toLocalDate();
