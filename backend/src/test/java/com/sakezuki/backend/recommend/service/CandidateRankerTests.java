@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class CandidateRankerTests {
     @ParameterizedTest
-    @CsvSource({"생선회,사시미","생선구이,생선 구이","닭꼬치 소금,야키토리 소금","야키토리 타레,야키토리 타레",
+    @CsvSource({"생선회,사시미","생선구이,생선 구이","생선구이 소금,생선 구이 소금","닭꼬치 소금,야키토리 소금","야키토리 타레,야키토리 타레",
             "덴푸라,튀김","소고기 지방감 높은 육류,''","지방감 높은 육류,삼겹살","매운 양념 닭고기,닭고기 매운 양념",
             "간장 조림,간장 조림","치즈 크림소스,치즈 크림소스","스시,초밥"})
     void registeredCombinationsAreCanonical(String raw,String label) {

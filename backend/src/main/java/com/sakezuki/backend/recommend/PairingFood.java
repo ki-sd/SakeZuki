@@ -12,7 +12,7 @@ public record PairingFood(String name, String preparation, String seasoning) {
 
     private static final List<Term> DISHES=List.of(
             term("야키토리","닭꼬치"), term("사시미","생선회","회"), term("초밥","스시"),
-            term("생선","생선구이"), term("연어"), term("고등어"), term("장어"),
+            term("생선"), term("연어"), term("고등어"), term("장어"),
             term("새우"), term("참치"), term("굴"), term("해산물"), term("튀김","덴푸라","텐푸라"),
             term("치킨","닭튀김"), term("닭고기"), term("삼겹살","지방감 높은 육류","기름진 고기"),
             term("소고기","스테이크"), term("돼지고기"), term("담백한 육류","살코기"), term("두부"),
@@ -35,7 +35,6 @@ public record PairingFood(String name, String preparation, String seasoning) {
     public static PairingFood parse(String raw) {
         if (raw==null || raw.length()>200 || raw.codePoints().anyMatch(Character::isISOControl)) throw invalid();
         String input=Normalizer.normalize(raw,Normalizer.Form.NFC).strip().replaceAll(" +"," ");
-        if (input.equals("생선구이")) return new PairingFood("생선","구이","");
         // 전체가 등록된 음식·조리·양념 조합일 때만 서버의 고정 문구로 바꾼다.
         for (var dish : DISHES) {
             for (String alias : dish.aliases()) {
