@@ -26,7 +26,7 @@ PR #63 CI는 백엔드 단위 87건, MySQL 통합 217건, Tools 통합 33건, Ch
 | Gradle test의 CandidateRankerTests | 31건 PASS. 대표 음식군, OFF/SWEET/DRY, 한·두 자리 보정, 적합도 등급·근거, 입력과 구조화 응답 검증. |
 | 격리 MySQL authIntegrationTest 표적 | 7건 PASS. AccountSecurityMySqlTests의 withdrawalProofIsScopedAndRollbackLeavesEveryFamilyAndTheIntentUsable, WithdrawalMySqlTests의 scrubsBeforeSettlementAndPreservesReceiptAcrossPhysicalDeletionAndLostObjectResponse 및 aSharedNaverIdentityRetainsEachPaidMembersIndependentDeadline 양 순서, CreditMySqlIntegrationTests의 candidateCacheSharesEvaluationAndPreservesPaidSnapshotsAcrossRefresh, invalidCandidateEvaluationRefundsAndDoesNotPublish, failureAndRestartRecoveryRefundOnlyOnceAndLateCompletionFails. |
 | 합성 음식 입력 Java 표적 확인 | 독립 QA 보고 5개 표현에서 400, 지원 표현 6개와 소금·타레 분리 확인. |
-| UGC 격리 복구 리허설 | 병합 main의 자동 Worker와 수동 재시도 경합을 확인하고, Worker가 정지된 동안 수동 재시도를 검증하도록 실행 순서를 보완했다. |
+| UGC 격리 복구 리허설 | 병합 main의 자동 Worker와 수동 재시도 경합을 확인하고, Worker 기동 전 합성 작업의 재시도 시각을 뒤로 미뤄 수동 요청만 작업을 다시 대기열에 넣도록 보완했다. |
 | python3 -B scripts/test_ugc_image_stops.py | 4건 PASS. 합성 권리 중단 번들의 최신성·해시·형식과 복원 계약 검증. |
 
 ## 결함과 후속 제품 개선
