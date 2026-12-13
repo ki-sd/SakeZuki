@@ -5,7 +5,7 @@
 | 구분 | 판정 |
 | --- | --- |
 | 코드 통합 검증 | **PASS** (합성·격리 범위) |
-| 코드 병합 | **READY** (검증 문서 변경) |
+| 코드 병합 | **READY** (검증 문서와 격리 하네스) |
 | 실제 Gemini 품질 검증 | **NOT RUN** (비교 워크시트 준비) |
 | 운영 마이그레이션 | **BLOCKED** (운영 대사, 백업·복원, 호환 슬롯 승인 필요) |
 | 신규 추천 기능 활성화 | **BLOCKED** (실제 추천 품질·비용과 외부 전송·공용 캐시 감사 승인 필요) |
@@ -26,6 +26,7 @@ PR #63 CI는 백엔드 단위 87건, MySQL 통합 217건, Tools 통합 33건, Ch
 | Gradle test의 CandidateRankerTests | 31건 PASS. 대표 음식군, OFF/SWEET/DRY, 한·두 자리 보정, 적합도 등급·근거, 입력과 구조화 응답 검증. |
 | 격리 MySQL authIntegrationTest 표적 | 7건 PASS. AccountSecurityMySqlTests의 withdrawalProofIsScopedAndRollbackLeavesEveryFamilyAndTheIntentUsable, WithdrawalMySqlTests의 scrubsBeforeSettlementAndPreservesReceiptAcrossPhysicalDeletionAndLostObjectResponse 및 aSharedNaverIdentityRetainsEachPaidMembersIndependentDeadline 양 순서, CreditMySqlIntegrationTests의 candidateCacheSharesEvaluationAndPreservesPaidSnapshotsAcrossRefresh, invalidCandidateEvaluationRefundsAndDoesNotPublish, failureAndRestartRecoveryRefundOnlyOnceAndLateCompletionFails. |
 | 합성 음식 입력 Java 표적 확인 | 독립 QA 보고 5개 표현에서 400, 지원 표현 6개와 소금·타레 분리 확인. |
+| UGC 격리 복구 리허설 | 병합 main의 자동 Worker와 수동 재시도 경합을 확인하고, Worker가 정지된 동안 수동 재시도를 검증하도록 실행 순서를 보완했다. |
 | python3 -B scripts/test_ugc_image_stops.py | 4건 PASS. 합성 권리 중단 번들의 최신성·해시·형식과 복원 계약 검증. |
 
 ## 결함과 후속 제품 개선
@@ -57,6 +58,6 @@ PR #63 CI는 백엔드 단위 87건, MySQL 통합 217건, Tools 통합 33건, Ch
 
 ## 변경·우선순위·독립 QA
 
-변경은 이 보고서, Gemini 워크시트, HANDOFF 링크다. 우선순위는 ① 외부 전송·보존 및 격리 복원/재삭제 절차 승인 ② 실제 Gemini 비교 승인과 음식 수용 범위·설명 품질 검증 ③ P3 단일 조회 검증 ④ 별도 승인된 V29 운영 전환, 기능 활성화, 공개 가입 순이다.
+변경은 이 보고서, Gemini 워크시트, HANDOFF 링크와 격리 UGC 복구 하네스의 재시도 순서다. 병합 main CI의 실패는 앱 Worker를 먼저 시작한 후 같은 RETRYABLE_FAILURE 작업에 수동 재시도를 보내는 동안 자동 선점이 가능한 시험 경합에서 발생했다. 제품 코드의 기존 409 계약을 유지한다. 우선순위는 ① 외부 전송·보존 및 격리 복원/재삭제 절차 승인 ② 실제 Gemini 비교 승인과 음식 수용 범위·설명 품질 검증 ③ P3 단일 조회 검증 ④ 별도 승인된 V29 운영 전환, 기능 활성화, 공개 가입 순이다.
 
 Antigravity는 Draft PR의 실제 base/head와 CI를 먼저 확인하고 재사용 증거와 직접 수행 결과를 분리한다. 입력의 공용 캐시/로그 노출, 모의 실패 후 차감 복구, 동일 공용 평가에서 회원별 결과 보존, 워터마크·권리·혜택 대사를 우선 검토한다. P3 및 음식·설명 개선의 병합 영향과 공개 활성화 영향은 구별한다. [독립 QA 기준](../qa/README.md)

@@ -768,13 +768,15 @@ def recover(f,facts):
         Client().call(damaged_path,404)
         detail=Client().call("/api/sake/"+damaged_path.split("/")[-2])
         expect(detail["imageUrl"],None,"damaged managed image cannot fall back")
-    # Stop the first restored Runtime before starting the Worker. Keep the active lease intact first.
+    # 자동 Worker가 같은 작업을 선점하기 전에 수동 재시도 경로를 검증한다.
+    retry_job=admin.call(f"{ADMIN}/{retry_sub}/approval-job")
+    expect(retry_job["state"],"RETRYABLE_FAILURE","restored manual retry state")
+    admin.call(f"{ADMIN}/{retry_sub}/approval-job/{retry['id']}/retry",method="POST")
+
+    # 수동 재시도가 기록된 뒤 Worker를 시작하고 중단된 작업의 lease는 그대로 둔다.
     f.stop(f.backend)
     f.start_backend(schema="restored",worker=True)
     user,admin=actors(f)
-    retry_job=admin.call(f"{ADMIN}/{retry_sub}/approval-job")
-    if retry_job["state"]=="RETRYABLE_FAILURE":
-        admin.call(f"{ADMIN}/{retry_sub}/approval-job/{retry['id']}/retry",method="POST")
     job(admin,retry_sub,"COMPLETED")
     expect(admin.call(f"{ADMIN}/{pending}/approval-job")["attempts"],1,"unexpired lease after another job completes")
     # Expedite only the fixture's persisted lease using DB time; no change to Worker lease policy.
