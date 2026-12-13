@@ -22,7 +22,7 @@
 | 구조화 출력 | 네 호출 모두 provider JSON Schema와 Spring AI `validateSchema()`를 사용한다. 식별자·등급·근거·개수의 서비스 검증이 별도로 적용된다. 승인용 평가 도구에서도 이 경로를 사용한다. |
 | 출력·thinking·안전 | 프로젝트는 `maxOutputTokens`, thinking level/budget, safety settings, Search Grounding 또는 기타 도구를 지정하지 않는다. 출력·thinking·안전의 유효 모델 기본값과 한도는 평가 전에 확인한다. 애플리케이션 공용 평가 캐시는 Google 컨텍스트 캐시와 독립적이다. |
 | 타임아웃 | 앱의 명시적 Gemini 요청 시간 제한이 없다. SDK 1.65.0 기본 OkHttp connect/read/write timeout은 0으로 초기화하며 `HttpOptions.timeout` 미설정 시 명시적 전체 호출 제한도 없다. 크레딧 예약 만료는 요청 타임아웃으로 작동하지 않는다. |
-| 재시도 | SDK 기본 최대 5회 시도. 재시도 HTTP 상태 408·429·500·502·503·504, 연결 실패 경로는 전송 시작 지점에서 집계한다. Spring AI는 transient 예외 등에 RetryTemplate을 적용한다. 설치 버전은 기본 `maxAttempts=10`을 `maxRetries`에 넘긴다. 스키마 검증 advisor에도 기본 `maxRepeatAttempts=3` 재호출 경로가 있다. 예외별 모든 조합을 실측하지 않았으므로 이 값으로 공급자 요청 수를 확정하지 않는다. |
+| 재시도 | SDK 기본 최대 5회 시도. 재시도 HTTP 상태 408·429·500·502·503·504, 연결 실패 경로는 전송 시작 지점에서 집계한다. Spring AI는 transient 예외 등에 RetryTemplate을 적용한다. 설치 버전은 기본 `maxAttempts=10`을 `maxRetries`에 넘긴다. 스키마 검증 advisor에도 기본 `maxRepeatAttempts=3` 재호출 경로가 있다. 루프백에서 200 응답의 숫자 필드를 `null`로 반복 반환했을 때 분석 1건이 HTTP 4회로 늘었다. 다른 예외의 조합은 확인하지 않았으므로 설정값만으로 전체 요청 수를 확정하지 않는다. |
 | 생성 보호 | `GenerationGuard`의 JVM당 비대기 1개와 `SharedGenerationBudget`의 DB named lock으로 두 슬롯의 생성 경쟁을 제한한다. 기본 일일 생성 시도 한도 100건(UTC), 일반 HIT에서는 생성 시도와 공급자 요청 0건. 생성 시도는 공급자 전송 횟수와 구분한다. |
 | 테스트·운영 | 기존 MySQL 통합 테스트는 Gemini 서비스 mock을 사용한다. 이번 새 테스트는 Java SDK를 127.0.0.1의 모의 서버에 연결하고 가짜 키를 사용한다. 실제 운영 모델·버전, 유효 옵션·timeout·retry, 프로젝트 청구·한도, 키 유형과 제한, 송신 지역·처리 리전은 **UNKNOWN**이다. |
 
@@ -51,7 +51,7 @@
 
 사용자 ID·이메일·소셜 식별자·전화번호·취향·추천 이력·크레딧·제보 원문·관리자 정보는 구조화된 프롬프트 필드로 전달되지 않는다. 레거시 자유 입력이나 승인 카탈로그 필드 값 자체에 식별 정보가 섞일 수 있다. 새 테스트는 합성 이메일을 넣은 레거시 분석 요청과 신규 경계 400, 신규 평가의 직렬화된 고정 문구·카탈로그 수치, API 경로·헤더 존재·JSON Schema를 루프백에서 확인한다. 레거시 2차 및 사케→음식은 소스 감사 범위다. 기존 MySQL 검증은 신규 입력 거부 시 차감 및 Gemini 호출이 없고 과거 스냅샷 재열람이 유지되는 계약을 다룬다. [외부 요청 회귀 테스트](../../backend/src/test/java/com/sakezuki/backend/recommend/service/GeminiRequestBoundaryTests.java) · [크레딧 통합 검증](../../backend/src/test/java/com/sakezuki/backend/auth/CreditMySqlIntegrationTests.java)
 
-현재 추천 코드의 진단 로그는 캐시 적중·개수·시간을 기록한다. Spring AI 프롬프트·완성문 observation, SDK HTTP 디버그, 프록시/APM 헤더·본문 수집과 예외 원문은 별도 노출 경계다. 평가에서는 프롬프트·응답·HTTP 헤더 캡처와 본문을 포함한 예외·트레이스 저장을 끄고, 임의 실행 ID·분류된 오류 코드·지연·토큰 집계만 남긴다. API Key 값은 출력하지 않는다. 과거 회원 요청 원문·결과는 기존 보존·탈퇴 스크럽 경계를 따르며, 오래된 공용 캐시의 감사·표적 파기·복원 재적용은 별도 승인이 필요하다. 운영 원문과 캐시는 이 단계에서 조회하지 않았다. [레거시 캐시 감사 절차](../development/AUTH-NEXT-11_RELEASE_READINESS.md) · [탈퇴 정리 계약](../development/AUTH-NEXT-10_WITHDRAWAL_CLEANUP.md)
+현재 추천 코드의 진단 로그는 캐시 적중·개수·시간을 기록한다. Spring AI 프롬프트·완성문 observation, SDK HTTP 디버그, 프록시/APM 헤더·본문 수집과 예외 원문은 별도 노출 경계다. 평가에서는 Spring AI chat·chat client의 `observations.log-prompt`·`log-completion`, HTTP 헤더·본문 캡처와 본문을 포함한 예외·트레이스 저장을 끄고, 임의 실행 ID·분류된 오류 코드·지연·토큰 집계만 남긴다. API Key 값은 출력하지 않는다. 과거 회원 요청 원문·결과는 기존 보존·탈퇴 스크럽 경계를 따르며, 오래된 공용 캐시의 감사·표적 파기·복원 재적용은 별도 승인이 필요하다. 운영 원문과 캐시는 이 단계에서 조회하지 않았다. [레거시 캐시 감사 절차](../development/AUTH-NEXT-11_RELEASE_READINESS.md) · [탈퇴 정리 계약](../development/AUTH-NEXT-10_WITHDRAWAL_CLEANUP.md)
 
 ## 격리 평가 구성과 01B 실행 순서
 
@@ -87,7 +87,7 @@ C의 추가분은 24회, $0.0648 예상 및 $0.20928 상한이다. 공급자 재
 
 - 전송하기 직전에 모델·요청 유형·시도 수·입력량·남은 예산을 점검한다. SDK `attempts=1`, Spring 재시도 0 및 스키마 재호출 금지를 실제 모의 전송으로 검증한다. 전송·DNS·연결 실패와 응답 유실 여부도 구분한다. 앱 일일 생성 보호보다 좁은 평가 상한을 유지한다.
 - 직렬화된 음식·후보·JSON Schema까지 포함한 입력에는 승인된 보수적 산정 상한을 적용한다. 로컬 문자 수만으로 공급자 토큰 수를 확정하기 어려우면 상한을 입증할 수 있을 때까지 차단한다. 향후 별도 승인된 `countTokens`를 쓰는 경우 해당 트래픽도 독립적으로 승인하고 계수한다.
-- 요청에 `maxOutputTokens`와 지원되는 thinking 제한을 명시하고 **둘의 합산 과금량**을 제어할 수 있는지 확인한다. 2,048 합계가 보장되지 않으면 예산과 정책을 다시 승인한다. 요청별 명시적 타임아웃(파일럿 시작 제안 20초)을 두고, 일관된 설정으로 두 경로를 비교한다.
+- 서버의 `spring.ai.google.genai.chat.max-output-tokens` 및 모델이 지원하는 `thinking-level` 또는 `thinking-budget`을 검토해 요청에 적용하고 **둘의 합산 과금량**을 제어할 수 있는지 확인한다. 2,048 합계가 보장되지 않으면 예산과 정책을 다시 승인한다. 요청별 명시적 타임아웃(파일럿 시작 제안 20초)을 두고, 일관된 설정으로 두 경로를 비교한다.
 - 공급자 사용량 한도·청구 예산 알림과 로컬 강제 차단을 구분한다. 공급자의 최종 청구에는 적용 티어, 세금, 캐시와 응답 유실 등으로 차이가 생길 수 있다. 결제 프로젝트 한도가 UNKNOWN인 동안 무료 할당량을 전제하지 않는다.
 
 ## 승인 체크리스트와 독립 QA 인수인계
@@ -107,4 +107,4 @@ C의 추가분은 24회, $0.0648 예상 및 $0.20928 상한이다. 공급자 재
 
 이번 준비에서 제품 코드·의존성·스키마는 변경되지 않았다. 추가 파일은 이 문서와 루프백 `GeminiRequestBoundaryTests`이며, [개발 인수인계](../development/HANDOFF.md)에서 연결한다. 직접 검증은 Gradle 의존성 해석, 워크시트 16건 파서 오프라인 실행, Java SDK 루프백 직렬화 표적 테스트, 문서 링크 및 diff 검사다. 과거 모의 HIT p50 16.2ms/p95 59.0ms·유료 MISS 216ms는 AUTH-NEXT-11이 재사용한 모의 결과다. 이번 준비에서 실제 토큰·응답시간·품질 표본은 수집하지 않았다.
 
-기존 P3 `getCandidateFacts()`와 `getCandidateDisplays()` 간 카탈로그 스냅샷 불일치는 확인된 기술 부채로 유지한다. 어휘·한국어 조사·방어회·복합 소스는 RECOMMEND-QUALITY-02A, 추천 이유 템플릿 반복은 후속 품질 개선 대상이다. 레거시 자유 텍스트 전송, 요청별 예산 차단·usage 수집 공백 및 서버의 연령 경계는 실제 평가 또는 공개 실행 게이트에 남겼다. [기존 P3 및 운영 경계](../development/AUTH-NEXT-11_RELEASE_READINESS.md)
+기존 P3 `getCandidateFacts()`와 `getCandidateDisplays()` 간 카탈로그 스냅샷 불일치는 확인된 기술 부채로 유지한다. 어휘·한국어 조사·방어회·복합 소스는 RECOMMEND-QUALITY-02A, 추천 이유 템플릿 반복은 후속 품질 개선 대상이다. 추가 기술 부채는 음식 분석의 프롬프트와 JSON Schema 간 `null` 계약이다. 프롬프트는 불확실한 값에 `null`을 허용하지만 설치된 스키마 검증은 숫자 타입을 요구했다. 같은 모의 `null`을 계속 반환했을 때 경고 4건과 HTTP 4회가 발생했고, 서비스는 마지막 응답을 역직렬화했다. 공급자의 실제 빈도는 미측정이다. 품질 기준선을 유지하고 01B에서 모의 재호출 차단과 이 경우의 실패 분류를 확인한다. 레거시 자유 텍스트 전송, 요청별 예산 차단·usage 수집 공백 및 서버의 연령 경계도 실제 평가 또는 공개 실행 게이트에 남겼다. [기존 P3 및 운영 경계](../development/AUTH-NEXT-11_RELEASE_READINESS.md)
