@@ -4,7 +4,7 @@
 
 ## 이어서 할 일
 
-1. [현재 상태](PROJECT_STATE.md)와 [작업 범위](WORKSTREAMS.md)에서 현재 원격 기준과 작업 충돌을 확인한다. AUTH-NEXT-09까지 병합됐다. 최신 구현과 A1-2 운영 스키마는 V25이며 최초 활성 릴리스는 OPS-03 Blue다.
+1. [현재 상태](PROJECT_STATE.md)와 [작업 범위](WORKSTREAMS.md)에서 현재 원격 기준과 작업 충돌을 확인한다. AUTH-NEXT-10D와 RECOMMEND-NEXT-01B까지 병합됐다. 저장소 스키마는 V29이며, 문서로 확인된 A1-2 운영 기준선은 OPS-03 Blue·V25다.
 2. OPS-03의 GHCR 발행·Artifact 수신, 운영 DB 격리 복원, V18 → V25 적용, 최초 Blue 슬롯 전환 및 Jenkins CD 활성화가 완료됐다. 실제 후속 자동 전환과 호환 슬롯 롤백은 남아 있다. [운영 현황](../operations/OCI_CICD_RUNTIME.md) · [최초 전환 런북](../operations/OCI_FIRST_CUTOVER.md)
 3. 10B는 PR #58로 병합됐다. 10C는 [탈퇴 정리와 최초 혜택](AUTH-NEXT-10_WITHDRAWAL_CLEANUP.md)을 구현한다. [10D 회원 탈퇴·관리자 UI](AUTH-NEXT-10_MEMBER_LIFECYCLE_UI.md) 이후 UGC-NEXT-01, RECOMMEND-NEXT-01, AUTH-NEXT-11 순서로 진행한다. 운영 활성화 전 보존·R2·복원 계약을 확인한다.
 4. [Cloud 설정](CLOUD_SETUP.md)에 따라 공유 도구를 재사용하고 전체 회귀 및 이미지 검증은 GitHub Actions에서 확인한다. UGC 운영 전환은 [격리 리허설](UGC-04B_OPERATIONAL_READINESS.md#최종-독립-qa와-병합)과 [복구 런북](../operations/UGC_BACKUP_RECOVERY_RUNBOOK.md)을 참조한다.
@@ -12,6 +12,8 @@
 [UGC-NEXT-01C 이미지 검수 UI와 운영 인수인계](UGC-NEXT-01C_IMAGE_REVIEW_UI.md)는 세부 계약과 RECOMMEND-NEXT-01 시작 범위를 기록한다. 운영 이미지 검수는 문구·보존·복구 및 V28 수동 전환 승인 이후 활성화한다.
 
 [RECOMMEND-NEXT-01B 공용 후보 평가](RECOMMEND-NEXT-01B_CANDIDATE_RANKING.md)는 V29 수동 전환, 운영 캐시 감사와 AUTH-NEXT-11 실제 모델 비교의 인수인계를 담고 있다.
+
+[AUTH-NEXT-11 통합 검증과 공개 준비](AUTH-NEXT-11_RELEASE_READINESS.md)는 V29 전환, 실제 Gemini 비교, 기능별 활성화 승인 및 독립 QA 인수인계를 기록한다.
 
 ## 중단 시 체크포인트
 
