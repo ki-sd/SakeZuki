@@ -58,7 +58,7 @@ function AdminPreview({ id, asset }: { id: string; asset: string }) {
 }
 
 export default function RevisionReview({ id, current, history }: { id: string; current: ReviewRevision; history: ReviewRevision[] }) {
-    const [comparison, setComparison] = useState(current.parent ?? current.number);
+    const [comparison, setComparison] = useState(history.some(item=>item.number===1) ? 1 : current.number);
     const [shown, setShown] = useState(false);
     const prior = history.find(item => item.number === comparison);
     const oldFields = prior ? revisionFields(prior) : [];
@@ -69,7 +69,7 @@ export default function RevisionReview({ id, current, history }: { id: string; c
         {!!history.length && <label className="grid max-w-xs gap-1 text-sm">비교할 리비전
             <select className="ui-input" value={comparison} onChange={event => setComparison(Number(event.target.value))}>
                 <option value={current.number}>비교 안 함</option>
-                {history.map(item => <option key={item.number} value={item.number}>리비전 {item.number}</option>)}
+                {history.map(item => <option key={item.number} value={item.number}>{item.number===1 ? "제보 원본 · " : ""}리비전 {item.number}</option>)}
             </select>
         </label>}
         <dl className="divide-y divide-stone-200">

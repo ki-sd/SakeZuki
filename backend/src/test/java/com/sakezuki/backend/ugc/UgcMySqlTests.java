@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -23,6 +24,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
@@ -71,6 +73,7 @@ class UgcMySqlTests {
     @Autowired @org.springframework.beans.factory.annotation.Qualifier("deliveryFixtureStore") FakeStore delivery;
     @Autowired @org.springframework.beans.factory.annotation.Qualifier("privateFixtureStore") FakeStore privateDelivery;
     @MockitoSpyBean ReviewImagePolicy reviewPolicy;
+    @Autowired ReviewImages reviewImages;
     @Autowired ImageApprovalJobs imageJobs;
     @Autowired ImageApprovalWorker imageWorker;
     @Autowired com.sakezuki.backend.image.ImagePublicationService publication;
@@ -2011,6 +2014,96 @@ class UgcMySqlTests {
         assertEquals("REQUIRES_REVIEW",denied.path("state").asString());
         assertEquals("INFORMATION_LICENSE_REQUIRED",denied.path("failureCode").asString());
         assertEquals(0,countCatalogName(checked.name()));
+    }
+
+    @Test
+    void reviewUiReadsCurrentLicensesAndTrustedRightsTargets() throws Exception {
+        doReturn(true).when(reviewPolicy).enabled();
+        var fixture=newImageApproval();
+        String ownerPath=ROOT+"/"+fixture.submission()+"/material-licenses";
+        String reviewPath=adminPath(fixture.submission())+"/review-image";
+        var unauthorized=get(member("ROLE_USER"),ownerPath);
+        assertEquals(404,unauthorized.statusCode(),string(unauthorized));
+        assertEquals(403,get(fixture.owner(),reviewPath).statusCode());
+
+        var policy=node(get(fixture.owner(),ROOT+"/material-policy"));
+        assertTrue(policy.path("enabled").asBoolean());
+        assertEquals("ugc-dev-v1",policy.path("policyVersion").asString());
+        assertTrue(policy.path("terms").path("development").asBoolean());
+        var before=node(get(fixture.owner(),ownerPath));
+        assertTrue(before.path("writable").asBoolean());
+        assertEquals(fixture.asset(),before.path("sourceAsset").asString());
+        assertTrue(before.path("licenses").path("information").isNull());
+        acceptInformation(fixture.owner(),fixture.submission(),0);
+        acceptImage(fixture,0);
+        var accepted=node(get(fixture.owner(),ownerPath));
+        var admin=node(get(fixture.admin(),reviewPath));
+        assertEquals(accepted.path("licenses"),admin.path("licenses"));
+        assertEquals(fixture.asset(),admin.path("userAttachment").asString());
+
+        enqueue(fixture);
+        assertFalse(node(get(fixture.owner(),ownerPath)).path("writable").asBoolean());
+        var pending=node(get(fixture.admin(),reviewPath)).path("pendingRightsTarget");
+        assertEquals(fixture.asset(),pending.path("asset").asString());
+        assertTrue(pending.path("sakeNo").isNull());
+        imageWorker.runOnce();
+        long sake=jobView(fixture).path("approval").path("sakeNo").asLong();
+        assertTrue(sake>0);
+        String rightsPath="/api/admin/sake-submissions/image-rights/targets?sakeNo="+sake;
+        assertEquals(403,get(fixture.owner(),rightsPath).statusCode());
+        var published=node(get(fixture.admin(),rightsPath)).get(0);
+        assertEquals(fixture.asset(),published.path("asset").asString());
+        assertEquals(pending.path("root"),published.path("root"));
+        assertTrue(published.path("publiclyAvailable").asBoolean());
+        assertFalse(published.path("rootStopped").asBoolean());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "true, qa-v1, 정보 문구, 이미지 문구, qa-v1, 200",
+            "true, qa-old, 정보 문구, 이미지 문구, qa-v1, 503",
+            "true, qa-v1, '', 이미지 문구, qa-v1, 503",
+            "true, qa-v1, 정보 문구, ' ', qa-v1, 503",
+            "false, qa-v1, 정보 문구, 이미지 문구, qa-v1, 503",
+            "true, qa-v1, 정보 문구, 이미지 문구, qa-old, 422"
+    })
+    void materialConsentRequiresTheTermsServedByTheApprovedPolicy(boolean enabled, String termsVersion,
+            String informationTerms, String imageTerms, String requestedVersion, int expectedStatus) throws Exception {
+        var fixture=newImageApproval();
+        var configured=new ReviewImagePolicy(enabled,"qa-v1",true,false,30,termsVersion,informationTerms,imageTerms);
+        // 격리 서버의 동의 조회·기록에만 동일한 테스트 정책을 적용한다.
+        ReflectionTestUtils.setField(reviewImages,"policy",configured);
+        try {
+            String path=ROOT+"/"+fixture.submission()+"/material-licenses";
+            var presentation=node(get(fixture.owner(),ROOT+"/material-policy"));
+            assertEquals(enabled,presentation.path("enabled").asBoolean());
+            boolean available=expectedStatus!=503;
+            assertEquals(available,node(get(fixture.owner(),path)).path("writable").asBoolean());
+            if (available) {
+                assertEquals("qa-v1",presentation.path("policyVersion").asString());
+                var terms=presentation.path("terms");
+                assertFalse(terms.path("development").asBoolean());
+                assertEquals(informationTerms,terms.path("information").asString());
+                assertEquals(imageTerms,terms.path("image").asString());
+            } else {
+                assertTrue(presentation.path("terms").isNull());
+            }
+
+            for (String material : List.of("INFORMATION","IMAGE")) {
+                var request=new HashMap<String,Object>(Map.of(
+                        "expectedVersion",0,"material",material,"accepted",true,"policyVersion",requestedVersion));
+                if ("IMAGE".equals(material)) request.put("sourceAsset",fixture.asset());
+                var response=post(fixture.owner(),path,null,request);
+                assertEquals(expectedStatus,response.statusCode(),string(response));
+                if (expectedStatus==200) assertEquals(requestedVersion,node(response).path("policy").asString());
+                if (enabled && expectedStatus==503)
+                    assertEquals("이용허락 문구를 확인할 수 없어 동의를 기록할 수 없습니다.",string(response));
+            }
+            assertEquals(expectedStatus==200 ? 2 : 0,db.queryForObject(
+                    "SELECT COUNT(*) FROM SUBMISSION_MATERIAL_LICENSE WHERE submission_id=?",Integer.class,fixture.submission()));
+        } finally {
+            ReflectionTestUtils.setField(reviewImages,"policy",reviewPolicy);
+        }
     }
 
     private void acceptInformation(Member owner,String submission,long version) throws Exception {

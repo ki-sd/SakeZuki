@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
@@ -23,6 +24,21 @@ class ReviewImageController {
     private final ReviewImages images;
 
     ReviewImageController(ReviewImages images) { this.images=images; }
+
+    @GetMapping({UgcController.ROOT+"/material-policy",AdminReviewController.ROOT+"/material-policy"})
+    ReviewImagePolicy.Presentation policy() {
+        return images.presentation();
+    }
+
+    @GetMapping(UgcController.ROOT+"/{id}/material-licenses")
+    ReviewImages.OwnerLicenses licenses(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id) {
+        return images.ownerLicenses(actor(jwt),id);
+    }
+
+    @GetMapping(AdminReviewController.ROOT+"/image-rights/targets")
+    java.util.List<ReviewImages.RightsTarget> targets(@AuthenticationPrincipal Jwt jwt,@RequestParam long sakeNo) {
+        return images.rightsTargets(actor(jwt),sakeNo);
+    }
 
     @GetMapping(ADMIN)
     ReviewImages.Current current(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id) {

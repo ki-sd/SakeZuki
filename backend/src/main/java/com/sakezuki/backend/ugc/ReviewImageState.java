@@ -159,10 +159,13 @@ class ReviewImageState {
     }
 
     void requireInformationLicense(AdminReviewRepository.Head head, String policy) {
-        if (policy==null) return;
+        if (policy!=null && informationLicense(head,policy).isEmpty()) throw new SubmissionErrors.LicenseRequired("INFORMATION");
+    }
+
+    Optional<License> informationLicense(AdminReviewRepository.Head head, String policy) {
         // 이미지 제외는 정보 변경이 아니다. 사용자 보완에서 정보가 바뀌면 새 동의가 필요하다.
-        boolean valid=sql.sql("""
-                SELECT EXISTS (SELECT 1 FROM SUBMISSION_MATERIAL_LICENSE l
+        return sql.sql("""
+                SELECT l.policy_version,l.accepted_at,l.valid_until,l.scope_flags FROM SUBMISSION_MATERIAL_LICENSE l
                     JOIN CATALOG_SUBMISSION s ON s.id=l.submission_id
                     WHERE s.id=? AND s.owner_no=? AND l.revision_no<=? AND l.material='INFORMATION'
                       AND l.policy_version=? AND (l.scope_flags & ?)=?
@@ -172,10 +175,10 @@ class ReviewImageState {
                           WHERE r.submission_id=s.id AND r.revision_no>l.revision_no AND r.revision_no<=?
                             AND (r.revision_kind='MEMBER_REVISION' OR (l.scope_flags & ?)=0)
                             AND JSON_REMOVE(r.payload,'$.attachmentId','$.imageConsent','$.imageRights')
-                                 <> JSON_REMOVE(p.payload,'$.attachmentId','$.imageConsent','$.imageRights')))
+                                 <> JSON_REMOVE(p.payload,'$.attachmentId','$.imageConsent','$.imageRights'))
+                    ORDER BY l.revision_no DESC LIMIT 1
                 """).params(head.id(),head.owner(),head.revision(),policy,PUBLIC_SCOPE,PUBLIC_SCOPE,head.revision(),CORRECT)
-                .query(Boolean.class).single();
-        if (!valid) throw new SubmissionErrors.LicenseRequired("INFORMATION");
+                .query(ReviewImageState::license).optional();
     }
 
     private static License license(java.sql.ResultSet r, int row) throws java.sql.SQLException {

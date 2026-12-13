@@ -8,6 +8,7 @@ import { cancelSubmission, conflict, getSubmission, reviseSubmission, submission
 import { useAuth, useSessionGuard } from "@/components/auth/AuthProvider";
 import SubmissionForm, { rangeFields, textFields } from "./SubmissionForm";
 import PrivatePreview from "./PrivatePreview";
+import MaterialLicenses from "./MaterialLicenses";
 import { statusLabels } from "./SubmissionShell";
 import { submissionDate } from "@/commons/submission-date";
 
@@ -136,6 +137,7 @@ export default function SubmissionDetail({ id }: { id: string }) {
                 </div>
             </form>}
         </section>
+        {open && <MaterialLicenses key={submission.version} id={id} version={submission.version} onRefresh={update}/>}
         {editing && revisable && current && <SubmissionForm key={current.number} initial={current} submissionId={id} onSave={resubmit} />}
         {revisions.some(revision => revision.number !== current?.number) && <section className="ui-panel space-y-3 p-5 sm:p-7">
             <h2 className="text-xl font-semibold">제보 수정 내역</h2>
