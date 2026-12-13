@@ -14,6 +14,7 @@ async function session(page: Page, options = { admin: false, enabled: true }) {
     });
     await page.route("**/api/user/me", route => route.fulfill({ json: { memberNo: 7, email: null, roles: options.admin ? ["ROLE_ADMIN"] : ["ROLE_USER"] } }));
     await page.route("**/api/auth/member-features", route => route.fulfill({ json: { withdrawal: options.enabled, adminMembers: options.enabled } }));
+    await page.route("**/api/admin/sake-submissions/material-policy", route => route.fulfill({ json: { enabled: false, policyVersion: null, terms: null } }));
     await page.route("**/api/user/account", route => route.fulfill({ json: { name: "검증 회원", balance: 10 } }));
     await page.route("**/api/user/credits/ledger*", route => route.fulfill({ json: [] }));
     await page.route("**/api/user/recommendations*", route => route.fulfill({ json: [] }));
