@@ -21,6 +21,8 @@
 
 [RECOMMEND-QUALITY-01C 실제 평가 준비](../qa/RECOMMEND-QUALITY-01C_LIVE_PREFLIGHT.md)는 72개 V2 검토 표본, LIVE 승인 검사와 블라인드 채점 자료를 제공한다. 실제 요청은 토큰·네트워크 및 카탈로그 외부 전송 승인 전까지 차단한다.
 
+[RECOMMEND-QUALITY-02A 음식 정규화](../qa/RECOMMEND-QUALITY-02A_FOOD_NORMALIZATION.md)는 워크시트 16개 수용과 v2 namespace, 별도 거부 세트의 모의 QA를 정리한다. 실제 Gemini 품질 비교는 별도 승인과 LIVE 차단 해소가 필요하다.
+
 ## 중단 시 체크포인트
 
 안전한 변경을 커밋·push하고 필요한 경우 Draft PR을 만든다. 사용자 로컬 파일이나 민감 데이터가 섞이면 분리 전에는 커밋하지 않는다. 작업별 Issue/PR 또는 해당 문서에 아래 최소 정보만 적는다.

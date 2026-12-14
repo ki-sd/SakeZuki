@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKSHEET = ROOT / "docs/qa/AUTH-NEXT-11_GEMINI_EVALUATION.md"
 CATALOG = ROOT / "backend/src/test/resources/recommend-quality/catalog.csv"
 PILOT = ("JP04", "JP05", "KR03", "WEST02")
-UNSUPPORTED = ("KR01", "WEST01", "EDGE01", "EDGE02", "EDGE03")
+REJECTIONS = ROOT / "backend/src/test/resources/recommend-quality/rejected-foods.tsv"
 RUN_ROOT = (Path("/workspace") if Path("/workspace").is_dir() else Path.home()) / ".sakezuki-quality-runs"
 JDBC = "jdbc:mysql://127.0.0.1:3308/sakezuki_auth_it?serverTimezone=UTC&characterEncoding=UTF-8"
 
@@ -32,8 +32,11 @@ def capture(command):
 def plan(mode, run_id, seed_catalog=False):
     rows = re.findall(r"^\| ((?:JP|KR|WEST|EDGE)\d+) \| ([^|]+?) \|", WORKSHEET.read_text(encoding="utf-8"), re.M)
     labels = dict(rows)
-    if len(rows) != 16 or len(labels) != 16 or any(key not in labels for key in PILOT + UNSUPPORTED):
+    if len(rows) != 16 or len(labels) != 16 or any(key not in labels for key in PILOT):
         raise ValueError("Unexpected worksheet dataset")
+    rejected = tuple(dict(line.split("\t", 1) for line in REJECTIONS.read_text(encoding="utf-8").splitlines()))
+    if len(rejected) != 5 or set(rejected).intersection(labels):
+        raise ValueError("Unexpected rejection dataset")
     version = capture(["java", "-version"]).splitlines()
     java = next(line for line in version if 'version "' in line)
     if 'version "21.' not in java:
@@ -51,7 +54,8 @@ def plan(mode, run_id, seed_catalog=False):
         "expectedProviderAttempts": len(PILOT) * 4, "maxAttempts": 16, "automaticRetries": 0,
         "inputLimit": 12000, "outputAndThinkingLimit": 2048, "thinking": "provider default; mock usage only",
         "timeoutSeconds": 20, "maxCostNanoUsd": 150_000_000,
-        "pilot": PILOT, "inputUnsupported": UNSUPPORTED,
+        "pilot": PILOT, "inputUnsupported": rejected, "foodParserVersion": "food-ko-v2",
+        "rejectionInputSha256": hashlib.sha256(REJECTIONS.read_bytes()).hexdigest(),
     }
     catalog = None
     if seed_catalog:
@@ -71,6 +75,7 @@ def run_mock(run_id, manifest, foods, catalog, offline):
     env.update(AUTH_TEST_DB_PASSWORD=secrets.token_urlsafe(32), AUTH_TEST_DB_USER="auth_it", AUTH_TEST_JDBC_URL=JDBC,
                QUALITY_RUN_ID=str(run_id), QUALITY_RUN_ROOT=str(RUN_ROOT), QUALITY_DB_MARKER=secrets.token_hex(24),
                QUALITY_MANIFEST=json.dumps(manifest, ensure_ascii=False), QUALITY_FOODS=base64.b64encode(foods).decode())
+    env["QUALITY_REJECTIONS"] = base64.b64encode(REJECTIONS.read_bytes()).decode()
     if catalog is not None:
         env["QUALITY_CATALOG"] = base64.b64encode(catalog).decode()
     project = f"sakezuki-quality-{uuid.uuid4().hex[:12]}"
@@ -98,7 +103,7 @@ def run_mock(run_id, manifest, foods, catalog, offline):
         if not artifact.is_file():
             raise RuntimeError("MOCK completed without a metrics artifact")
         labels = dict(row.split("\t", 1) for row in foods.decode().splitlines())
-        result, quality = verify_artifacts(artifact.parent, labels, PILOT, UNSUPPORTED, require_complete=True)
+        result, quality = verify_artifacts(artifact.parent, labels, PILOT, manifest["inputUnsupported"], require_complete=True)
         (artifact.parent / "quality-blind.json").write_text(json.dumps(quality, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         (artifact.parent / "artifact-validation.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(result))

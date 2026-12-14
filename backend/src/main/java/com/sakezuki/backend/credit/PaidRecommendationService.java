@@ -28,7 +28,7 @@ public class PaidRecommendationService {
             throw CreditTransactions.error(HttpStatus.BAD_REQUEST, "올바른 Idempotency-Key가 필요합니다.");
         var condition = com.sakezuki.backend.recommend.RecommendationCondition.of(kind, food, sakeNo);
         String input = condition.input();
-        var reservation = transactions.reserve(member, key.toLowerCase(java.util.Locale.ROOT), condition.hash(), kind, input, approval);
+        var reservation = transactions.reserve(member, key.toLowerCase(java.util.Locale.ROOT), condition.hash(), kind, input, approval, food);
         var request = reservation.request();
         if (!reservation.owner()) {
             return replay(request);
