@@ -76,11 +76,11 @@ def run_mock(run_id, manifest, foods, offline):
         subprocess.run(compose + ["exec", "-T", "mysql-auth-test", "sh", "-c",
                                 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root'],
                        env=env, cwd=ROOT, input=sql, text=True, check=True)
-        command = [*wrapper, "authIntegrationTest", "--tests", "*QualityEvaluationMySqlTests", "--no-daemon"]
+        command = [*wrapper, "recommendQualityMockTest", "--tests", "*QualityEvaluationMySqlTests", "--no-daemon"]
         if offline:
             command.append("--offline")
         result = run_owned(command, env=env, cwd=ROOT / "backend")
-        verify_test_reports("backend", "authIntegrationTest", result)
+        verify_test_reports("backend", "recommendQualityMockTest", result)
         if result:
             return result
         artifact = RUN_ROOT / str(run_id) / "metrics.json"

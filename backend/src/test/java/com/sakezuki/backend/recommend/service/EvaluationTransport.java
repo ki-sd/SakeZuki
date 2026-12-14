@@ -51,6 +51,7 @@ final class EvaluationTransport implements Interceptor {
     private int blocked;
     private long committed;
     private boolean stopped;
+    private boolean quotaClosed;
 
     enum Stage { ANALYSIS, LEGACY_RANK, CANDIDATES }
     record Usage(long prompt, long output, long thoughts, long cached, Long total) {
@@ -83,10 +84,8 @@ final class EvaluationTransport implements Interceptor {
     }
 
     synchronized Totals totals() {
-        return new Totals(logicalCalls, attempts, blocked, committed, stopped, List.copyOf(events));
+        return new Totals(logicalCalls, attempts, blocked, committed, stopped || quotaClosed, List.copyOf(events));
     }
-
-    synchronized void stop() { stopped = true; }
 
     OkHttpClient client(Duration timeout) {
         return new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
@@ -94,8 +93,7 @@ final class EvaluationTransport implements Interceptor {
                 .callTimeout(timeout).addInterceptor(this).addNetworkInterceptor(chain -> {
                     var operation = active.get();
                     // OkHttp의 내부 follow-up도 연결마다 이 경계를 다시 통과한다.
-                    if (operation == null || operation.number == 0 || operation.exchangeStarted) reject();
-                    operation.exchangeStarted = true;
+                    startExchange(operation);
                     var response = chain.proceed(chain.request());
                     operation.wireStatus = response.code();
                     return response;
@@ -252,13 +250,18 @@ final class EvaluationTransport implements Interceptor {
     }
 
     private synchronized void reserve(Attempt operation) throws IOException {
-        if (stopped || operation == null || operation.number != 0) reject();
+        if (stopped || quotaClosed || operation == null || operation.number != 0) reject();
         if (attempts >= maxAttempts || committed > budget - RESERVATION) {
-            stopped = true;
+            quotaClosed = true;
             reject();
         }
         committed += RESERVATION;
         operation.number = ++attempts;
+    }
+
+    private synchronized void startExchange(Attempt operation) throws IOException {
+        if (stopped || operation == null || operation.number == 0 || operation.exchangeStarted) reject();
+        operation.exchangeStarted = true;
     }
 
     private synchronized void settle(Attempt operation, long start, Usage usage, String model, String tier,

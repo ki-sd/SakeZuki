@@ -62,7 +62,7 @@ dependencyManagement {
 
 tasks.named('test') {
     dependsOn gradle.includedBuild('image-core').task(':verifyTestReports')
-    useJUnitPlatform { excludeTags 'mysql-integration' }
+    useJUnitPlatform { excludeTags 'mysql-integration', 'recommend-quality' }
 }
 
 tasks.register('authIntegrationTest', Test) {
@@ -100,5 +100,19 @@ tasks.register('securityDependencies') {
             [name: "${it.moduleVersion.id.group}:${it.moduleVersion.id.name}", version: it.moduleVersion.id.version]
         }.unique()
         file("${layout.buildDirectory.get()}/security-dependencies.json").text = groovy.json.JsonOutput.toJson(dependencies)
+    }
+}
+
+tasks.register('recommendQualityMockTest', Test) {
+    description = 'Runs the isolated recommendation evaluation with only a loopback provider.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'recommend-quality' }
+    outputs.upToDateWhen { false }
+    doFirst {
+        if (!System.getenv('QUALITY_RUN_ID') || !System.getenv('QUALITY_DB_MARKER')) {
+            throw new GradleException('Use scripts/recommend_quality.py MOCK to start disposable dependencies.')
+        }
     }
 }

@@ -61,7 +61,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 
-@Tag("mysql-integration")
+@Tag("recommend-quality")
 @EnabledIfEnvironmentVariable(named = "QUALITY_RUN_ID", matches = "[0-9a-f-]{36}")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.config.import=", "server.address=127.0.0.1", "spring.ai.model.chat=none",
@@ -174,7 +174,11 @@ class QualityEvaluationMySqlTests {
                 assertEquals(16, provider.requests());
                 assertEquals(16, gate.totals().attempts());
                 assertEquals(16, gate.totals().logicalCalls());
-                write(directory, "provider-mock.json", gate.totals());
+                write(directory, "provider-mock.json", Map.of("totals", gate.totals(),
+                        "latency", gate.totals().events().stream().collect(Collectors.groupingBy(
+                                event -> event.stage() + "/" + event.state(),
+                                Collectors.collectingAndThen(Collectors.toList(), events ->
+                                        percentiles(events.stream().map(EvaluationTransport.Event::nanos).toList()))))));
             }
             timeoutAndRecovery(directory, http, provider, runId);
         } finally {
@@ -447,8 +451,18 @@ class QualityEvaluationMySqlTests {
                     boolean rejected = group.getKey().endsWith("INPUT_UNSUPPORTED");
                     return Map.of("n", n, "success", successes, "failures", rejected ? 0 : n - successes,
                             "unsupported", rejected ? n : 0, "errorRate", rejected ? 0 : (n - successes) / (double) n,
-                            "p50Nanos", sorted.get((n - 1) / 2), "p95Nanos", sorted.get((int) Math.ceil(n * .95) - 1));
+                            "p50Nanos", sorted.get((n - 1) / 2), "p95Nanos", sorted.get((int) Math.ceil(n * .95) - 1),
+                            "stages", group.getValue().stream().flatMap(row -> row.stageNanos().entrySet().stream())
+                                    .collect(Collectors.groupingBy(Map.Entry::getKey,
+                                            Collectors.mapping(Map.Entry::getValue, Collectors.collectingAndThen(
+                                                    Collectors.toList(), QualityEvaluationMySqlTests::percentiles)))));
                 }));
+    }
+
+    private static Map<String, Number> percentiles(List<Long> values) {
+        var sorted = values.stream().sorted().toList();
+        return Map.of("n", sorted.size(), "p50Nanos", sorted.get((sorted.size() - 1) / 2),
+                "p95Nanos", sorted.get((int) Math.ceil(sorted.size() * .95) - 1));
     }
 
     private void write(Path directory, String name, Object content) throws IOException {
