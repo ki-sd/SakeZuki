@@ -13,6 +13,14 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.mockito.invocation.InvocationOnMock;
+import org.apache.ibatis.executor.Executor;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.plugin.Interceptor;
+import org.apache.ibatis.plugin.Intercepts;
+import org.apache.ibatis.plugin.Invocation;
+import org.apache.ibatis.plugin.Signature;
+import org.apache.ibatis.session.ResultHandler;
+import org.apache.ibatis.session.RowBounds;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -93,6 +101,8 @@ class QualityEvaluationMySqlTests {
     @TestConfiguration
     static class Isolation {
         @Bean @Primary SwitchableProvider mockGemini() { return new SwitchableProvider(); }
+        @Bean StageTimers stageTimers() { return new StageTimers(); }
+        @Bean SqlTimings sqlTimings(StageTimers timers) { return new SqlTimings(timers); }
     }
 
     static class SwitchableProvider implements GeminiRecommendService {
@@ -116,7 +126,7 @@ class QualityEvaluationMySqlTests {
 
     @MockitoBean ChatClient.Builder unusedBuilder;
     @MockitoSpyBean CandidateRecommendationPolicy policy;
-    @MockitoSpyBean RecommendMapper mapper;
+    @Autowired RecommendMapper mapper;
     @MockitoSpyBean RecommendServiceImpl engine;
     @MockitoSpyBean CandidateEvaluationCache candidateCache;
     @MockitoSpyBean CreditTransactions credits;
@@ -128,7 +138,7 @@ class QualityEvaluationMySqlTests {
     @Autowired RefreshTokenService refresh;
     @LocalServerPort int port;
 
-    private final StageTimers timers = new StageTimers();
+    @Autowired StageTimers timers;
     private final List<Sample> samples = new ArrayList<>();
     private final Map<UUID, JsonNode> blind = new HashMap<>();
 
@@ -376,13 +386,29 @@ class QualityEvaluationMySqlTests {
     }
 
     private void installTimers() {
-        doAnswer(call -> timers.time("dbCandidates", call)).when(mapper).getSakeRecommendCandidates(any());
-        doAnswer(call -> timers.time("dbFacts", call)).when(mapper).getCandidateFacts(anyList());
         doAnswer(call -> timers.time("evaluationCache", call)).when(candidateCache).read(anyString());
         doAnswer(call -> timers.time("engine", call)).when(engine).sakeRecommendList(anyString(), nullable(com.sakezuki.backend.onboarding.OnboardingService.Taste.class));
         doAnswer(call -> timers.time("creditReserve", call)).when(credits).reserve(anyLong(), anyString(), anyString(), anyString(), anyString(), nullable(CreditTransactions.Approval.class));
         doAnswer(call -> timers.time("creditComplete", call)).when(credits).complete(anyLong(), anyString(), anyString());
         doAnswer(call -> timers.time("creditRefund", call)).when(credits).refund(anyLong(), anyString(), anyBoolean());
+    }
+
+    @Intercepts(@Signature(type = Executor.class, method = "query",
+            args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class}))
+    record SqlTimings(StageTimers timers) implements Interceptor {
+        @Override public Object intercept(Invocation invocation) throws Throwable {
+            String id = ((MappedStatement) invocation.getArgs()[0]).getId();
+            String stage = switch (id.substring(id.lastIndexOf('.') + 1)) {
+                case "getSakeRecommendCandidates" -> "dbCandidates";
+                case "getCandidateFacts" -> "dbFacts";
+                case "getSakeRecommendList" -> "legacyCache";
+                default -> null;
+            };
+            if (stage == null) return invocation.proceed();
+            long started = System.nanoTime();
+            try { return invocation.proceed(); }
+            finally { timers.record(stage, System.nanoTime() - started); }
+        }
     }
 
     static class StageTimers {
@@ -397,7 +423,9 @@ class QualityEvaluationMySqlTests {
         Object time(String stage, InvocationOnMock invocation) throws Throwable {
             long started = System.nanoTime();
             try { return invocation.callRealMethod(); }
-            finally { record(stage, System.nanoTime() - started); }
+            catch (org.mockito.exceptions.base.MockitoException error) {
+                throw new IllegalStateException("MOCK stage interception failed at " + stage);
+            } finally { record(stage, System.nanoTime() - started); }
         }
     }
 
