@@ -19,6 +19,8 @@
 
 [RECOMMEND-QUALITY-01B 모의 평가 실행기](../qa/RECOMMEND-QUALITY-01B_MOCK_EVALUATION.md)는 V29 격리 DB, 루프백 전송 통제와 블라인드 산출물을 제공한다. 실제 요청 승인은 01C에서 별도로 확인한다.
 
+[RECOMMEND-QUALITY-01C 실제 평가 준비](../qa/RECOMMEND-QUALITY-01C_LIVE_PREFLIGHT.md)는 72개 V2 검토 표본, LIVE 승인 검사와 블라인드 채점 자료를 제공한다. 실제 요청은 토큰·네트워크 및 카탈로그 외부 전송 승인 전까지 차단한다.
+
 ## 중단 시 체크포인트
 
 안전한 변경을 커밋·push하고 필요한 경우 Draft PR을 만든다. 사용자 로컬 파일이나 민감 데이터가 섞이면 분리 전에는 커밋하지 않는다. 작업별 Issue/PR 또는 해당 문서에 아래 최소 정보만 적는다.

@@ -26,6 +26,9 @@ final class EvaluationProvider implements AutoCloseable {
     private final AtomicInteger requests = new AtomicInteger();
     private final AtomicReference<Scenario> scenario = new AtomicReference<>(Scenario.NORMAL);
     private final java.util.concurrent.CountDownLatch delayedResponse = new java.util.concurrent.CountDownLatch(1);
+    private static final java.util.regex.Pattern LEGACY_IDS = java.util.regex.Pattern.compile("\\[sakeNo=(\\d+)]");
+    private static final java.util.regex.Pattern NEW_IDS = java.util.regex.Pattern.compile("(?m)^(\\d+) \\| 종류=");
+    private volatile boolean useOfferedIds;
     private volatile List<Long> candidates = List.of(12L, 13L, 14L);
 
     EvaluationProvider() throws IOException {
@@ -42,6 +45,7 @@ final class EvaluationProvider implements AutoCloseable {
     }
     void scenario(Scenario value) { scenario.set(value); }
     void candidates(List<Long> ids) { candidates = List.copyOf(ids); }
+    void useOfferedIds() { useOfferedIds = true; }
 
     private void respond(HttpExchange exchange) throws IOException {
         try (exchange) {
@@ -50,8 +54,8 @@ final class EvaluationProvider implements AutoCloseable {
                 exchange.sendResponseHeaders(400, -1);
                 return;
             }
-            byte[] input = exchange.getRequestBody().readNBytes(EvaluationTransport.INPUT + 1);
-            if (input.length > EvaluationTransport.INPUT) {
+            byte[] input = exchange.getRequestBody().readNBytes(LiveEvaluationPolicy.BODY_LIMIT + 1);
+            if (input.length > LiveEvaluationPolicy.BODY_LIMIT) {
                 exchange.sendResponseHeaders(413, -1);
                 return;
             }
@@ -86,8 +90,8 @@ final class EvaluationProvider implements AutoCloseable {
                 return;
             }
             String prompt = JSON.readTree(input).path("contents").path(0).path("parts").path(0).path("text").asString();
-            String result = prompt.contains("1차 검색조건:") ? legacy() : prompt.contains("evidence는")
-                    ? ratings(mode == Scenario.TOO_FEW) : mode == Scenario.SCHEMA_NULL
+            String result = prompt.contains("1차 검색조건:") ? legacy(offered(prompt, LEGACY_IDS, 3)) : prompt.contains("evidence는")
+                    ? ratings(offered(prompt, NEW_IDS, 10), mode == Scenario.TOO_FEW) : mode == Scenario.SCHEMA_NULL
                     ? ANALYSIS.replace("\"sakeMeterMin\":-10", "\"sakeMeterMin\":null") : ANALYSIS;
             var envelope = JSON.createObjectNode().put("modelVersion",
                     mode == Scenario.WRONG_MODEL ? "different-fixture" : EvaluationTransport.MODEL + "-fixture")
@@ -101,17 +105,24 @@ final class EvaluationProvider implements AutoCloseable {
         }
     }
 
-    private String legacy() {
+    private List<Long> offered(String prompt, java.util.regex.Pattern pattern, int limit) {
+        if (!useOfferedIds) return candidates;
+        var offered = pattern.matcher(prompt).results().map(match -> Long.parseLong(match.group(1))).distinct().toList();
+        if (offered.size() != 40 || !candidates.containsAll(offered))
+            throw new IllegalStateException("Seed rehearsal must offer 40 allowlisted products");
+        return offered.subList(0, limit);
+    }
+
+    private String legacy(List<Long> ids) {
         var result = JSON.createObjectNode();
         var items = result.putArray("recommendations");
-        for (long id : candidates.subList(0, 3)) items.addObject().put("sakeNo", id).put("reason", "합성 사케 페어링");
+        for (long id : ids.subList(0, 3)) items.addObject().put("sakeNo", id).put("reason", "합성 사케 페어링");
         return JSON.writeValueAsString(result);
     }
 
-    private String ratings(boolean tooFew) {
+    private String ratings(List<Long> ids, boolean tooFew) {
         var result = JSON.createObjectNode();
         var items = result.putArray("candidates");
-        List<Long> ids = candidates;
         for (int i = 0; i < (tooFew ? 2 : ids.size()); i++)
             items.addObject().put("sakeNo", ids.get(i)).put("grade", "STRONG").put("rank", i + 1)
                     .put("reason", "SALT").putArray("evidence").add("STYLE");
