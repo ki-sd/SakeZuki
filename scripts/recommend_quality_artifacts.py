@@ -58,7 +58,9 @@ def verify_artifacts(directory, foods, pilot, unsupported, *, require_complete):
                                                           for v in product.values())):
                 raise ValueError("Unexpected fields or products in blind ranking")
             ids.add(product["no"])
-        if CONTACT.search(json.dumps(row, ensure_ascii=False)):
+        # UUID은 위에서 형식을 검사했다. 연락처 감지는 평가자에게 전달되는 자유 문구에만 적용한다.
+        texts = [row["food"], *(value for sake in row["top"] for value in sake.values() if isinstance(value, str))]
+        if any(CONTACT.search(value) for value in texts):
             raise ValueError("Contact or credential pattern in blind output")
     planned = {(food, arm) for food in pilot for arm in ARMS}.union((food, "OFF") for food in unsupported)
     if require_complete and (observed != planned or len(public) != len(pilot) * len(ARMS)):

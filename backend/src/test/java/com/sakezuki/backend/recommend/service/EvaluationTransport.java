@@ -140,7 +140,8 @@ final class EvaluationTransport implements Interceptor {
     GeminiRecommendService service(Client sdk) {
         var options = GoogleGenAiChatOptions.builder().model(MODEL).temperature(0.4).maxOutputTokens(OUTPUT);
         if (live != null) options.candidateCount(1)
-                .thinkingLevel(org.springframework.ai.google.genai.common.GoogleGenAiThinkingLevel.MINIMAL);
+                .thinkingLevel(org.springframework.ai.google.genai.common.GoogleGenAiThinkingLevel.MINIMAL)
+                .serviceTier(org.springframework.ai.google.genai.common.GoogleGenAiServiceTier.STANDARD);
         var model = GoogleGenAiChatModel.builder().genAiClient(sdk)
                 .options(options.build())
                 .retryTemplate(new RetryTemplate(RetryPolicy.withMaxRetries(0))).build();
@@ -176,9 +177,8 @@ final class EvaluationTransport implements Interceptor {
     }
 
     @Override public Response intercept(Chain chain) throws IOException {
-        Request request = chain.request();
+        Request request = verifyRequest(chain.request());
         Attempt operation = active.get();
-        verifyRequest(request);
         reserve(operation);
         long start = System.nanoTime();
         Usage usage = null;
@@ -264,14 +264,14 @@ final class EvaluationTransport implements Interceptor {
                 && request.method().equals("POST") && url.encodedPath().equals(ENDPOINT);
     }
 
-    private void verifyRequest(Request request) throws IOException {
+    private Request verifyRequest(Request request) throws IOException {
         if (!acceptsEndpoint(request) || request.body() == null || request.body().contentLength() < 0
                 || request.body().contentLength() > bodyLimit) reject();
         var serialized = new Buffer();
         request.body().writeTo(serialized);
         if (serialized.size() > bodyLimit) reject();
+        byte[] body = serialized.readByteArray();
         try {
-            byte[] body = serialized.readByteArray();
             var data = JSON.readTree(body);
             var config = data.path("generationConfig");
             // LIVE은 정확한 직렬화 바이트의 토큰 증거가 필요하다. MOCK은 페이로드 크기만 검사한다.
@@ -281,6 +281,9 @@ final class EvaluationTransport implements Interceptor {
         } catch (RuntimeException invalid) {
             reject();
         }
+        // 토큰 증거를 확인한 바이트를 그대로 보내고 SDK 본문을 다시 직렬화하지 않는다.
+        return live == null ? request : request.newBuilder()
+                .method(request.method(), okhttp3.RequestBody.create(body, request.body().contentType())).build();
     }
 
     private synchronized void reject() throws IOException {

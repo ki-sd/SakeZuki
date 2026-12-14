@@ -35,7 +35,9 @@ record LiveEvaluationPolicy(Map<String, Integer> exactBodyTokenProofs) {
 
     static boolean acceptsEndpoint(Request request) {
         HttpUrl url = request.url();
-        return url.isHttps() && url.host().equals(HOST) && url.port() == 443
+        String hostHeader = request.header("Host");
+        return (hostHeader == null || hostHeader.equalsIgnoreCase(HOST)) && url.isHttps()
+                && url.host().equals(HOST) && url.port() == 443
                 && url.toString().equals(ORIGIN + EvaluationTransport.ENDPOINT)
                 && request.method().equals("POST");
     }

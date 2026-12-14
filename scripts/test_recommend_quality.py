@@ -49,7 +49,7 @@ class ArtifactTests(unittest.TestCase):
         inputs = {"JP04": "야키토리 소금", "EDGE02": "방어회"}
         mapping, samples, rows = [], [], []
         for arm in sorted(ARMS) + ["unsupported"]:
-            identity = str(uuid.uuid4())
+            identity = "abcdabcd-1234-4567-8910-abcdefabcdef" if arm == "LEGACY" else str(uuid.uuid4())
             food = "JP04" if arm in ARMS else "EDGE02"
             row = {"id": identity, "arm": arm if arm in ARMS else "OFF", "foodId": food,
                    "phase": "MISS" if food == "JP04" else "INPUT_UNSUPPORTED"}
