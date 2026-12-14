@@ -11,6 +11,9 @@ import subprocess
 import sys
 import uuid
 
+from recommend_quality_artifacts import verify_artifacts
+from recommend_quality_catalog import build_fixture, fixture_bytes
+from recommend_quality_live import expected_approval, stop_before_live
 from test_auth_integration import run_owned, verify_test_reports, wait_mysql_tcp
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +29,7 @@ def capture(command):
     return subprocess.check_output(command, stderr=subprocess.STDOUT, cwd=ROOT, text=True).strip()
 
 
-def plan(mode, run_id):
+def plan(mode, run_id, seed_catalog=False):
     rows = re.findall(r"^\| ((?:JP|KR|WEST|EDGE)\d+) \| ([^|]+?) \|", WORKSHEET.read_text(encoding="utf-8"), re.M)
     labels = dict(rows)
     if len(rows) != 16 or len(labels) != 16 or any(key not in labels for key in PILOT + UNSUPPORTED):
@@ -50,10 +53,16 @@ def plan(mode, run_id):
         "timeoutSeconds": 20, "maxCostNanoUsd": 150_000_000,
         "pilot": PILOT, "inputUnsupported": UNSUPPORTED,
     }
-    return manifest, inputs
+    catalog = None
+    if seed_catalog:
+        fixture = build_fixture()
+        catalog = fixture_bytes(fixture)
+        manifest.update(fixtureSha256=hashlib.sha256(catalog).hexdigest(),
+                        catalog={key: value for key, value in fixture.items() if key != "products"})
+    return manifest, inputs, catalog
 
 
-def run_mock(run_id, manifest, foods, offline):
+def run_mock(run_id, manifest, foods, catalog, offline):
     # 평가 프로세스에는 공유 개발 도구와 새 합성 값만 전달한다.
     retain = {"PATH", "HOME", "JAVA_HOME", "JAVA_TOOL_OPTIONS", "GRADLE_USER_HOME", "CI", "TZ",
               "TEMP", "TMP", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE",
@@ -62,6 +71,8 @@ def run_mock(run_id, manifest, foods, offline):
     env.update(AUTH_TEST_DB_PASSWORD=secrets.token_urlsafe(32), AUTH_TEST_DB_USER="auth_it", AUTH_TEST_JDBC_URL=JDBC,
                QUALITY_RUN_ID=str(run_id), QUALITY_RUN_ROOT=str(RUN_ROOT), QUALITY_DB_MARKER=secrets.token_hex(24),
                QUALITY_MANIFEST=json.dumps(manifest, ensure_ascii=False), QUALITY_FOODS=base64.b64encode(foods).decode())
+    if catalog is not None:
+        env["QUALITY_CATALOG"] = base64.b64encode(catalog).decode()
     project = f"sakezuki-quality-{uuid.uuid4().hex[:12]}"
     compose = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.auth-test.yaml")]
     wrapper = ["cmd", "/c", "gradlew.bat"] if os.name == "nt" else ["bash", "./gradlew"]
@@ -86,6 +97,11 @@ def run_mock(run_id, manifest, foods, offline):
         artifact = RUN_ROOT / str(run_id) / "metrics.json"
         if not artifact.is_file():
             raise RuntimeError("MOCK completed without a metrics artifact")
+        labels = dict(row.split("\t", 1) for row in foods.decode().splitlines())
+        result, quality = verify_artifacts(artifact.parent, labels, PILOT, UNSUPPORTED, require_complete=True)
+        (artifact.parent / "quality-blind.json").write_text(json.dumps(quality, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        (artifact.parent / "artifact-validation.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(result))
         print(artifact.parent)
         return 0
     finally:
@@ -97,17 +113,30 @@ def main():
     parser.add_argument("mode", nargs="?", choices=("DRY_RUN", "MOCK", "LIVE"), default="DRY_RUN")
     parser.add_argument("--run-id", type=uuid.UUID, default=None)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--seed-catalog", action="store_true", help="Use the review-only V2 catalog projection")
+    parser.add_argument("--approval", type=Path, help="Private LIVE approval record, checked offline")
     args = parser.parse_args()
-    if args.mode == "LIVE":
-        parser.error("LIVE is disabled in 01B")
+    if args.mode == "LIVE" and (args.approval is None or args.run_id is None):
+        parser.error("LIVE requires --run-id and --approval")
+    if args.mode != "LIVE" and args.approval is not None:
+        parser.error("--approval requires LIVE")
     run_id = args.run_id or uuid.uuid4()
-    manifest, foods = plan(args.mode, run_id)
+    manifest, foods, catalog = plan(args.mode, run_id, args.seed_catalog or args.mode == "LIVE")
+    if args.mode == "LIVE":
+        if (RUN_ROOT / str(run_id)).exists():
+            parser.error("Run ID was already claimed")
+        try:
+            stop_before_live(args.approval, manifest)
+        except (ValueError, OSError) as invalid:
+            parser.error(str(invalid) if isinstance(invalid, ValueError) else "Could not read the private approval document")
     if args.mode == "DRY_RUN":
+        if args.seed_catalog:
+            manifest["liveApprovalBindings"] = expected_approval(manifest)
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
         return 0
     if (RUN_ROOT / str(run_id)).exists():
         parser.error("MOCK run ID was already claimed")
-    return run_mock(run_id, manifest, foods, args.offline)
+    return run_mock(run_id, manifest, foods, catalog, args.offline)
 
 
 if __name__ == "__main__":

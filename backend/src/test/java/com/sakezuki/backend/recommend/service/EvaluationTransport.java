@@ -42,6 +42,8 @@ final class EvaluationTransport implements Interceptor {
     private static final JsonMapper JSON = new JsonMapper();
     private static final long MAX_RESPONSE_BYTES = 64 * 1024;
     private final int port;
+    private final int bodyLimit;
+    private final LiveEvaluationPolicy live;
     private final int maxAttempts;
     private final long budget;
     private final ThreadLocal<Attempt> active = new ThreadLocal<>();
@@ -69,11 +71,26 @@ final class EvaluationTransport implements Interceptor {
     }
 
     EvaluationTransport(int port, int maxAttempts, long budget) {
+        this(port, maxAttempts, budget, INPUT, null);
+    }
+
+    static EvaluationTransport seedMock(int port) {
+        return new EvaluationTransport(port, 16, BUDGET, LiveEvaluationPolicy.BODY_LIMIT, null);
+    }
+
+    static EvaluationTransport live(LiveEvaluationPolicy policy, int maxAttempts, long budget) {
+        return new EvaluationTransport(443, maxAttempts, budget, LiveEvaluationPolicy.BODY_LIMIT,
+                java.util.Objects.requireNonNull(policy));
+    }
+
+    private EvaluationTransport(int port, int maxAttempts, long budget, int bodyLimit, LiveEvaluationPolicy live) {
         if (port < 1 || maxAttempts < 1 || maxAttempts > 16 || budget < 1 || budget > BUDGET)
-            throw new IllegalArgumentException("Invalid MOCK limits");
+            throw new IllegalArgumentException("Invalid evaluation limits");
         this.port = port;
         this.maxAttempts = maxAttempts;
         this.budget = budget;
+        this.bodyLimit = bodyLimit;
+        this.live = live;
     }
 
     static Path claimRun(Path root, UUID run) throws IOException {
@@ -92,6 +109,7 @@ final class EvaluationTransport implements Interceptor {
                 .retryOnConnectionFailure(false).connectTimeout(timeout).readTimeout(timeout).writeTimeout(timeout)
                 .callTimeout(timeout).addInterceptor(this).addNetworkInterceptor(chain -> {
                     var operation = active.get();
+                    if (!acceptsEndpoint(chain.request())) reject();
                     // OkHttp의 내부 follow-up도 연결마다 이 경계를 다시 통과한다.
                     startExchange(operation);
                     var response = chain.proceed(chain.request());
@@ -101,16 +119,30 @@ final class EvaluationTransport implements Interceptor {
     }
 
     Client sdk(Duration timeout) {
-        return Client.builder().vertexAI(false).apiKey("mock-fixture").httpOptions(HttpOptions.builder()
-                        .baseUrl("http://127.0.0.1:" + port).apiVersion("v1beta")
+        if (live != null) throw new IllegalStateException("LIVE requires the isolated SDK configuration");
+        return sdk(timeout, "http://127.0.0.1:" + port, "mock-fixture");
+    }
+
+    Client liveSdk(String evaluationKey) {
+        if (live == null || evaluationKey == null || evaluationKey.isBlank())
+            throw new IllegalStateException("Approved evaluation client required");
+        return sdk(Duration.ofSeconds(20), LiveEvaluationPolicy.ORIGIN, evaluationKey);
+    }
+
+    private Client sdk(Duration timeout, String origin, String key) {
+        return Client.builder().vertexAI(false).apiKey(key).httpOptions(HttpOptions.builder()
+                        .baseUrl(origin).apiVersion("v1beta")
                         .timeout(Math.toIntExact(timeout.toMillis())).retryOptions(HttpRetryOptions.builder().attempts(1))
                         .build())
                 .clientOptions(ClientOptions.builder().customHttpClient(client(timeout)).build()).build();
     }
 
     GeminiRecommendService service(Client sdk) {
+        var options = GoogleGenAiChatOptions.builder().model(MODEL).temperature(0.4).maxOutputTokens(OUTPUT);
+        if (live != null) options.candidateCount(1)
+                .thinkingLevel(org.springframework.ai.google.genai.common.GoogleGenAiThinkingLevel.MINIMAL);
         var model = GoogleGenAiChatModel.builder().genAiClient(sdk)
-                .options(GoogleGenAiChatOptions.builder().model(MODEL).temperature(0.4).maxOutputTokens(OUTPUT).build())
+                .options(options.build())
                 .retryTemplate(new RetryTemplate(RetryPolicy.withMaxRetries(0))).build();
         var delegate = new GeminiRecommendServiceImpl(ChatClient.builder(model));
         return new GeminiRecommendService() {
@@ -137,7 +169,7 @@ final class EvaluationTransport implements Interceptor {
             return work.get();
         } catch (RuntimeException failure) {
             // 공급자/SDK 예외에 요청 또는 응답 본문이 포함될 수 있어 앱 쪽에는 고정 메시지만 전달한다.
-            throw new IllegalStateException("MOCK provider operation failed");
+            throw new IllegalStateException("Evaluation provider operation failed");
         } finally {
             active.remove();
         }
@@ -172,14 +204,17 @@ final class EvaluationTransport implements Interceptor {
                 }
                 JsonNode data = JSON.readTree(payload.bytes());
                 var receivedModel = data.path("modelVersion").asString("");
-                if (!(receivedModel.equals(MODEL) || receivedModel.equals(MODEL + "-fixture"))) {
+                String receivedTier = data.path("serviceTier").asString("");
+                boolean allowedModel = live == null ? receivedModel.equals(MODEL) || receivedModel.equals(MODEL + "-fixture")
+                        : LiveEvaluationPolicy.acceptsResponse(receivedModel, receivedTier);
+                if (!allowedModel) {
                     response.close();
-                    state = "MODEL_MISMATCH";
+                    state = live == null ? "MODEL_MISMATCH" : "MODEL_OR_TIER_MISMATCH";
                     violation = true;
                     throw new IOException("Unexpected MOCK model version");
                 }
                 model = receivedModel;
-                String receivedTier = data.path("serviceTier").asString("");
+                if (live != null) receivedTier = receivedTier.toLowerCase(java.util.Locale.ROOT);
                 if (List.of("standard", "priority", "flex").contains(receivedTier)) tier = receivedTier;
                 var metadata = data.path("usageMetadata");
                 usage = usage(metadata);
@@ -221,24 +256,28 @@ final class EvaluationTransport implements Interceptor {
         }
     }
 
-    private void verifyRequest(Request request) throws IOException {
+    private boolean acceptsEndpoint(Request request) {
+        if (live != null) return LiveEvaluationPolicy.acceptsEndpoint(request);
         var url = request.url();
-        if (!url.scheme().equals("http") || !url.host().equals("127.0.0.1") || url.port() != port
-                || url.query() != null || url.fragment() != null || !url.username().isEmpty() || !url.password().isEmpty()
-                || !request.method().equals("POST") || !url.encodedPath().equals(ENDPOINT)
-                || request.body() == null || request.body().contentLength() < 0 || request.body().contentLength() > INPUT) {
-            reject();
-        }
+        return url.scheme().equals("http") && url.host().equals("127.0.0.1") && url.port() == port
+                && url.query() == null && url.fragment() == null && url.username().isEmpty() && url.password().isEmpty()
+                && request.method().equals("POST") && url.encodedPath().equals(ENDPOINT);
+    }
+
+    private void verifyRequest(Request request) throws IOException {
+        if (!acceptsEndpoint(request) || request.body() == null || request.body().contentLength() < 0
+                || request.body().contentLength() > bodyLimit) reject();
         var serialized = new Buffer();
         request.body().writeTo(serialized);
-        if (serialized.size() > INPUT) reject();
+        if (serialized.size() > bodyLimit) reject();
         try {
-            var data = JSON.readTree(serialized.readByteArray());
+            byte[] body = serialized.readByteArray();
+            var data = JSON.readTree(body);
             var config = data.path("generationConfig");
-            // MOCK에서는 실제 직렬화된 바이트를 검증한다. Google 토큰 상한의 증명에는 사용하지 않는다.
+            // LIVE은 정확한 직렬화 바이트의 토큰 증거가 필요하다. MOCK은 페이로드 크기만 검사한다.
             if (!config.path("maxOutputTokens").isIntegralNumber()
                     || config.path("maxOutputTokens").asLong() < 1 || config.path("maxOutputTokens").asLong() > OUTPUT
-                    || data.has("tools") || data.has("cachedContent")) reject();
+                    || data.has("tools") || data.has("cachedContent") || live != null && !live.acceptsPayload(body, data)) reject();
         } catch (RuntimeException invalid) {
             reject();
         }
@@ -246,7 +285,7 @@ final class EvaluationTransport implements Interceptor {
 
     private synchronized void reject() throws IOException {
         blocked++;
-        throw new IOException("MOCK transport blocked");
+        throw new IOException("Evaluation transport blocked");
     }
 
     private synchronized void reserve(Attempt operation) throws IOException {

@@ -149,7 +149,8 @@ class QualityEvaluationMySqlTests {
         assertEquals("MOCK", manifest.path("approvedMode").asString());
         manifest.put("namespace", policy.namespace());
         var foods = foods(manifest);
-        var ids = catalog(manifest);
+        boolean seed = System.getenv("QUALITY_CATALOG") != null;
+        var ids = catalog(manifest, seed);
         write(directory, "manifest.json", manifest);
         installTimers();
         var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(CandidateRecommendationService.class);
@@ -167,10 +168,11 @@ class QualityEvaluationMySqlTests {
         try (var provider = new EvaluationProvider(); var http = HttpClient.newBuilder()
                 .proxy(ProxySelector.of(null)).followRedirects(HttpClient.Redirect.NEVER).build()) {
             provider.candidates(ids);
-            var gate = new EvaluationTransport(provider.port(), 16, BUDGET);
+            if (seed) provider.useOfferedIds();
+            var gate = seed ? EvaluationTransport.seedMock(provider.port()) : new EvaluationTransport(provider.port(), 16, BUDGET);
             try (var sdk = gate.sdk(Duration.ofSeconds(20))) {
                 mockGemini.delegate = gate.service(sdk);
-                pilot(http, foods, ids, gate);
+                pilot(http, foods, ids, gate, seed);
                 assertEquals(16, provider.requests());
                 assertEquals(16, gate.totals().attempts());
                 assertEquals(16, gate.totals().logicalCalls());
@@ -197,7 +199,7 @@ class QualityEvaluationMySqlTests {
         write(directory, "metrics.json", Map.of("samples", samples, "percentiles", summarize(samples)));
     }
 
-    private void pilot(HttpClient http, List<Food> foods, List<Long> ids, EvaluationTransport gate) throws Exception {
+    private void pilot(HttpClient http, List<Food> foods, List<Long> ids, EvaluationTransport gate, boolean seed) throws Exception {
         var baseline = member("NONE");
         var sweet = member("SWEET");
         var dry = member("DRY");
@@ -208,17 +210,19 @@ class QualityEvaluationMySqlTests {
             evaluate(http, food, baseline, "LEGACY", "MISS", 200, gate, 2, true);
             doReturn(true).when(policy).enabled();
             var defaultRows = evaluate(http, food, baseline, "OFF", "MISS", 200, gate, 2, true);
-            assertEquals(ids.subList(0, 3), recommendationIds(defaultRows));
+            if (!seed) assertEquals(ids.subList(0, 3), recommendationIds(defaultRows));
             doReturn(1).when(policy).rise();
             var sweetOne = evaluate(http, food, sweet, "SWEET_1", "HIT", 200, gate, 0, true);
             var dryOne = evaluate(http, food, dry, "DRY_1", "HIT", 200, gate, 0, true);
             doReturn(2).when(policy).rise();
             var sweetTwo = evaluate(http, food, sweet, "SWEET_2", "HIT", 200, gate, 0, true);
             var dryTwo = evaluate(http, food, dry, "DRY_2", "HIT", 200, gate, 0, true);
-            assertNotEquals(recommendationIds(defaultRows), recommendationIds(sweetOne));
-            assertNotEquals(recommendationIds(sweetOne), recommendationIds(sweetTwo));
-            assertNotEquals(recommendationIds(defaultRows), recommendationIds(dryOne));
-            assertNotEquals(recommendationIds(dryOne), recommendationIds(dryTwo));
+            if (!seed) {
+                assertNotEquals(recommendationIds(defaultRows), recommendationIds(sweetOne));
+                assertNotEquals(recommendationIds(sweetOne), recommendationIds(sweetTwo));
+                assertNotEquals(recommendationIds(defaultRows), recommendationIds(dryOne));
+                assertNotEquals(recommendationIds(dryOne), recommendationIds(dryTwo));
+            }
             assertEquals(recommendationIds(defaultRows),
                     recommendationIds(evaluate(http, food, warm, "WARM", "HIT", 200, gate, 0, true)));
         }
@@ -231,6 +235,7 @@ class QualityEvaluationMySqlTests {
             }
         }
         assertEquals(4, db.queryForObject("SELECT COUNT(*) FROM RECOMMEND_CANDIDATE_EVALUATION WHERE payload IS NOT NULL", Integer.class));
+        if (seed) return;
         // 근거가 없는 6번은 카탈로그와 캐시를 수정하지 않고 동일 평가의 순위에서 보호되는지 확인한다.
         var facts = mapper.getCandidateFacts(ids).stream().collect(Collectors.toMap(CandidateFacts::sakeNo, value -> value));
         var rated = CandidateRanker.validate(List.of(assessment(ids.get(0), 1), assessment(ids.get(5), 2),
@@ -358,15 +363,16 @@ class QualityEvaluationMySqlTests {
         return foods;
     }
 
-    private List<Long> catalog(JsonNode manifest) throws IOException {
+    private List<Long> catalog(JsonNode manifest, boolean seed) throws IOException {
         assertEquals("29", db.queryForObject("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank DESC LIMIT 1", String.class));
+        db.update("DELETE FROM SAKE_RECOMMEND_PROFILE");
+        db.update("DELETE FROM RECOMMEND_SAKE");
+        if (seed) return seedCatalog(manifest);
         String fixture;
         try (var resource = getClass().getResourceAsStream("/recommend-quality/catalog.csv")) {
             fixture = new String(Objects.requireNonNull(resource).readAllBytes(), StandardCharsets.UTF_8);
         }
         assertEquals(manifest.path("fixtureSha256").asString(), CandidateRecommendationPolicy.digest(fixture));
-        db.update("DELETE FROM SAKE_RECOMMEND_PROFILE");
-        db.update("DELETE FROM RECOMMEND_SAKE");
         db.update("INSERT INTO BREWERY(source_id,name_ja,name_ko) VALUES('mock-pairings','評価用','합성 양조장')");
         long brewery = db.queryForObject("SELECT no FROM BREWERY WHERE source_id='mock-pairings'", Long.class);
         var ids = new ArrayList<Long>();
@@ -388,6 +394,36 @@ class QualityEvaluationMySqlTests {
         assertEquals(7, ids.size());
         return ids;
     }
+
+    private List<Long> seedCatalog(JsonNode manifest) {
+        String fixture = new String(Base64.getDecoder().decode(System.getenv("QUALITY_CATALOG")), StandardCharsets.UTF_8);
+        assertEquals(manifest.path("fixtureSha256").asString(), CandidateRecommendationPolicy.digest(fixture));
+        var ids = new ArrayList<Long>();
+        for (JsonNode row : json.readTree(fixture).path("products")) {
+            long no = row.path("no").asLong();
+            assertEquals(1, db.update("""
+                    UPDATE SAKE SET name_ja=?, name_ko=?, sake_type=?, rice=?, rice_ko=?, sake_meter_value=?,
+                       acidity=?, polishing_ratio=?, alcohol_percentage=?, image_url=NULL
+                    WHERE no=? AND brewery_no=?
+                    """, field(row, "name_ja"), field(row, "name_ko"), field(row, "sake_type"), field(row, "rice"),
+                    field(row, "rice_ko"), field(row, "sake_meter_value"), field(row, "acidity"),
+                    field(row, "polishing_ratio"), field(row, "alcohol_percentage"), no, row.path("brewery_no").asLong()));
+            assertEquals(field(row, "prefecture"), db.queryForObject(
+                    "SELECT prefecture FROM BREWERY WHERE no=?", String.class, row.path("brewery_no").asLong()));
+            JsonNode profile = row.path("profile");
+            db.update("""
+                    INSERT INTO SAKE_RECOMMEND_PROFILE(sake_no,sake_meter_min,sake_meter_max,acidity_min,
+                        acidity_max,polishing_ratio_min,polishing_ratio_max) VALUES(?,?,?,?,?,?,?)
+                    """, no, field(profile, "sake_meter_min"), field(profile, "sake_meter_max"), field(profile, "acidity_min"),
+                    field(profile, "acidity_max"), field(profile, "polishing_ratio_min"), field(profile, "polishing_ratio_max"));
+            ids.add(no);
+        }
+        assertEquals(72, ids.size());
+        assertEquals(72, ids.stream().distinct().count());
+        return ids;
+    }
+
+    private static String field(JsonNode row, String field) { return row.path(field).asString(null); }
 
     private void installTimers() {
         doAnswer(call -> timers.time("evaluationCache", call)).when(candidateCache).read(anyString());
