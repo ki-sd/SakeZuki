@@ -76,7 +76,6 @@ class QualityEvaluationMySqlTests {
     private static final Map<String, String> CATALOG_FIELDS = Map.of("no", "no", "nameKo", "name", "sakeType", "type",
             "sakeMeterValue", "meter", "acidity", "acidity", "polishingRatio", "polishing", "reason", "reason");
     private static final Set<String> PILOT = Set.of("JP04", "JP05", "KR03", "WEST02");
-    private static final Set<String> UNSUPPORTED = Set.of("KR01", "WEST01", "EDGE01", "EDGE02", "EDGE03");
 
     @DynamicPropertySource static void isolatedDb(DynamicPropertyRegistry properties) {
         String url = System.getenv("AUTH_TEST_JDBC_URL");
@@ -148,7 +147,11 @@ class QualityEvaluationMySqlTests {
         var manifest = json.readValue(System.getenv("QUALITY_MANIFEST"), tools.jackson.databind.node.ObjectNode.class);
         assertEquals("MOCK", manifest.path("approvedMode").asString());
         manifest.put("namespace", policy.namespace());
-        var foods = foods(manifest);
+        assertEquals(PairingFood.VERSION, manifest.path("foodParserVersion").asString());
+        var foods = foods("QUALITY_FOODS", manifest.path("foodInputSha256").asString(), 16);
+        var rejected = foods("QUALITY_REJECTIONS", manifest.path("rejectionInputSha256").asString(), 5);
+        assertEquals(manifest.path("inputUnsupported").valueStream().map(JsonNode::asString).toList(),
+                rejected.stream().map(Food::id).toList());
         boolean seed = System.getenv("QUALITY_CATALOG") != null;
         var ids = catalog(manifest, seed);
         write(directory, "manifest.json", manifest);
@@ -172,7 +175,7 @@ class QualityEvaluationMySqlTests {
             var gate = seed ? EvaluationTransport.seedMock(provider.port()) : new EvaluationTransport(provider.port(), 16, BUDGET);
             try (var sdk = gate.sdk(Duration.ofSeconds(20))) {
                 mockGemini.delegate = gate.service(sdk);
-                pilot(http, foods, ids, gate, seed);
+                pilot(http, foods, rejected, ids, gate, seed);
                 assertEquals(16, provider.requests());
                 assertEquals(16, gate.totals().attempts());
                 assertEquals(16, gate.totals().logicalCalls());
@@ -199,7 +202,7 @@ class QualityEvaluationMySqlTests {
         write(directory, "metrics.json", Map.of("samples", samples, "percentiles", summarize(samples)));
     }
 
-    private void pilot(HttpClient http, List<Food> foods, List<Long> ids, EvaluationTransport gate, boolean seed) throws Exception {
+    private void pilot(HttpClient http, List<Food> foods, List<Food> rejected, List<Long> ids, EvaluationTransport gate, boolean seed) throws Exception {
         var baseline = member("NONE");
         var sweet = member("SWEET");
         var dry = member("DRY");
@@ -226,13 +229,10 @@ class QualityEvaluationMySqlTests {
             assertEquals(recommendationIds(defaultRows),
                     recommendationIds(evaluate(http, food, warm, "WARM", "HIT", 200, gate, 0, true)));
         }
-        for (var food : foods) {
-            if (UNSUPPORTED.contains(food.id())) {
-                assertThrows(ResponseStatusException.class, () -> PairingFood.parse(food.name()));
-                evaluate(http, food, baseline, "OFF", "INPUT_UNSUPPORTED", 400, gate, 0, false);
-            } else {
-                assertNotNull(PairingFood.parse(food.name()));
-            }
+        for (var food : foods) assertNotNull(PairingFood.parse(food.name()));
+        for (var food : rejected) {
+            assertThrows(ResponseStatusException.class, () -> PairingFood.parse(food.name()));
+            evaluate(http, food, baseline, "OFF", "INPUT_UNSUPPORTED", 400, gate, 0, false);
         }
         assertEquals(4, db.queryForObject("SELECT COUNT(*) FROM RECOMMEND_CANDIDATE_EVALUATION WHERE payload IS NOT NULL", Integer.class));
         if (seed) return;
@@ -354,12 +354,12 @@ class QualityEvaluationMySqlTests {
         return new User(member, bearer);
     }
 
-    private List<Food> foods(JsonNode manifest) {
-        String input = new String(Base64.getDecoder().decode(System.getenv("QUALITY_FOODS")), StandardCharsets.UTF_8);
-        assertEquals(manifest.path("foodInputSha256").asString(), CandidateRecommendationPolicy.digest(input));
+    private List<Food> foods(String variable, String digest, int expected) {
+        String input = new String(Base64.getDecoder().decode(System.getenv(variable)), StandardCharsets.UTF_8);
+        assertEquals(digest, CandidateRecommendationPolicy.digest(input));
         var foods = input.lines().map(line -> line.split("\t", 2)).map(row -> new Food(row[0], row[1])).toList();
-        assertEquals(16, foods.size());
-        assertEquals(16, foods.stream().map(Food::id).distinct().count());
+        assertEquals(expected, foods.size());
+        assertEquals(expected, foods.stream().map(Food::id).distinct().count());
         return foods;
     }
 
@@ -428,7 +428,7 @@ class QualityEvaluationMySqlTests {
     private void installTimers() {
         doAnswer(call -> timers.time("evaluationCache", call)).when(candidateCache).read(anyString());
         doAnswer(call -> timers.time("engine", call)).when(engine).sakeRecommendList(anyString(), nullable(com.sakezuki.backend.onboarding.OnboardingService.Taste.class));
-        doAnswer(call -> timers.time("creditReserve", call)).when(credits).reserve(anyLong(), anyString(), anyString(), anyString(), anyString(), nullable(CreditTransactions.Approval.class));
+        doAnswer(call -> timers.time("creditReserve", call)).when(credits).reserve(anyLong(), anyString(), anyString(), anyString(), anyString(), nullable(CreditTransactions.Approval.class), nullable(String.class));
         doAnswer(call -> timers.time("creditComplete", call)).when(credits).complete(anyLong(), anyString(), anyString());
         doAnswer(call -> timers.time("creditRefund", call)).when(credits).refund(anyLong(), anyString(), anyBoolean());
     }

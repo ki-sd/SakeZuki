@@ -34,21 +34,36 @@ class CandidateEvaluationCacheMySqlTests {
         var green=new CandidateEvaluationCache(sql,json,Clock.fixed(start.plusSeconds(901),ZoneOffset.UTC),policy);
         String key=CandidateRecommendationPolicy.digest(UUID.randomUUID().toString());
         var food=PairingFood.parse("생선구이");
+        String previousNamespace=CandidateRecommendationPolicy.digest(String.join("\n","sake-ko-assessment-v1",
+                "food-ko-v1",CandidateRecommendationPolicy.PROMPTS,CandidateRecommendationPolicy.RETRIEVAL,
+                policy.model(),"0.4","40","10"));
+        var evaluation=new CandidateEvaluationCache.Evaluation(new SakeRecommendCondition(),
+                LongStream.rangeClosed(1,3).mapToObj(id->new CandidateRanker.Rated(new CandidateAssessment(id,
+                        CandidateAssessment.Grade.GOOD,(int)id,CandidateAssessment.Reason.TEXTURE,List.of()),"fixture")).toList());
         try {
+            sql.sql("""
+                    INSERT INTO RECOMMEND_CANDIDATE_EVALUATION
+                    (evaluation_namespace,food_key,generation,food_label,model,prompt_version,retrieval_version,payload,generated_at,expires_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)
+                    """).params(previousNamespace,key,UUID.randomUUID().toString(),food.display(),policy.model(),
+                            CandidateRecommendationPolicy.PROMPTS,CandidateRecommendationPolicy.RETRIEVAL,
+                            json.writeValueAsString(evaluation),start.minusSeconds(10).getEpochSecond(),
+                            start.plusSeconds(3600).getEpochSecond()).update();
+            assertNotEquals(previousNamespace,policy.namespace());
+            assertNull(blue.read(key));
             var first=blue.claim(key,food,null);
             assertNull(blue.fresh(blue.read(key)));
             assertThrows(ResponseStatusException.class,()->green.claim(key,food,null));
             var next=green.claim(key,food,green.read(key));
-            var evaluation=new CandidateEvaluationCache.Evaluation(new SakeRecommendCondition(),
-                    LongStream.rangeClosed(1,3).mapToObj(id->new CandidateRanker.Rated(new CandidateAssessment(id,
-                            CandidateAssessment.Grade.GOOD,(int)id,CandidateAssessment.Reason.TEXTURE,List.of()),"fixture")).toList());
             green.publish(key,next,evaluation);
             assertThrows(ResponseStatusException.class,()->blue.publish(key,first,evaluation));
             assertEquals(next,blue.read(key).generation());
             assertEquals(3,blue.fresh(blue.read(key)).candidates().size());
+            assertEquals(2,sql.sql("SELECT COUNT(*) FROM RECOMMEND_CANDIDATE_EVALUATION WHERE food_key=?")
+                    .param(key).query(Integer.class).single());
         } finally {
-            sql.sql("DELETE FROM RECOMMEND_CANDIDATE_EVALUATION WHERE evaluation_namespace=? AND food_key=?")
-                    .params(policy.namespace(),key).update();
+            sql.sql("DELETE FROM RECOMMEND_CANDIDATE_EVALUATION WHERE food_key=?")
+                    .param(key).update();
         }
     }
 }

@@ -61,6 +61,11 @@ public class CreditTransactions {
 
     @Transactional
     public Reservation reserve(Long member, String key, String hash, String kind, String input, Approval approval) {
+        return reserve(member, key, hash, kind, input, approval, input);
+    }
+
+    @Transactional
+    public Reservation reserve(Long member, String key, String hash, String kind, String input, Approval approval, String rawInput) {
         // All credit writers serialize on MEMBER then CREDIT_ACCOUNT before touching requests, usage or grants.
         if (!"ACTIVE".equals(mapper.lockMember(member))) throw error(HttpStatus.UNAUTHORIZED, "사용할 수 없는 계정입니다.");
         boolean cohort = mapper.onboardingSignup(member);
@@ -83,9 +88,9 @@ public class CreditTransactions {
             return new Reservation(existing, false, null);
         }
 
-        // 이전 요청 재생을 먼저 확인하고, 새 요청만 차감 전에 정제 가능 여부를 검사한다.
+        // 신규 주문은 trim 이전의 제어 문자까지 검사한다. 기존 키의 해시와 스냅샷 재생 규칙은 유지한다.
         if ("SAKE".equals(kind) && candidatePolicy.enabled())
-            com.sakezuki.backend.recommend.PairingFood.parse(input);
+            com.sakezuki.backend.recommend.PairingFood.parse(rawInput);
         var instant = clock.instant();
         long now = instant.getEpochSecond();
         LocalDate date = instant.atZone(SERVICE_ZONE).toLocalDate();

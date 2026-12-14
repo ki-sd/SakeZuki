@@ -558,6 +558,10 @@ class CreditMySqlIntegrationTests {
         assertEquals(400,assertThrows(ResponseStatusException.class,()->paid.recommend(other,invalidKey,
                 "SAKE","야키토리 소금 개인 연락처",null)).getStatusCode().value());
         assertNull(mapper.byKey(other,invalidKey));
+        String paddedKey=UUID.randomUUID().toString();
+        assertEquals(400,assertThrows(ResponseStatusException.class,()->paid.recommend(other,paddedKey,
+                "SAKE","\t야키토리 소금",null)).getStatusCode().value());
+        assertNull(mapper.byKey(other,paddedKey));
         assertEquals(9,mapper.balance(other));
         verifyNoInteractions(gemini);
 
@@ -593,7 +597,7 @@ class CreditMySqlIntegrationTests {
         long miss=System.nanoTime()-missStarted;
         assertEquals(List.of(ids.get(1),ids.get(0),ids.get(3)),recommendationIds(snapshot));
         assertTrue(json.readTree(snapshot).path("personalized").asBoolean());
-        String shared=paid.recommend(other,UUID.randomUUID().toString(),"SAKE","닭꼬치 소금",null);
+        String shared=paid.recommend(other,UUID.randomUUID().toString(),"SAKE","소금으로 구운 닭꼬치",null);
         assertEquals(ids.subList(0,3),recommendationIds(shared));
         assertFalse(json.readTree(shared).has("personalized"));
         String commonPayload=db.queryForObject("SELECT payload FROM RECOMMEND_CANDIDATE_EVALUATION WHERE food_label='야키토리 소금'",
@@ -632,6 +636,21 @@ class CreditMySqlIntegrationTests {
         assertEquals(snapshot,paid.recommend(member,key,"SAKE","야키토리 소금",null));
         assertEquals(9,mapper.balance(member));
         assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM RECOMMEND_CANDIDATE_EVALUATION WHERE food_label='야키토리 소금'",Integer.class));
+
+        String tare = "야키토리 타레";
+        when(gemini.analyzeFood(tare)).thenReturn(condition);
+        when(gemini.assessCandidates(eq(PairingFood.parse(tare)),anyList())).thenReturn(List.of(
+                rated(ids.get(0),1), rated(ids.get(2),2),
+                new CandidateAssessment(ids.get(1), CandidateAssessment.Grade.STRONG, 3,
+                        CandidateAssessment.Reason.SAUCE, List.of(CandidateFacts.Evidence.STYLE))));
+        var tareKey=UUID.randomUUID().toString();
+        String tareSnapshot=paid.recommend(other,tareKey,"SAKE","타레로 구운 닭꼬치",null);
+        assertEquals(tareSnapshot,paid.recommend(other,tareKey,"SAKE","타레로 구운 닭꼬치",null));
+        assertEquals(2,db.queryForObject("""
+                SELECT COUNT(DISTINCT food_key) FROM RECOMMEND_CANDIDATE_EVALUATION
+                WHERE food_label IN ('야키토리 소금','야키토리 타레') AND evaluation_namespace=?
+                """,Integer.class,candidatePolicy.namespace()));
+        org.mockito.Mockito.verify(gemini).analyzeFood(tare);
     }
 
     @Test void invalidCandidateEvaluationRefundsAndDoesNotPublish() {
