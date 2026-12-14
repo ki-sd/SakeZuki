@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import uuid
 
-from recommend_quality_artifacts import ARMS, verify_artifacts
+from recommend_quality_artifacts import ARMS, SCORING_FIELDS, verify_artifacts
 from recommend_quality_catalog import build_fixture, fixture_bytes, SEED
 from recommend_quality_live import expected_approval, stop_before_live, verify_approval
 
@@ -62,8 +62,8 @@ class ArtifactTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
 
-            def verify(entries, statuses=samples, arms=mapping, complete=True):
-                for name, data in {"blind": {"synthetic": True, "scoringFields": [], "rows": entries},
+            def verify(entries, statuses=samples, arms=mapping, complete=True, scoring=SCORING_FIELDS):
+                for name, data in {"blind": {"synthetic": True, "scoringFields": scoring, "rows": entries},
                                    "private-mapping": arms, "metrics": {"samples": statuses}}.items():
                     (root / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
                 return verify_artifacts(root, inputs, ("JP04",), ("EDGE02",), require_complete=complete)
@@ -77,6 +77,8 @@ class ArtifactTests(unittest.TestCase):
             for invalid in (rows + rows[:1], rows[:-1], [{**rows[0], "arm": "OFF"}, *rows[1:]]):
                 with self.assertRaises(ValueError):
                     verify(invalid)
+            with self.assertRaisesRegex(ValueError, "Unexpected blind document"):
+                verify(rows, scoring=["unexpected review metadata"])
             leaked = copy.deepcopy(rows)
             leaked[0]["top"][0]["reason"] = "example@example.invalid"
             with self.assertRaisesRegex(ValueError, "credential"):

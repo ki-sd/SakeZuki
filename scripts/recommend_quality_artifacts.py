@@ -6,6 +6,7 @@ import uuid
 CONTACT = re.compile(r"https?://|www\.|[\w.+-]+@[\w.-]+\.[\w-]+|(?:\+\d{1,3}[- ])?\d{2,4}[- ]\d{2,4}[- ]\d{4}|AIza[\w-]{25,}|\bBearer\s+\S+", re.I)
 PUBLIC_FIELDS = {"no", "name", "type", "meter", "acidity", "polishing", "reason"}
 ARMS = {"LEGACY", "OFF", "SWEET_1", "SWEET_2", "DRY_1", "DRY_2", "WARM"}
+SCORING_FIELDS = ["적합성", "사실 오류", "자연스러움", "반복 횟수", "다양성", "취향 반영"]
 
 
 def index(rows):
@@ -23,7 +24,8 @@ def index(rows):
 def verify_artifacts(directory, foods, pilot, unsupported, *, require_complete):
     filenames = ("blind.json", "private-mapping.json", "metrics.json")
     blind, mapping, metrics = (json.loads((directory / name).read_bytes()) for name in filenames)
-    if set(blind) != {"synthetic", "rows", "scoringFields"} or type(blind["synthetic"]) is not bool:
+    if (set(blind) != {"synthetic", "rows", "scoringFields"} or type(blind["synthetic"]) is not bool
+            or blind["scoringFields"] != SCORING_FIELDS):
         raise ValueError("Unexpected blind document")
     public = index(blind["rows"])
     private = index(mapping)
