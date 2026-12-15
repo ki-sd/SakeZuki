@@ -284,7 +284,7 @@ class Driver:
         config = self.option_file("flyway.conf", "\n".join((
             f"flyway.url={url}", f"flyway.user={account['user']}", f"flyway.password={account['password']}",
             "flyway.cleanDisabled=true", "flyway.validateOnMigrate=true", "flyway.baselineOnMigrate=false",
-            "flyway.outOfOrder=false", "flyway.connectRetries=0", "flyway.placeholdersReplacement=false",
+            "flyway.outOfOrder=false", "flyway.connectRetries=0", "flyway.placeholderReplacement=false",
             "flyway.createSchemas=false", "flyway.locations=filesystem:/run/migration-sql", "")))
         mounts = ((sql, "/run/migration-sql"), (config, "/run/sakezuki.conf"), (self.trust, "/run/mysql-trust.p12"))
         return self.container(network, self.config["flyway_image"],
