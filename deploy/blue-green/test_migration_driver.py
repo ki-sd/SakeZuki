@@ -44,6 +44,19 @@ class DriverTests(unittest.TestCase):
                     driver.execute("inspect", {})
                 docker.assert_called_once_with("ps", "-aq", "--filter", "label=test-migration")
 
+    def test_changed_local_evidence_blocks_the_approved_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            driver = Driver.__new__(Driver)
+            driver.storage = Path(tmp)
+            driver.verify = lambda path: path
+            path = driver.evidence_file("a" * 64, "final")
+            data = {"reconciliation": "b" * 64}
+            digest = driver.write_bundle(path, data)
+            self.assertEqual(data, driver.from_evidence(path, digest))
+            driver.write_bundle(path, {"reconciliation": "c" * 64})
+            with self.assertRaisesRegex(DeployError, "checksum"):
+                driver.from_evidence(path, digest)
+
     def test_timeout_kills_child_process_group(self):
         with tempfile.TemporaryDirectory() as tmp:
             marker = Path(tmp) / "unexpected"

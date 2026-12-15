@@ -312,6 +312,26 @@ class Driver:
         return {"database": database, "history": self.history(lambda q: self.mysql("inspect", q)),
                 "preconditions": self.preconditions()}
 
+    def account_sql(self, role):
+        value = self.accounts[role]
+        return f"'{value['user']}'@'{value['host']}'"
+
+    def check_runtime_grants(self):
+        scoped_grants(self.mysql("fence", f"SHOW GRANTS FOR {self.account_sql('runtime')}"), self.db["schema"],
+                      runtime=True)
+
+    def write_bundle(self, path, bundle):
+        replace(path, encoded(bundle))
+        return fingerprint(bundle)
+
+    def evidence_file(self, plan, name):
+        return self.storage / f"{identifier(plan, HEX256)}-{name}.json"
+
+    def from_evidence(self, path, digest):
+        value = read_json(self.verify(path))
+        require(fingerprint(value) == digest, "Private evidence checksum differs from approved plan")
+        return value
+
     def migration_inputs(self, request):
         path = Path(request["sql"])
         require(path.parent == self.scratch_root and re.fullmatch(r"sql-[A-Za-z0-9_-]{8,32}", path.name),
@@ -471,6 +491,16 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
         require(uuid != metadata["database"] and version == self.db["mysql_version"] and
                 state.splitlines()[1:] == [b"0"], "Restore target is not a distinct empty MySQL")
         require(sha_file(dump) == metadata["sha256"], "Backup bytes changed before restore")
+        # 덤프의 기존 뷰를 실행할 수 있도록 접근이 잠긴 읽기 전용 DEFINER를 격리 DB에만 준비한다.
+        definers = self.mysql("backup", "SELECT DISTINCT DEFINER FROM information_schema.views "
+                              "WHERE table_schema=DATABASE() ORDER BY DEFINER").decode().splitlines()
+        for definer in definers:
+            user, host = definer.split("@", 1)
+            identifier(user, SQL_NAME)
+            identifier(host, ACCOUNT_HOST)
+            account = f"'{user}'@'{host}'"
+            query(f"CREATE USER IF NOT EXISTS {account} ACCOUNT LOCK;"
+                  f"GRANT SELECT ON `{schema}`.* TO {account};")
         with dump.open("rb") as stream:
             query(stdin=stream, stdout=subprocess.DEVNULL)
         return container, query, password, uuid
