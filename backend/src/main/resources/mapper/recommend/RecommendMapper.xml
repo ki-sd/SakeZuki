@@ -152,24 +152,31 @@
         ORDER BY rs.no
     </select>
 
-    <select id="getCandidateFacts" resultType="com.sakezuki.backend.recommend.dto.CandidateFacts">
-        SELECT s.no AS sakeNo, s.sake_type AS sakeType, p.sake_meter_min AS meterMin,
-               p.sake_meter_max AS meterMax, p.acidity_min AS acidityMin, p.acidity_max AS acidityMax,
-               p.polishing_ratio_min AS polishingMin, p.polishing_ratio_max AS polishingMax,
-               SHA2(JSON_ARRAY(s.sake_type,s.sake_meter_value,s.acidity,s.polishing_ratio),256) AS sourceFingerprint
+    <sql id="candidateFactsColumns">
+        s.no AS sakeNo, s.sake_type AS sakeType, p.sake_meter_min AS meterMin,
+        p.sake_meter_max AS meterMax, p.acidity_min AS acidityMin, p.acidity_max AS acidityMax,
+        p.polishing_ratio_min AS polishingMin, p.polishing_ratio_max AS polishingMax,
+        SHA2(JSON_ARRAY(s.sake_type,s.sake_meter_value,s.acidity,s.polishing_ratio),256) AS sourceFingerprint
+    </sql>
+
+    <sql id="candidateSources">
         FROM SAKE s JOIN SAKE_RECOMMEND_PROFILE p ON p.sake_no=s.no JOIN BREWERY b ON b.no=s.brewery_no
         WHERE s.no IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </sql>
+
+    <select id="getCandidateFacts" resultType="com.sakezuki.backend.recommend.dto.CandidateFacts">
+        SELECT <include refid="candidateFactsColumns"/>
+        <include refid="candidateSources"/>
     </select>
 
-    <select id="getCandidateDisplays" resultType="com.sakezuki.backend.recommend.dto.RecommendedSakeResponse">
-        SELECT s.no, s.name_ko AS nameKo, s.name_ja AS nameJa,
+    <select id="getCandidateSnapshots" resultType="com.sakezuki.backend.recommend.dto.CandidateSnapshot">
+        SELECT <include refid="candidateFactsColumns"/>,
+               s.name_ko AS nameKo, s.name_ja AS nameJa,
                <include refid="com.sakezuki.backend.image.CatalogImageMapper.catalogUrl"/> AS imageUrl,
-               s.sake_type AS sakeType, b.prefecture, s.polishing_ratio AS polishingRatio,
-               s.acidity, s.alcohol_percentage AS alcoholPercentage, b.name_ko AS breweryNameKo, NULL AS reason
-        FROM SAKE s JOIN BREWERY b ON b.no=s.brewery_no
-        WHERE s.no IN
-        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+               b.prefecture, s.polishing_ratio AS polishingRatio, s.acidity,
+               s.alcohol_percentage AS alcoholPercentage, b.name_ko AS breweryNameKo
+        <include refid="candidateSources"/>
     </select>
 
     <select id="getTasteEvidence" resultType="com.sakezuki.backend.recommend.dto.SakeTasteEvidence">

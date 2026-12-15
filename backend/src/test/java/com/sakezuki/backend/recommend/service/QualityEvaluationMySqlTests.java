@@ -441,6 +441,7 @@ class QualityEvaluationMySqlTests {
             String stage = switch (id.substring(id.lastIndexOf('.') + 1)) {
                 case "getSakeRecommendCandidates" -> "dbCandidates";
                 case "getCandidateFacts" -> "dbFacts";
+                case "getCandidateSnapshots" -> "dbCandidateSnapshot";
                 case "getSakeRecommendList" -> "legacyCache";
                 default -> null;
             };

@@ -21,6 +21,16 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.apache.ibatis.executor.Executor;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.plugin.Interceptor;
+import org.apache.ibatis.plugin.Intercepts;
+import org.apache.ibatis.plugin.Invocation;
+import org.apache.ibatis.plugin.Signature;
+import org.apache.ibatis.session.ResultHandler;
+import org.apache.ibatis.session.RowBounds;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -66,6 +76,7 @@ class CreditMySqlIntegrationTests {
     @Autowired PublicRecommendationExamples examples;
     @Autowired tools.jackson.databind.ObjectMapper json;
     @Autowired FixtureClock clock;
+    @Autowired CatalogReadHook catalogReadHook;
     @MockitoBean GeminiRecommendService gemini;
     @MockitoSpyBean CandidateRecommendationPolicy candidatePolicy;
     @Autowired com.sakezuki.backend.recommend.service.RecommendService recommend;
@@ -77,6 +88,25 @@ class CreditMySqlIntegrationTests {
     @TestConfiguration
     static class ClockConfig {
         @Bean @Primary FixtureClock fixtureClock() { return new FixtureClock(); }
+        @Bean CatalogReadHook catalogReadHook() { return new CatalogReadHook(); }
+    }
+
+    @Intercepts(@Signature(type=Executor.class, method="query",
+            args={MappedStatement.class,Object.class,RowBounds.class,ResultHandler.class}))
+    static class CatalogReadHook implements Interceptor {
+        final ThreadLocal<Runnable> after = new ThreadLocal<>();
+
+        @Override public Object intercept(Invocation invocation) throws Throwable {
+            var result=invocation.proceed();
+            var statement=(MappedStatement) invocation.getArgs()[0];
+            Runnable change=after.get();
+            if (change!=null && (statement.getId().endsWith(".getCandidateFacts")
+                    || statement.getId().endsWith(".getCandidateSnapshots"))) {
+                after.remove();
+                change.run();
+            }
+            return result;
+        }
     }
 
     static class FixtureClock extends Clock {
@@ -651,6 +681,122 @@ class CreditMySqlIntegrationTests {
                 WHERE food_label IN ('야키토리 소금','야키토리 타레') AND evaluation_namespace=?
                 """,Integer.class,candidatePolicy.namespace()));
         org.mockito.Mockito.verify(gemini).analyzeFood(tare);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans={true,false})
+    void candidateResponseKeepsOneCatalogReadAcrossCommittedChanges(boolean hit) throws Exception {
+        verify(member,UUID.randomUUID().toString());
+        doReturn(true).when(candidatePolicy).enabled();
+        String food=hit ? "광어 데침" : "문어 데침";
+        var ids=snapshotCandidates(hit ? 110 : 120);
+        stubCandidateEvaluation(food,ids);
+        long first=ids.getFirst();
+        if (hit) {
+            paid.recommend(member,UUID.randomUUID().toString(),"SAKE",food,null);
+            clearInvocations(gemini);
+        }
+
+        // SELECT가 끝났거나 MISS가 발행된 직후, 별도 연결에서 상품과 프로필을 함께 바꾼다.
+        Runnable change=()->changeSnapshotAcidity(first);
+        if (hit) catalogReadHook.after.set(change);
+        else doAnswer(call->{
+            assertEquals(1,db.queryForObject("""
+                    SELECT COUNT(*) FROM RECOMMEND_CANDIDATE_EVALUATION WHERE food_label=? AND payload IS NOT NULL
+                    """,Integer.class,food));
+            change.run();
+            return call.callRealMethod();
+        }).when(candidatePolicy).rise();
+
+        String key=UUID.randomUUID().toString();
+        String snapshot;
+        try {
+            snapshot=paid.recommend(member,key,"SAKE",food,null);
+            assertNull(catalogReadHook.after.get(),"HIT 상품 조회 훅이 실행돼야 한다.");
+        } finally {
+            catalogReadHook.after.remove();
+            if (!hit) doCallRealMethod().when(candidatePolicy).rise();
+        }
+        var displayed=json.readTree(snapshot).path("recommendations").get(0);
+        assertEquals(ids.subList(0,3),recommendationIds(snapshot));
+        assertTrue(displayed.path("reason").asString().contains("산도 1.4"));
+        assertEquals("1.4",displayed.path("acidity").asString(),"이유에 사용한 읽기와 같은 산도를 표시해야 한다.");
+        assertEquals("전 상품명",displayed.path("nameKo").asString());
+        assertEquals("2.1",db.queryForObject("SELECT acidity FROM SAKE WHERE no=?",String.class,first));
+
+        db.update("DELETE FROM SAKE_RECOMMEND_PROFILE WHERE sake_no=?",ids.get(1));
+        db.update("UPDATE SAKE SET name_ko='표시만 바뀐 상품' WHERE no=?",ids.get(2));
+        String refreshed=paid.recommend(member,UUID.randomUUID().toString(),"SAKE",food,null);
+        assertEquals(ids.subList(2,5),recommendationIds(refreshed));
+        assertEquals("표시만 바뀐 상품",json.readTree(refreshed).path("recommendations").get(0).path("nameKo").asString());
+        assertEquals(snapshot,paid.recommend(member,key,"SAKE",food,null));
+        if (hit) verifyNoInteractions(gemini);
+        else {
+            org.mockito.Mockito.verify(gemini).analyzeFood(food);
+            org.mockito.Mockito.verify(gemini).assessCandidates(any(),anyList());
+            verifyNoMoreInteractions(gemini);
+        }
+    }
+
+    @Test void changedFactsAfterCandidateEvaluationRefundAndNeverPublish() {
+        verify(member,UUID.randomUUID().toString());
+        doReturn(true).when(candidatePolicy).enabled();
+        String food="조개 데침";
+        var ids=snapshotCandidates(130);
+        stubCandidateEvaluation(food,ids);
+        doAnswer(call->{
+            assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            changeSnapshotAcidity(ids.getFirst());
+            return ratedCandidates(ids);
+        }).when(gemini).assessCandidates(eq(PairingFood.parse(food)),anyList());
+        String key=UUID.randomUUID().toString();
+        assertThrows(IllegalStateException.class,()->paid.recommend(member,key,"SAKE",food,null));
+        assertEquals("FAILED",mapper.byKey(member,key).status());
+        assertEquals(10,mapper.balance(member));
+        assertEquals(0,db.queryForObject("""
+                SELECT COUNT(*) FROM RECOMMEND_CANDIDATE_EVALUATION WHERE food_label=? AND payload IS NOT NULL
+                """,Integer.class,food));
+        org.mockito.Mockito.verify(gemini).analyzeFood(food);
+        org.mockito.Mockito.verify(gemini).assessCandidates(any(),anyList());
+        verifyNoMoreInteractions(gemini);
+    }
+
+    private List<Long> snapshotCandidates(int offset) {
+        var ids=java.util.stream.IntStream.range(0,5).mapToObj(index->candidateFixture(offset+index,0)).toList().reversed();
+        for (long id : ids) db.update("UPDATE SAKE SET acidity='1.4',name_ko='전 상품명' WHERE no=?",id);
+        return ids;
+    }
+
+    private void stubCandidateEvaluation(String food, List<Long> ids) {
+        when(gemini.analyzeFood(food)).thenAnswer(call->{
+            assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            return assessmentCondition();
+        });
+        when(gemini.assessCandidates(eq(PairingFood.parse(food)),anyList())).thenAnswer(call->{
+            assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            List<CandidateFacts> offered=call.getArgument(1);
+            assertTrue(offered.stream().map(CandidateFacts::sakeNo).toList().containsAll(ids));
+            return ratedCandidates(ids);
+        });
+    }
+
+    private static List<CandidateAssessment> ratedCandidates(List<Long> ids) {
+        return java.util.stream.IntStream.range(0,ids.size()).mapToObj(index->rated(ids.get(index),index+1)).toList();
+    }
+
+    private static void changeSnapshotAcidity(long no) {
+        try (var connection=java.sql.DriverManager.getConnection(System.getenv("AUTH_TEST_JDBC_URL"),
+                System.getenv("AUTH_TEST_DB_USER"),System.getenv("AUTH_TEST_DB_PASSWORD"));
+             var update=connection.prepareStatement("""
+                     UPDATE SAKE s JOIN SAKE_RECOMMEND_PROFILE p ON p.sake_no=s.no
+                     SET s.acidity='2.1',s.name_ko='후 상품명',p.acidity_min=2.1,p.acidity_max=2.1 WHERE s.no=?
+                     """)) {
+            assertTrue(connection.getAutoCommit());
+            update.setLong(1,no);
+            assertTrue(update.executeUpdate()>0);
+        } catch (java.sql.SQLException failure) {
+            throw new AssertionError("격리 카탈로그 업데이트 실패",failure);
+        }
     }
 
     @Test void invalidCandidateEvaluationRefundsAndDoesNotPublish() {
