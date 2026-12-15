@@ -49,12 +49,14 @@ class FixtureDriver(Driver):
         try:
             return super().docker(*args, **options)
         except DeployError:
-            if args[:2] == ("start", "-ai"):
+            if args[0] == "start" and args[1] in ("-a", "-ai"):
                 info, = json.loads(docker("container", "inspect", args[2]))
-                if info["Image"] == self.config["flyway_image"]:
-                    # 합성 CI에서만 Flyway 오류를 기록한다. 일반 실행기는 stdout/stderr를 전송하지 않는다.
-                    log = subprocess.run(["docker", "logs", "--tail", "18", args[2]],
-                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False).stdout.decode()
+                if info["Image"] in (self.config["flyway_image"], self.config["mysql_image"]):
+                    # DB 덤프 stdout을 제외하고 합성 CI의 클라이언트 진단만 남긴다.
+                    logs = subprocess.run(["docker", "logs", "--tail", "30", args[2]],
+                                          capture_output=True, check=False)
+                    log = (logs.stdout + logs.stderr if info["Image"] == self.config["flyway_image"]
+                           else logs.stderr).decode()
                     for account in self.accounts.values():
                         log = log.replace(account["password"], "[redacted]")
                     print(log, flush=True)

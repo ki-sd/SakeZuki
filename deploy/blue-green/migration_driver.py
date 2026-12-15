@@ -228,7 +228,8 @@ class Driver:
         hardened = ("--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt", "no-new-privileges", "--memory", "512m", "--cpus", "1")
         container = self.create(network, image, args, mounts=mounts, options=hardened, entrypoint=entrypoint)
         try:
-            return self.docker("start", "-ai", container, timeout=timeout, **streams)
+            attach = "-ai" if streams.get("data") is not None or streams.get("stdin") is not None else "-a"
+            return self.docker("start", attach, container, timeout=timeout, **streams)
         finally:
             self.remove_container(container)
 
