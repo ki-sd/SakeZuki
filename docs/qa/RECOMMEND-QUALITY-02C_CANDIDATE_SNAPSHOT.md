@@ -13,7 +13,7 @@
 | 정상 HIT | 평가 상품 근거 1회, 최종 3개 표시 1회 | 평가 상품 통합 1회 |
 | 일반 cold MISS | 후보 검색 1회, 전송용 근거 1회, 평가 결과 근거 1회, 최종 표시 1회 | 후보 검색 1회, 전송용 근거 1회, 평가 결과 통합 1회 |
 
-표는 캐시 자체 SQL, 공유 생성 한도, 차감/완료 및 이미지 projection을 제외한다. 만료·무효 후보를 검사하거나 경합 뒤 캐시를 재확인하는 기존 분기에는 추가 통합 조회가 생길 수 있다. Gemini에 제시할 최대 40개는 이전처럼 근거만 읽는다. 통합 조회 대상은 이미 평가된 최대 10개다. SAKE 번호, 추천 프로필 PK(사케 번호), 양조장 PK를 사용하며 기존 1:1/다대일 JOIN을 재사용한다. 이미지 식은 기존 스칼라/EXISTS 프로젝션을 재사용하므로 행을 늘리는 JOIN이나 앱 N+1은 없다. 기존에는 최종 3개에만 계산한 이미지 식이 이제 최대 10개에 적용된다. 지연시간 개선 수치는 측정하지 않았다. [Mapper SQL](../../backend/src/main/resources/mapper/recommend/RecommendMapper.xml) · [서비스](../../backend/src/main/java/com/sakezuki/backend/recommend/service/CandidateRecommendationService.java)
+표는 캐시 자체 SQL, 공유 생성 한도, 차감/완료 및 이미지 projection을 제외한다. 만료·무효 후보를 검사하거나 경합 뒤 캐시를 재확인하는 기존 분기에는 추가 통합 조회가 생길 수 있다. Gemini에 제시할 최대 40개는 이전처럼 근거만 읽는다. 통합 조회 대상은 이미 평가된 최대 10개다. 조인 키는 SAKE 번호, 추천 프로필 PK(사케 번호), 양조장 PK이며 기존 1:1/다대일 JOIN을 재사용한다. 이미지 식은 기존 스칼라/EXISTS 프로젝션을 재사용하므로 행을 늘리는 JOIN이나 앱 N+1은 없다. 기존에는 최종 3개에만 계산한 이미지 식이 이제 최대 10개에 적용된다. 별도 실행계획이나 지연시간 개선 수치는 실측하지 않았다. [Mapper SQL](../../backend/src/main/resources/mapper/recommend/RecommendMapper.xml) · [서비스](../../backend/src/main/java/com/sakezuki/backend/recommend/service/CandidateRecommendationService.java)
 
 단일 SQL은 별도 커넥션 유지 없이 한 시점으로 충분하다. 두 SELECT를 유지한 채 짧은 읽기 전용 트랜잭션을 여는 대안은 MyBatis에서 같은 세션·연결 및 일관 읽기를 사용해야 하고, MySQL READ COMMITTED에선 같은 트랜잭션에도 서로 다른 스냅샷을 볼 수 있다. 잠금과 트랜잭션을 추가하는 대신 한 SELECT로 처리했다. 추천 분석·평가 호출은 크레딧 예약/완료 DB 트랜잭션 밖에 있으며 카탈로그 쿼리나 행 잠금을 유지하지 않는다. 단, Blue/Green의 기존 공유 생성 가드는 Gemini 대기 구간에도 MySQL 세션 named lock을 위한 autocommit 연결 하나를 점유한다. 이 조건은 변경 전부터 존재하며, 제거하면 교차 슬롯 상호배제 계약이 바뀐다. 본 수정은 새로운 연결 점유를 추가하지 않는다. [공유 생성 가드](../../backend/src/main/java/com/sakezuki/backend/recommend/service/SharedGenerationBudget.java)
 
@@ -23,7 +23,9 @@
 
 실제 격리 MySQL에서 별도 autocommit 연결이 카탈로그 및 프로필 산도를 1.4에서 2.1로 바꾸고 상품명도 변경한다. HIT는 상품 SELECT 완료 훅, MISS는 cache publish를 SQL로 확인한 직후의 순위 시작 훅에 결부한다. Sleep 없이 동일 테스트 두 건이 기준 코드에서 모두 실패했다. 추천 이유는 산도 1.4였고 표시 산도는 2.1이었다. 수정 경로는 해당 응답에서 이전 이름·이전 산도를 함께 반환하고, 다음 HIT에서 변경/누락 후보를 제외한다. 평가 응답 직후와 최종 SELECT 사이의 변경도 별도로 검증해 cache publish 실패·크레딧 복구를 확인한다. [회귀 테스트](../../backend/src/test/java/com/sakezuki/backend/auth/CreditMySqlIntegrationTests.java)
 
-독립 QA는 위 HIT/MISS 재현, v2 캐시의 이동 없는 재사용, 원래 순위와 40/10 상한, Hikari와 named lock 경계를 확인한다. Seed MOCK에서 고정된 16회 모의 전송과 개인화 추가 전송 0회를 재사용한다. 실제 Gemini와 countTokens는 요청하지 않는다. 후속 02B 설명, 03 운영 타임아웃·재시도·비용 등은 별도다.
+직접 검증은 DTO 매핑 1건, 기존 순위·입력 31건, 루프백 외부 필드 1건 및 격리 MySQL 7건이 통과했다. MySQL에는 새 HIT/MISS·재검증 실패와 기존 크레딧·캐시 세대 fencing·공유 생성 가드 계약을 포함한다.
+
+독립 QA는 위 HIT/MISS 재현, v2 캐시의 이동 없는 재사용, 원래 순위와 40/10 상한, Hikari와 named lock 경계를 확인한다. Seed MOCK에서 72개 카탈로그 fixture, 16회 모의 전송, 개인화와 WARM 추가 전송 0회를 확인했다. HIT 계측에는 통합 조회만, 신규 cold MISS에는 후보 검색·전송 근거·통합 조회가 함께 기록됐다. 임시 DB 컨테이너·네트워크와 로컬 빌드 산출물을 정리하고 실행 증적을 보존했다. 실제 Gemini와 countTokens는 요청하지 않는다. 후속 02B 설명, 03 운영 타임아웃·재시도·비용 등은 별도다.
 
 ## OPS-NEXT-01
 
