@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from migration_driver import Driver, bounded_json, readonly_grants, run
+from migration_driver import Driver, bounded_json, scoped_grants, run
 from release import DeployError
 
 
@@ -19,7 +19,7 @@ class DriverTests(unittest.TestCase):
         with self.assertRaises(DeployError):
             bounded_json(io.BytesIO(b'{"phase":"exec"}' * 5000))
         for args in (["inspect", "/tmp/config"], ["shell"], ["rehearse"]):
-            result = subprocess.run([sys.executable, str(Path(__file__).with_name("migration_driver.py")), *args],
+            result = subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("migration_driver.py")), *args],
                                     input=b'{"password":"synthetic-secret-marker"}', capture_output=True)
             self.assertNotEqual(0, result.returncode)
             self.assertEqual(b"", result.stdout)
@@ -30,8 +30,8 @@ class DriverTests(unittest.TestCase):
                     "GRANT SELECT ON *.* TO `runtime`@`%`",
                     "GRANT SELECT ON `app`.* TO `runtime`@`%` WITH GRANT OPTION"):
             with self.subTest(row=row), self.assertRaises(DeployError):
-                readonly_grants(row.encode(), "app", runtime=True)
-        readonly_grants(b"GRANT USAGE ON *.* TO `runtime`@`%`\n"
+                scoped_grants(row.encode(), "app", runtime=True)
+        scoped_grants(b"GRANT USAGE ON *.* TO `runtime`@`%`\n"
                         b"GRANT SELECT, INSERT, UPDATE, DELETE ON `app`.* TO `runtime`@`%`", "app", runtime=True)
 
     def test_blocked_driver_keeps_container_untouched(self):

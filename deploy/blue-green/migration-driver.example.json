@@ -19,5 +19,6 @@
   "approval_key": "/etc/sakezuki/migration/approval-key",
   "credentials": "/etc/sakezuki/migration/accounts.json",
   "tls_ca": "/etc/sakezuki/migration/mysql-ca.pem",
+  "mysql_connector": "/etc/sakezuki/migration/mysql-connector-j.jar",
   "trust_store": "/etc/sakezuki/migration/mysql-trust.p12"
 }

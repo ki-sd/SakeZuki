@@ -9,6 +9,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import zipfile
 
 from migration import MIGRATIONS, encoded, pending_migrations, sql_files
 from migration_driver import Driver, DeployError, run
@@ -101,6 +102,11 @@ def tls(root):
 
 def test(root):
     ca, cert, key, store = tls(root)
+    jar, = (ROOT / "backend/build/libs").glob("backend-*.jar")
+    connector = root / "mysql-connector-j.jar"
+    with zipfile.ZipFile(jar) as archive:
+        path, = [name for name in archive.namelist() if name.startswith("BOOT-INF/lib/mysql-connector-j-")]
+        replace(connector, archive.read(path))
     for image in (MYSQL, FLYWAY, HTTP):
         docker("image", "inspect", image)
     network = f"sakezuki-driver-{secrets.token_hex(6)}"
@@ -190,7 +196,7 @@ def test(root):
                         storage=str(backup), deployment=str(state), **image_ids, network=network,
                         image_prefix="ghcr.io/ki-sd/sakezuki", writers=[], extra_writers=[],
                         recovery_attestation=str(recovery), approval_key=str(approval),
-                        credentials=str(creds), tls_ca=str(ca), trust_store=str(store))
+                        credentials=str(creds), tls_ca=str(ca), trust_store=str(store), mysql_connector=str(connector))
         driver = FixtureDriver(settings, verify=fixture_path)
         driver.work = root
         driver.flyway(network, previous, "migrate")
@@ -200,6 +206,10 @@ def test(root):
         root_query((Path(__file__).with_name("shared-schema.sql")).read_text())
         baseline = driver.execute("inspect", {})
         assert len(baseline["history"]) == 25
+        driver.work = root
+        expect_failure(lambda: driver.mysql("runtime", "CREATE TABLE MUST_NOT_EXIST(id INT)"), "Protected command failed")
+        assert root_query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
+                          "AND table_name='MUST_NOT_EXIST'").strip() == b"0"
         settings["database"]["uuid"] = "00000000-0000-0000-0000-000000000000"
         expect_failure(lambda: driver.execute("inspect", {}), "identity")
         settings["database"]["uuid"] = uuid

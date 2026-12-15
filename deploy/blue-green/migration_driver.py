@@ -104,13 +104,16 @@ def run(arguments, *, stdin=None, data=None, stdout=subprocess.PIPE, timeout=90)
     return output
 
 
-def readonly_grants(output, schema, *, runtime=False, backup=False):
+def scoped_grants(output, schema, *, runtime=False, backup=False, migrator=False):
     # 역할·동적 권한·위임 및 전역 권한은 허용하지 않는다. 런타임은 기존 DML만 허용한다.
     allowed = {"SELECT"}
     if runtime:
         allowed |= {"INSERT", "UPDATE", "DELETE"}
     if backup:
         allowed.add("SHOW VIEW")
+    if migrator:
+        allowed |= {"ALL PRIVILEGES", "INSERT", "UPDATE", "DELETE", "ALTER", "CREATE", "DROP",
+                    "INDEX", "REFERENCES", "CREATE VIEW", "SHOW VIEW", "CREATE TEMPORARY TABLES"}
     for row in output.decode().splitlines():
         match = re.fullmatch(r"GRANT ([A-Z ,]+) ON (.+) TO `[^`]+`@`[^`]+`", row)
         require(match, "Unapproved database grant form")
@@ -128,7 +131,7 @@ class Driver:
         self.verify = verify
         self.config = config
         exact(config, "database storage deployment mysql_image flyway_image http_image image_prefix network "
-                      "writers extra_writers recovery_attestation approval_key credentials tls_ca trust_store")
+                      "writers extra_writers recovery_attestation approval_key credentials tls_ca trust_store mysql_connector")
         db = config["database"]
         exact(db, "host port schema uuid mysql_version")
         self.db = db
@@ -152,6 +155,7 @@ class Driver:
                 identifier(item)
         self.ca = self.path("tls_ca")
         self.trust = self.path("trust_store")
+        self.connector = self.path("mysql_connector")
         self.approval_key = self.path("approval_key", secret=True)
         self.credentials = self.path("credentials", secret=True)
         self.attestation = self.path("recovery_attestation")
@@ -194,7 +198,7 @@ class Driver:
         require(len(key) >= 32, "Migration approval key is too short")
         release_config = self.verify(self.root / "config.json")
         backend_env = self.verify(Path(read_json(release_config)["backend_env"]))
-        inputs = [sha_file(path) for path in (self.credentials, self.ca, self.trust, self.attestation,
+        inputs = [sha_file(path) for path in (self.credentials, self.ca, self.trust, self.connector, self.attestation,
                                              release_config, backend_env, Path(__file__).resolve())]
         return hmac.digest(key, encoded([self.config, inputs]), "sha256").hex()
 
@@ -283,10 +287,11 @@ class Driver:
                    "&fallbackToSystemTrustStore=false")
         config = self.option_file("flyway.conf", "\n".join((
             f"flyway.url={url}", f"flyway.user={account['user']}", f"flyway.password={account['password']}",
-            "flyway.cleanDisabled=true", "flyway.validateOnMigrate=true", "flyway.baselineOnMigrate=false",
+            "flyway.driver=com.mysql.cj.jdbc.Driver", "flyway.cleanDisabled=true", "flyway.validateOnMigrate=true", "flyway.baselineOnMigrate=false",
             "flyway.outOfOrder=false", "flyway.connectRetries=0", "flyway.placeholderReplacement=false",
             "flyway.createSchemas=false", "flyway.locations=filesystem:/run/migration-sql", "")))
-        mounts = ((sql, "/run/migration-sql"), (config, "/run/sakezuki.conf"), (self.trust, "/run/mysql-trust.p12"))
+        mounts = ((sql, "/run/migration-sql"), (config, "/run/sakezuki.conf"), (self.trust, "/run/mysql-trust.p12"),
+                  (self.connector, "/flyway/drivers/sakezuki-mysql-connector.jar"))
         return self.container(network, self.config["flyway_image"],
                               ["630", "/flyway/flyway", "-configFiles=/run/sakezuki.conf", "-outputType=json", phase],
                               mounts=mounts, entrypoint="/usr/bin/timeout", timeout=650)
@@ -296,9 +301,10 @@ class Driver:
         database = self.db_identity("inspect")
         for role in ("backup", "fence", "migrator"):
             self.db_identity(role)
-        readonly_grants(self.mysql("inspect", "SHOW GRANTS"), self.db["schema"])
-        readonly_grants(self.mysql("backup", "SHOW GRANTS"), self.db["schema"], backup=True)
+        scoped_grants(self.mysql("inspect", "SHOW GRANTS"), self.db["schema"])
+        scoped_grants(self.mysql("backup", "SHOW GRANTS"), self.db["schema"], backup=True)
         self.check_runtime_grants()
+        scoped_grants(self.mysql("migrator", "SHOW GRANTS"), self.db["schema"], migrator=True)
         require(self.docker("image", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.version"}}',
                             self.config["flyway_image"]).strip() == b"12.4.0" and
                 self.docker("image", "inspect", "--format", "{{.Id}}", self.config["mysql_image"]).strip() ==
@@ -687,8 +693,11 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         if info:
             values = dict(item.split("=", 1) for item in info["Config"]["Env"])
         dangerous = ("SPRING_APPLICATION_JSON", "SPRING_CONFIG", "SPRING_PROFILES", "SPRING_FLYWAY",
-                     "SPRING_JPA", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH")
-        allowed_overrides = {"SPRING_FLYWAY_ENABLED": "true",
+                     "SPRING_DATASOURCE", "SPRING_JPA", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH")
+        allowed_overrides = {"SPRING_DATASOURCE_URL": values.get("SPRING_DATASOURCE_URL"),
+                             "SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE": "10",
+                             "SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT": "3000",
+                             "SPRING_FLYWAY_ENABLED": "true",
                              "JDK_JAVA_OPTIONS": "-XX:MaxRAMPercentage=60",
                              "SPRING_FLYWAY_CONNECT_RETRIES": "0"}
         require(all(not key.startswith(dangerous) or allowed_overrides.get(key) == value
