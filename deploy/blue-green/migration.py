@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import signal
 import stat
 import subprocess
 import tempfile
@@ -150,18 +151,30 @@ class HostMigration:
     def step(self, phase, data=None, *, timeout=900):
         # 인자는 고정이며 DB 자격증명과 원본 SQL 출력은 Jenkins로 내보내지 않는다.
         try:
-            result = subprocess.run([self.driver, phase], input=encoded(data or {}), check=True,
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                    env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
-                                    timeout=timeout)
-            value = json.loads(result.stdout, object_pairs_hook=github_gate.unique_object)
+            with subprocess.Popen([self.driver, phase], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, start_new_session=True,
+                                  env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}) as process:
+                try:
+                    output, _ = process.communicate(encoded(data or {}), timeout=timeout)
+                except BaseException:
+                    # 드라이버에 소유 컨테이너를 정리할 시간을 준 뒤 프로세스 그룹을 종료한다.
+                    if process.poll() is None:
+                        process.terminate()
+                    try:
+                        process.communicate(timeout=45)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        process.communicate()
+                    raise
+                require(process.returncode == 0, f"Protected migration driver failed at {phase}")
+            value = json.loads(output, object_pairs_hook=github_gate.unique_object)
         except (subprocess.SubprocessError, OSError, ValueError):
             raise ValueError(f"Protected migration driver failed at {phase}") from None
         require(isinstance(value, dict), f"Unexpected driver response at {phase}")
         return value
 
     def history(self):
-        value = self.step("inspect", timeout=30)
+        value = self.step("inspect", timeout=120)
         require(set(value) == {"database", "history", "preconditions"} and
                 isinstance(value["database"], str) and IDENTITY.fullmatch(value["database"]) and
                 isinstance(value["history"], list) and
@@ -261,11 +274,11 @@ class HostMigration:
                 deployment.maintenance(True)
                 deployment.reload()
                 deployment.drain(old_workers)
-                require(self.step("quiesce", scope) == {"writes": "blocked", "workers": "drained"},
-                        "Application and external writers are not quiescent")
-                # 오래 열린 요청 및 비호환 앱이 DDL과 함께 동작하지 않도록 한다.
+                # 앱 종료 이후 실제 연결과 Worker 상태를 확인하고 계정 재접속을 막는다.
                 deployment.compose(active, "stop", timeout=90)
                 deployment.compose(target, "stop", timeout=90)
+                require(self.step("quiesce", scope) == {"writes": "blocked", "workers": "drained"},
+                        "Application and external writers are not quiescent")
                 require(self.history() == current, "Database baseline changed before final backup")
                 advance("final-backup")
                 scope["final"] = self.evidence(self.step("final-backup", scope), ("backup", "reconciliation"))
@@ -297,15 +310,17 @@ class HostMigration:
                 replace(deployment.routes, deployment.rendered(target))
                 deployment.reload()
                 deployment.drain(maintenance_workers)
+                # 공개 직전에 새 기준선과 차단 journal을 함께 저장한다. 중단되어도 이전 앱은 재개되지 않는다.
+                deployment.state.update(active=target, previous=None, high_water=target["generation"])
+                advance("traffic-ready")
                 deployment.maintenance(False)
                 deployment.wait(lambda: deployment.verify_https(target, True), "Migrated loopback verification")
                 deployment.wait(lambda: deployment.verify_https(target, False), "Migrated public verification")
                 completed = {**journal, "phase": "completed", "completed_epoch": int(time.time())}
-                deployment.state.update(active=target, previous=None, high_water=target["generation"],
-                                        last_schema_change=completed)
+                deployment.state["last_schema_change"] = completed
                 deployment.state.pop("schema_change")
                 deployment.save()
-        except Exception as failure:
+        except BaseException as failure:
             # 스키마가 불명확하면 예전 슬롯으로 전환하지 않고 접근 차단을 다시 요청한다.
             try:
                 deployment.maintenance(True)

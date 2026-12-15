@@ -99,6 +99,25 @@ jobs:
             frontend/test-results
           retention-days: 3
 
+  migration-driver:
+    name: 운영 DB 실행기 격리 검증
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: 승인 경계와 실제 격리 MySQL 전환
+        run: |
+          python3 -B deploy/blue-green/test_migration_driver.py
+          docker pull mysql:8.4.13
+          docker pull flyway/flyway:12.4.0
+          docker pull curlimages/curl:8.14.1
+          (cd backend && bash ./gradlew --no-daemon bootJar)
+          python3 -B deploy/blue-green/test_migration_driver_mysql.py
+
   arm64-smoke:
     name: ARM64 이미지 기동 검증
     if: github.event_name == 'pull_request'
@@ -121,7 +140,7 @@ jobs:
 
   publish-arm64:
     name: ARM64 이미지 발행
-    needs: [verify, r2-preflight-offline]
+    needs: [verify, r2-preflight-offline, migration-driver]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'ki-sd/SakeZuki' && vars.SAKEZUKI_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25

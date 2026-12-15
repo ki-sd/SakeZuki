@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -425,6 +426,12 @@ def main():
     parser.add_argument("action", choices=("seed", "deploy", "status", "check", "recover", "rollback",
                                            "plan-migration", "apply-migration"))
     args = parser.parse_args()
+    if args.action in ("plan-migration", "apply-migration"):
+        def interrupt(signum, frame):
+            raise InterruptedError("Schema migration interrupted")
+
+        for signum in (signal.SIGHUP, signal.SIGTERM):
+            signal.signal(signum, interrupt)
     with (args.root / "lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

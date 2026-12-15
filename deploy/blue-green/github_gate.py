@@ -14,7 +14,7 @@ import zipfile
 
 REPO = "ki-sd/SakeZuki"
 ROOT = f"https://api.github.com/repos/{REPO}"
-REQUIRED = {"verify", "Windows R2 사전점검 오프라인 검증"}
+REQUIRED = {"verify", "Windows R2 사전점검 오프라인 검증", "운영 DB 실행기 격리 검증"}
 PUBLISH = "ARM64 이미지 발행"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 MAX_ARCHIVE = 64 * 1024
