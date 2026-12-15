@@ -23,7 +23,7 @@ class CandidateRecommendationService {
     private final GeminiRecommendService gemini;
     private final GenerationGuard guard;
 
-    private record Usable(List<CandidateRanker.Rated> rated,Map<Long,CandidateFacts> facts) {}
+    private record Usable(List<CandidateRanker.Rated> rated,Map<Long,CandidateSnapshot> snapshots) {}
 
     SakeRecommendResponse recommend(PairingFood food,Taste taste) {
         long started=System.nanoTime();
@@ -31,18 +31,16 @@ class CandidateRecommendationService {
         Usable usable=usable(cache.fresh(cache.read(key)));
         boolean hit=usable!=null;
         if (!hit) usable=guard.generate(()->usable(cache.fresh(cache.read(key))),()->generate(food,key));
+        Map<Long,CandidateSnapshot> snapshots=usable.snapshots();
+        Map<Long,CandidateFacts> facts=snapshots.values().stream()
+                .collect(Collectors.toMap(CandidateSnapshot::sakeNo,CandidateSnapshot::facts));
         long rankingStarted=System.nanoTime();
-        var result=CandidateRanker.rank(usable.rated(),usable.facts(),taste,policy.rise());
+        var result=CandidateRanker.rank(usable.rated(),facts,taste,policy.rise());
         long rankingNanos=System.nanoTime()-rankingStarted;
-        Map<Long,CandidateFacts> facts=usable.facts();
-        var ids=result.top().stream().map(item->item.assessment().sakeNo()).toList();
-        var displays=mapper.getCandidateDisplays(ids).stream()
-                .collect(Collectors.toMap(RecommendedSakeResponse::getNo,Function.identity()));
         var recommendations=result.top().stream().map(item->{
             var assessment=item.assessment();
-            var display=displays.get(assessment.sakeNo());
-            if (display==null) throw unavailable();
-            return display.toBuilder().reason(CandidateRanker.reason(food,assessment,facts.get(assessment.sakeNo()))).build();
+            long id=assessment.sakeNo();
+            return snapshots.get(id).display(CandidateRanker.reason(food,assessment,facts.get(id)));
         }).toList();
         log.debug("공용 후보 추천 hit={} 후보={} rankNanos={} totalNanos={}",hit,usable.rated().size(),
                 rankingNanos,System.nanoTime()-started);
@@ -73,13 +71,15 @@ class CandidateRecommendationService {
         if (evaluation==null || evaluation.candidates()==null || evaluation.candidates().size()<3
                 || evaluation.candidates().size()>CandidateRecommendationPolicy.OUTPUT_LIMIT) return null;
         var ids=evaluation.candidates().stream().map(item->item.assessment().sakeNo()).toList();
-        var facts=facts(ids);
+        // 지문과 표시를 같은 SELECT에서 읽어 캐시 발행이나 순위 계산 뒤의 카탈로그 변경과 섞이지 않게 한다.
+        var snapshots=mapper.getCandidateSnapshots(ids).stream()
+                .collect(Collectors.toMap(CandidateSnapshot::sakeNo,Function.identity()));
         var valid=evaluation.candidates().stream().filter(item->{
-            var row=facts.get(item.assessment().sakeNo());
-            return row!=null && row.fingerprint().equals(item.fingerprint());
+            var row=snapshots.get(item.assessment().sakeNo());
+            return row!=null && row.facts().fingerprint().equals(item.fingerprint());
         }).toList();
         // 변경된 상품만 제외하고 세 개 이상의 검증된 평가가 있으면 기존 세대를 재사용한다.
-        return valid.size()>=3 ? new Usable(valid,facts) : null;
+        return valid.size()>=3 ? new Usable(valid,snapshots) : null;
     }
 
     private Map<Long,CandidateFacts> facts(List<Long> ids) {

@@ -23,6 +23,8 @@
 
 [RECOMMEND-QUALITY-02A 음식 정규화](../qa/RECOMMEND-QUALITY-02A_FOOD_NORMALIZATION.md)는 워크시트 16개 수용과 v2 namespace, 별도 거부 세트의 모의 QA를 정리한다. 실제 Gemini 품질 비교는 별도 승인과 LIVE 차단 해소가 필요하다.
 
+[RECOMMEND-QUALITY-02C 추천 조회 일관성](../qa/RECOMMEND-QUALITY-02C_CANDIDATE_SNAPSHOT.md)은 AUTH-NEXT-11의 P3 수정과 검증을 기록한다. 다음 우선순위는 OPS-NEXT-01 DB 마이그레이션 자동화다. 운영 V25는 문서 기준선이며 현재 상태 재확인과 별도 실행 승인이 필요하다.
+
 ## 중단 시 체크포인트
 
 안전한 변경을 커밋·push하고 필요한 경우 Draft PR을 만든다. 사용자 로컬 파일이나 민감 데이터가 섞이면 분리 전에는 커밋하지 않는다. 작업별 Issue/PR 또는 해당 문서에 아래 최소 정보만 적는다.
