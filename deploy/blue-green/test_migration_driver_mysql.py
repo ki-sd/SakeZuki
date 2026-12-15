@@ -44,6 +44,21 @@ def fixture_path(path, *, directory=False, secret=False):
 
 
 class FixtureDriver(Driver):
+    def docker(self, *args, **options):
+        try:
+            return super().docker(*args, **options)
+        except DeployError:
+            if args[:2] == ("start", "-ai"):
+                info, = json.loads(docker("container", "inspect", args[2]))
+                if info["Image"] == self.config["flyway_image"]:
+                    # 합성 CI에서만 Flyway 오류를 기록한다. 일반 실행기는 stdout/stderr를 전송하지 않는다.
+                    log = subprocess.run(["docker", "logs", "--tail", "18", args[2]],
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False).stdout.decode()
+                    for account in self.accounts.values():
+                        log = log.replace(account["password"], "[redacted]")
+                    print(log, flush=True)
+            raise
+
     def candidate_image(self, release):
         return self.config["flyway_image"]
 

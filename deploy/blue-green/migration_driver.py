@@ -110,7 +110,7 @@ def readonly_grants(output, schema, *, runtime=False, backup=False):
     if runtime:
         allowed |= {"INSERT", "UPDATE", "DELETE"}
     if backup:
-        allowed |= {"SHOW VIEW", "TRIGGER", "EVENT"}
+        allowed.add("SHOW VIEW")
     for row in output.decode().splitlines():
         match = re.fullmatch(r"GRANT ([A-Z ,]+) ON (.+) TO `[^`]+`@`[^`]+`", row)
         require(match, "Unapproved database grant form")
