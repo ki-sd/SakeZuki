@@ -243,11 +243,11 @@ class Driver:
         cnf = self.option_file(f"{role}.cnf", "[client]\n" + "\n".join((
             f"host={self.db['host']}", f"port={self.db['port']}", f"user={account['user']}",
             f'password="{account["password"]}"', "ssl-mode=VERIFY_IDENTITY", "ssl-ca=/run/db-ca.pem",
-            "protocol=TCP", "connect-timeout=5", "")))
+            "protocol=TCP", "")))
         mounts = ((cnf, "/run/client.cnf"), (self.ca, "/run/db-ca.pem"))
         args = (["--single-transaction", "--quick", "--skip-lock-tables", "--no-tablespaces",
                  "--set-gtid-purged=OFF", "--skip-triggers", "--hex-blob"] if dump else
-                ["--batch", "--skip-column-names", "--default-character-set=utf8mb4"])
+                ["--connect-timeout=5", "--batch", "--skip-column-names", "--default-character-set=utf8mb4"])
         return self.container(
             self.config["network"], self.config["mysql_image"],
             ["630" if dump else "85", "/usr/bin/mysqldump" if dump else "/usr/bin/mysql",
