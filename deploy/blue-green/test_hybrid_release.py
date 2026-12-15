@@ -128,11 +128,11 @@ class DeliveryShell(unittest.TestCase):
         self.post_manifest.write_text(json.dumps(publication()["release"]))
         self.calls = self.root / "calls"
         self.env = {**os.environ, "SAKEZUKI_DEPLOY_ENABLED": "true", "RELEASE_SHA": SHA,
-                    "SSH_CALLS": str(self.calls), "ACTIVE_SHA": OLD_SHA}
+                    "SSH_CALLS": str(self.calls), "ACTIVE_SHA": OLD_SHA, "ACTIVE_TREE": TREE}
         (self.deploy / "github_gate.py").write_text(
             "import os, pathlib, sys\nif os.getenv('REJECT'): sys.exit(1)\nprint(pathlib.Path('sakezuki-release.json').read_text(), end='')\n")
         (self.deploy / "ssh_release.sh").write_text(
-            'echo "$1" >> "$SSH_CALLS"\nprintf \'{"active":{"sha":"%s"}}\\n\' "$ACTIVE_SHA"\n')
+            'echo "$1" >> "$SSH_CALLS"\nprintf \'{"active":{"sha":"%s","migration":"%s"}}\\n\' "$ACTIVE_SHA" "$ACTIVE_TREE"\n')
 
     def run_script(self, script):
         return subprocess.run(["bash", str(self.deploy / script)], cwd=self.root, env=self.env,
@@ -143,6 +143,34 @@ class DeliveryShell(unittest.TestCase):
             with patch.dict(self.env, env):
                 self.assertNotEqual(0, self.run_script("deploy_verified.sh").returncode)
                 self.assertFalse(self.calls.exists())
+
+    def test_changed_tree_does_not_call_normal_deploy(self):
+        with patch.dict(self.env, {"ACTIVE_TREE": "d" * 40, "SAKEZUKI_SCHEMA_APPROVAL_ENABLED": "false"}):
+            result = self.run_script("deploy_verified.sh")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Migration tree changed", result.stderr)
+        self.assertEqual(["sakezuki-status"], self.calls.read_text().splitlines())
+        self.assertFalse((self.root / "migration-plan.json").exists())
+
+    def test_changed_tree_archives_only_a_matching_plan(self):
+        plan = self.root / "fixture-plan.json"
+        plan.write_text(json.dumps({"target": publication()["release"]}))
+        with (self.deploy / "ssh_release.sh").open("w") as ssh:
+            ssh.write("""echo "$1" >> "$SSH_CALLS"
+case "$1" in
+  sakezuki-status) printf '{"active":{"sha":"%s","migration":"%s"}}\n' "$ACTIVE_SHA" "$ACTIVE_TREE" ;;
+  sakezuki-plan-migration) cat fixture-plan.json ;;
+  *) exit 2 ;;
+esac
+""")
+        with patch.dict(self.env, {"ACTIVE_TREE": "d" * 40, "SAKEZUKI_SCHEMA_APPROVAL_ENABLED": "true",
+                                   "SAKEZUKI_SCHEMA_APPROVERS": "test-operator"}):
+            self.assertEqual(0, self.run_script("deploy_verified.sh").returncode)
+            self.assertEqual(plan.read_bytes(), (self.root / "migration-plan.json").read_bytes())
+            plan.write_text(json.dumps({"target": publication()["release"] | {"sha": OLD_SHA}}))
+            self.assertNotEqual(0, self.run_script("deploy_verified.sh").returncode)
+            self.assertFalse((self.root / "migration-plan.json").exists())
+        self.assertEqual(["sakezuki-status", "sakezuki-plan-migration"] * 2, self.calls.read_text().splitlines())
 
     def test_status_skips_active_sha_and_deploys_verified_release_without_docker(self):
         with patch.dict(self.env, {"ACTIVE_SHA": SHA}):

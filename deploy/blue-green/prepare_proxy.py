@@ -13,6 +13,12 @@ if "http://backend:8080" not in server or "http://frontend:3000" not in server:
     parser.error("existing proxy targets were not found")
 server = server.replace("http://backend:8080", "http://sakezuki_backend")
 server = server.replace("http://frontend:3000", "http://sakezuki_frontend")
+server = """
+# 유지보수 표식은 Nginx 재기동과 실행기 중단 이후에도 공개 요청을 차단한다.
+if (-f /etc/nginx/blue-green/maintenance.flag) {
+    return 503 "sakezuki schema maintenance";
+}
+""" + server
 server += """
 location ^~ /_next/static/ {
     alias /etc/nginx/blue-green/static/;

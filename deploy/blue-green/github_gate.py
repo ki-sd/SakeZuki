@@ -103,7 +103,8 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
-def validate_manifest(body, sha, run):
+def validate_manifest(body, sha, run, git_reader=None):
+    git_reader = git_reader or git
     manifest = json.loads(body, object_pairs_hook=unique_object)
     release = manifest["release"]
     if (type(manifest["schema"]) is not int or manifest["schema"] != 1
@@ -113,8 +114,8 @@ def validate_manifest(body, sha, run):
         raise ValueError("Manifest does not match the GitHub run and attempt")
     if (set(release) != {"sha", "generation", "migration", "backend", "frontend"} or release["sha"] != sha
             or type(release["generation"]) is not int
-            or release["generation"] != int(git("rev-list", "--first-parent", "--count", sha))
-            or release["migration"] != git("rev-parse", f"{sha}:backend/src/main/resources/db/migration")):
+            or release["generation"] != int(git_reader("rev-list", "--first-parent", "--count", sha))
+            or release["migration"] != git_reader("rev-parse", f"{sha}:backend/src/main/resources/db/migration")):
         raise ValueError("Release does not match checkout SHA, generation or Flyway tree")
     for kind in ("backend", "frontend"):
         digest = release[kind]
@@ -125,8 +126,9 @@ def validate_manifest(body, sha, run):
     return release
 
 
-def fetch_release(sha):
-    if git("rev-parse", "--is-shallow-repository") != "false" or git("rev-parse", "HEAD") != sha:
+def fetch_release(sha, git_reader=None, checkout_ref="HEAD", *, with_provenance=False):
+    git_reader = git_reader or git
+    if git_reader("rev-parse", "--is-shallow-repository") != "false" or git_reader("rev-parse", checkout_ref) != sha:
         raise ValueError("A full checkout of the selected SHA is required")
     run = gate(sha, publication=True)
     run_id, attempt = run["id"], run["run_attempt"]
@@ -152,11 +154,13 @@ def fetch_release(sha):
         if (len(members) != 1 or members[0].filename != "release-manifest.json"
                 or not 0 < members[0].file_size <= MAX_MANIFEST):
             raise ValueError("Unexpected release artifact contents")
-        release = validate_manifest(archive.read(members[0]), sha, run)
+        release = validate_manifest(archive.read(members[0]), sha, run, git_reader)
     current = gate(sha, publication=True)
     if (current["id"], current["run_attempt"]) != (run_id, attempt):
         raise ValueError("Publication changed while the artifact was being verified")
     print(f"Verified main {sha} with GitHub Actions run {run_id} attempt {attempt}", file=sys.stderr)
+    if with_provenance:
+        return release, {"run_id": run_id, "attempt": attempt, "artifact_sha256": artifact["digest"]}
     return release
 
 

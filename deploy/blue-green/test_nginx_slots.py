@@ -164,6 +164,11 @@ def main():
                 "-v", f"{REPO}/nginx/policies.conf:/etc/nginx/sakezuki/policies.conf:ro",
                 "nginx:alpine", capture=True)
         deployment.wait(lambda: apply("status"), "Isolated proxy startup")
+        deployment.maintenance(True)
+        deployment.reload()
+        deployment.maintenance(True)
+        deployment.maintenance(False)
+        deployment.wait(lambda: apply("status"), "Isolated proxy reopened after maintenance")
 
         finished = threading.Event()
         timings, failures = [], []

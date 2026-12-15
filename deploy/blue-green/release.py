@@ -117,6 +117,26 @@ class Deployment:
         require(self.routes.read_bytes() == self.rendered(release),
                 "On-disk Nginx routes differ from state. Inspect routing before making changes.")
 
+    def maintenance(self, enabled):
+        flag = self.proxy / "maintenance.flag"
+        if not enabled:
+            flag.unlink()
+            descriptor = os.open(flag.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+            return
+        replace(flag, b"schema migration\n")
+        host, port = self.config["host"], self.config["https_port"]
+        for local in (True, False):
+            resolve = ("--resolve", f"{host}:{port}:127.0.0.1", "--noproxy", host) if local else ()
+            for path in ("/__sakezuki_release", "/api/health/ready", "/"):
+                body = command("curl", "--proto", "=https", "--silent", "--show-error",
+                               "--max-time", "8", "--write-out", "\n%{http_code}", *resolve,
+                               f"https://{host}:{port}{path}", capture=True, quiet=True, timeout=10)
+                require(body == "sakezuki schema maintenance\n503", "Nginx maintenance gate is not confirmed")
+
     def verify_https(self, release, local):
         name = "loopback" if local else "public"
         require(self.https("/__sakezuki_release", local, self.marker(release)), f"{name} HTTPS release mismatch")
@@ -357,6 +377,17 @@ class Deployment:
             print("Blue staged. Install the approved proxy override and verify status before enabling Jenkins.")
             return
         require(self.state is not None, "Blue/Green has not been seeded")
+        require(not self.state.get("schema_change"),
+                "Schema cutover journal is active. Keep maintenance and use the operator recovery procedure.")
+        if action in ("plan-migration", "apply-migration"):
+            from migration import HostMigration, read_request
+
+            require(self.config.get("approved_schema_cutover") is True, "Approved schema cutover is disabled")
+            request = read_request(sys.stdin)
+            migration = HostMigration(self)
+            result = migration.prepare(request) if action == "plan-migration" else migration.execute(request)
+            print(json.dumps(result, sort_keys=True))
+            return
         if action == "check":
             with contextlib.redirect_stdout(sys.stderr):
                 self.recover()
@@ -391,7 +422,8 @@ class Deployment:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("/var/lib/sakezuki-release"))
-    parser.add_argument("action", choices=("seed", "deploy", "status", "check", "recover", "rollback"))
+    parser.add_argument("action", choices=("seed", "deploy", "status", "check", "recover", "rollback",
+                                           "plan-migration", "apply-migration"))
     args = parser.parse_args()
     with (args.root / "lock").open("a") as lock:
         try:
@@ -404,4 +436,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("release", sys.modules[__name__])
     main()
