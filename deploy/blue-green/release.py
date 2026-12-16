@@ -3,15 +3,18 @@
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+import stat
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -81,14 +84,57 @@ class Deployment:
     def image(self, release, kind):
         return f"{self.config['image_prefix']}-{kind}@{release[kind]}"
 
-    def compose(self, release, *args, **kwargs):
+    def trust_store(self, verify=None):
+        setting = self.config.get("backend_trust_store")
+        if setting is None:
+            return None
+        if verify is None:
+            from migration import protected
+            verify = protected
+        require(isinstance(setting, dict) and set(setting) == {"path", "sha256"} and
+                isinstance(setting["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", setting["sha256"]),
+                "Invalid candidate trust store configuration")
+        path = Path(setting["path"])
+        require(path.is_absolute() and ".." not in path.parts, "Expected an absolute candidate trust store path")
+        require(path.is_file(), "Candidate trust store is missing")
+        path = verify(path)
+        require(stat.S_IMODE(path.stat().st_mode) in (0o600, 0o640, 0o644),
+                "Invalid candidate trust store permissions")
+        with path.open("rb") as stream:
+            require(hashlib.file_digest(stream, "sha256").hexdigest() == setting["sha256"],
+                    "Candidate trust store checksum differs")
+        return path
+
+    def compose(self, release, *args, project=None, verify=None, **kwargs):
         env = {**os.environ, "BACKEND_IMAGE": self.image(release, "backend"),
                "FRONTEND_IMAGE": self.image(release, "frontend"), "SAKEZUKI_BACKEND_ENV": self.config["backend_env"],
                "SAKEZUKI_HOST": self.config["host"], "SAKEZUKI_SLOT": release["slot"],
                "SAKEZUKI_NETWORK": self.config["network"]}
-        project = f"{self.config['project_prefix']}-{release['slot']}"
+        project = project or f"{self.config['project_prefix']}-{release['slot']}"
+        files = ["-f", str(HERE / "slot.yaml")]
+        trust = self.trust_store(verify)
+        if trust:
+            env["SAKEZUKI_BACKEND_TRUST_STORE"] = str(trust)
+            files += ["-f", str(HERE / "slot-tls.yaml")]
         return command("docker", "compose", "--env-file", "/dev/null", "-p", project,
-                       "-f", str(HERE / "slot.yaml"), *args, env=env, **kwargs)
+                       *files, *args, env=env, **kwargs)
+
+    def candidate_tls(self, release, database, verify):
+        # 후보와 같은 Compose 파일 및 환경으로 JDBC 전용 진입점만 실행한다.
+        name = f"sakezuki-tls-probe-{secrets.token_hex(8)}"
+        try:
+            result = self.compose(
+                release, "run", "--rm", "--name", name, "--no-deps", "--pull", "never", "-T", "--entrypoint", "java",
+                "slot-backend", "-Dloader.main=com.sakezuki.backend.ops.DatabaseTlsProbe",
+                "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher", database,
+                project=f"{self.config['project_prefix']}-tls-probe", verify=verify,
+                capture=True, quiet=True, timeout=30,
+            )
+        except (subprocess.SubprocessError, OSError):
+            with contextlib.suppress(subprocess.SubprocessError, OSError):
+                command("docker", "rm", "-f", name, capture=True, quiet=True, timeout=15)
+            raise DeployError("Candidate Compose TLS probe failed") from None
+        require(result.strip() == "Database TLS verified", "Candidate Compose TLS probe failed")
 
     def nginx(self, *args, **kwargs):
         return command("docker", "exec", self.config["nginx"], *args, **kwargs)

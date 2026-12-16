@@ -65,6 +65,7 @@ class SchemaMigrationTests(unittest.TestCase):
                 self.assertEqual("ddl-possibly-applied", on_disk["schema_change"]["phase"])
                 self.current = self.baseline | {"history": self.new_history}
             return {
+                "probe-candidate": {"tls": "verified"},
                 "rehearse": {key: "2" * 64 for key in ("backup", "restore", "rehearsal", "reconciliation", "readiness")},
                 "quiesce": {"writes": "blocked", "workers": "drained"},
                 "final-backup": {"backup": "3" * 64, "reconciliation": "4" * 64},
@@ -83,7 +84,7 @@ class SchemaMigrationTests(unittest.TestCase):
     def test_approved_switch_and_next_same_tree_release(self):
         record = self.host.execute(self.approve(self.host.prepare(self.release)))
         self.assertEqual("completed", record["phase"])
-        self.assertEqual(["rehearse", "hold", "quiesce", "final-backup", "migrate", "preflight-candidate", "check-candidate", "open"], self.steps)
+        self.assertEqual(["probe-candidate", "rehearse", "probe-candidate", "hold", "quiesce", "final-backup", "migrate", "preflight-candidate", "check-candidate", "open"], self.steps)
         state = self.deployment.state
         self.assertEqual(self.release["sha"], state["active"]["sha"])
         self.assertEqual(2, state["high_water"])
@@ -122,7 +123,15 @@ class SchemaMigrationTests(unittest.TestCase):
                     self.host.execute(approval)
                 self.current = self.baseline
                 self.host.verify.return_value = plan["publication"]
-        self.assertEqual(["rehearse"] * 6, self.steps)
+        self.assertEqual(["probe-candidate", "rehearse"] * 6, self.steps)
+        self.assertNotIn("schema_change", self.deployment.state)
+
+    def test_candidate_tls_failure_after_approval_never_enters_maintenance(self):
+        approval = self.approve(self.host.prepare(self.release))
+        self.error_phase = "probe-candidate"
+        with self.assertRaisesRegex(DeployError, "protected driver failure"):
+            self.host.execute(approval)
+        self.assertEqual(["probe-candidate", "rehearse", "probe-candidate"], self.steps)
         self.assertNotIn("schema_change", self.deployment.state)
 
     def test_failure_never_restores_old_slot_or_reuses_plan(self):

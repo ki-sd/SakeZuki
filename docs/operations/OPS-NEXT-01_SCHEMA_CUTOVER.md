@@ -18,11 +18,12 @@ OCI 호스트는 고정된 GitHub 저장소에서 main을 내려받고 자체 �
 
 ## OCI 실행기 연동 상태
 
-저장소의 `deploy/blue-green/migration_driver.py`가 일곱 단계를 실행한다. `driver`는 고정 경로의 Python 실행기를 부르는 래퍼다. 초기 드라이버는 V25 이상에서 V29 이하로의 추가 마이그레이션을 지원한다. 이후 버전은 대사 정책과 의도된 데이터 변경을 검토한 뒤 지원 범위를 확장한다. 드라이버 설치와 두 활성화 설정은 별도 운영 승인 대상이다.
+저장소의 `deploy/blue-green/migration_driver.py`가 승인형 전환의 DB 점검·실행 단계를 담당한다. `driver`는 고정 경로의 Python 실행기를 부르는 래퍼다. 초기 드라이버는 V25 이상에서 V29 이하로의 추가 마이그레이션을 지원한다. 이후 버전은 대사 정책과 의도된 데이터 변경을 검토한 뒤 지원 범위를 확장한다. 드라이버 설치와 두 활성화 설정은 별도 운영 승인 대상이다.
 
 | 단계 | 동작 |
 | --- | --- |
 | `inspect` | MySQL 8.4.x의 승인된 패치 버전·UUID·스키마, TLS 서버 신원과 접속 계정, Flyway 이력을 확인한다. 계정 역할과 후보 Compose 설정을 검사하고 보호된 설정과 복구 증적의 HMAC 요약을 반환한다. |
+| `probe-candidate` | 계획 생성과 승인 재검증에서 실제 슬롯 Compose 설정과 후보 digest로 JDBC 전용 프로세스를 실행한다. 운영 DB에 읽기 전용 세션을 열고 VERIFY_IDENTITY, TLS cipher와 서버 UUID를 검증한다. |
 | `rehearse` | InnoDB 덤프와 해시를 보관한다. `--network none`인 빈 MySQL에 복원하고 루프백을 공유하는 Flyway 12.4.0으로 이전 이력 validate, apply, 새 이력 validate를 수행한다. 같은 루프백에서 합성 자격증명으로 후보 백엔드를 시작해 readiness·카탈로그·보호된 엔드포인트를 확인한다. |
 | `quiesce` | 유지보수 표식과 호스트 journal, 두 슬롯·별도 writer 정지를 확인한다. DB 런타임 및 구성된 추가 writer 계정을 잠그고 다른 foreground 연결, 예약 및 활성 Worker 작업을 검사한다. |
 | `final-backup` | 승인된 리허설 증적 및 백업 바이트를 검증하고, DB 쓰기 차단이 유지된 상태에서 전환 직전 덤프와 행별 해시 대사 기준을 별도로 저장한다. |
@@ -30,12 +31,14 @@ OCI 호스트는 고정된 GitHub 저장소에서 main을 내려받고 자체 �
 | `preflight-candidate` | 적용 증적, 후보 설정, 실제 런타임 권한을 확인한다. 이후 후보에 필요한 정확한 DB 런타임 계정만 잠금을 푼다. |
 | `check-candidate` | 배포 슬롯과 고정 이미지, 실제 Compose 환경, DB 계정, 로컬 readiness·카탈로그·인증 경계를 검증한다. 운영 점검은 추천·크레딧·인증 데이터 대사와 비인증 접근 경계를 확인한다. CI는 합성 계정으로 후보 로그인·세션 갱신·기존 추천 재열람 및 크레딧 잔액 보존을 검증한다. |
 
-기존 열의 정렬된 행별 SHA-256을 비교한다. 신규 열 추가는 기존 값을 보존하는 범위에서 허용한다. 회원·소셜·세션·크레딧 계정·지급분·원장·추천 예약·완료 스냅샷·공용 캐시·카탈로그·제보·권리 행을 대사한다. SQL 원문 결과를 Jenkins로 전달하지 않는다. 백업은 root 전용 경로에 쓰며 리허설 증적과 최종 백업 증적은 다른 ID를 사용한다.
+V25 업무 테이블 44개와 Blue/Green 공용 테이블 4개를 포함해 기존 행을 대사한다. [테이블·버전 목록](../../deploy/blue-green/reconciliation-schema.json)은 실제 MySQL 8.4.13에서 V25–V29와 `shared-schema.sql`을 적용한 열 이름·타입·선언 정밀도의 해시를 담는다. 인벤토리 밖 테이블 또는 열은 전환을 차단한다. Flyway 이력은 별도 버전·체크섬 검증을 적용하고 뷰 계약은 Flyway와 후보 기동 스모크에서 확인한다.
+
+DECIMAL과 정수는 정확한 문자 표현을 사용한다. FLOAT를 DOUBLE로 승격하고 JSON의 왕복 가능한 숫자 표현을 사용한다. 문자열과 바이너리는 바이트를 HEX로, 날짜·시간은 UTC 세션의 소수초를 포함한 문자로 직렬화한다. JSON 배열에서 NULL과 빈 값을 구분하고 정렬된 고정 길이 행 SHA-256을 스트리밍한다. 기존 열의 값은 보존하고 새 테이블의 빈 상태·시드, V27 회원 키 재현 등은 적용된 버전에 맞게 별도 검사한다. SQL 원문 결과를 Jenkins로 전달하지 않는다. 백업은 root 전용 경로에 쓰며 리허설 증적과 최종 백업 증적은 다른 ID를 사용한다.
 
 ## 최초 설치와 실행 순서
 
 1. 별도 승인 작업에서 정지된 작업과 실제 활성 슬롯을 확인한다. `sudo /opt/sakezuki-release/release.py status`, `df -h`, `df -i`, `free -m`, `docker system df` 및 권한이 제한된 설정으로 작성한 Flyway 읽기 전용 검사로 기준선을 대조한다. 실행 중인 `schema_change`가 있으면 host state 파일을 읽고 장애 절차로 전환한다.
-2. 검토된 릴리스 SHA의 설치 파일 목록과 `sha256sum`을 비교한다. `release.py`, `receive.sh`, `slot.yaml`, `migration.py`, `migration_driver.py`, `github_gate.py` 및 생성한 Nginx 템플릿을 root 소유로 설치하고 다시 확인한다. `prepare_proxy.py`로 사용자 지정 TLS 설정과 호환되는 템플릿을 만든다. 기존 마운트를 보존하고 별도 승인된 검증에서 `nginx -t`와 HTTPS 유지보수 응답을 확인한다. 옛 receiver는 두 신규 명령을 거부한다.
+2. 검토된 릴리스 SHA의 설치 파일 목록과 `sha256sum`을 비교한다. `release.py`, `receive.sh`, `slot.yaml`, `slot-tls.yaml`, `reconciliation-schema.json`, `migration.py`, `migration_driver.py`, `github_gate.py` 및 생성한 Nginx 템플릿을 root 소유로 설치하고 다시 확인한다. `prepare_proxy.py`로 사용자 지정 TLS 설정과 호환되는 템플릿을 만든다. 기존 마운트를 보존하고 별도 승인된 검증에서 `nginx -t`와 HTTPS 유지보수 응답을 확인한다. 옛 receiver는 두 신규 명령을 거부한다.
 3. 기존 두 sudoers 항목에 정확한 `/opt/sakezuki-release/release.py plan-migration`과 `/opt/sakezuki-release/release.py apply-migration`만 추가한다. 관리자는 `visudo -c`와 forced command의 거부 동작을 확인한다. SSH 키에 `restrict`와 root 관리 receiver를 유지한다. Docker 그룹 및 임의 명령 권한을 추가하지 않는다.
 4. root가 `/var/lib/sakezuki-release/migration`과 `/etc/sakezuki/migration`을 0700으로 설치한다. 보호된 bare 저장소 `git`, 읽기 전용 `github-token`, 32바이트 이상의 무작위 `approval-key`를 설치한다. 비밀 파일은 0600으로 보관한다. Jenkins에서는 동일 키의 Secret file을 `sakezuki-schema-approval-key`로 배포 Job에서만 접근 가능하게 설정한다. 기존 pinned known_hosts와 verify 토큰을 유지한다.
 5. Pipeline Input Step과 Credentials Binding을 확인하고, 운영 실행기와 독립 복구 기록·DB 계정 분리·Nginx 유지보수 검증을 마친 후 승인된 설치에서만 `approved_schema_cutover` 및 `SAKEZUKI_SCHEMA_APPROVAL_ENABLED`를 켠다. `SAKEZUKI_SCHEMA_APPROVERS`에 허용 사용자 또는 그룹을 지정한다.
@@ -49,6 +52,7 @@ OCI 호스트는 고정된 GitHub 저장소에서 main을 내려받고 자체 �
   - `migration_driver.py`를 `/opt/sakezuki-release/`에 root 소유 0644로 설치한다. 기존 `release.py`, `migration.py`, `github_gate.py`와 같은 SHA를 사용한다.
   - `migration-driver.example.json`과 `migration-accounts.example.json`을 각각 `driver.json`과 `accounts.json`으로 검토·설치한다. 설정/자격증명 파일은 root 소유 0600, 전용 백업 디렉터리는 0700으로 설정한다. 비밀번호는 20자 이상의 독립 무작위 값으로 준비하고 `A–Z a–z 0–9 . _ ~ ! + -`만 사용한다.
 - 데이터베이스 UUID와 TLS SAN, 스키마·네트워크를 실제 OCI에서 읽기 전용으로 대조한다. mysql 8.4 클라이언트, Flyway 12.4.0, curl 이미지의 검토된 아키텍처와 digest를 확인하고 로컬 `docker image inspect --format '{{.Id}}'` 결과를 설정한다. 실행 중 이미지 pull은 하지 않는다. `tls_ca` PEM과 비밀 키가 없는 PKCS12 trust store를 넣는다. 검증된 Backend 릴리스에서 MySQL Connector/J 라이브러리의 체크섬을 확인한 뒤 `mysql_connector`로 설치한다. Flyway는 이 JDBC 드라이버로 TLS 서버 신원을 검증한다. 고정 trust store를 여는 비밀번호는 `changeit`이다. 운영 후보는 동일한 대상 및 `sslMode=VERIFY_IDENTITY`가 들어간 `SPRING_DATASOURCE_URL`을 명시한다. Compose 백엔드 env는 리터럴 값으로 두고 공개 가입은 `AUTH_SIGNUP_MODE=CLOSED`로 지정한다.
+- 배포 `config.json`의 `backend_trust_store`에 `{"path":"/etc/sakezuki/migration/mysql-trust.p12","sha256":"<검토한 SHA-256>"}`를 지정한다. 드라이버 `trust_store`와 동일한 root 소유 파일을 사용한다. 이 설정을 사용하는 슬롯은 `slot-tls.yaml`로 `/run/mysql-trust.p12`를 읽기 전용으로 마운트한다. JDBC URL은 이 경로, PKCS12 타입, `fallbackToSystemTrustStore=false`를 명시한다. 마운트 설정과 파일 해시는 승인 증적에 포함된다. 계획 및 승인 후 JDBC 점검과 DDL 직전 해시 재검증 사이에 파일을 갱신하면 새 계획이 필요하다. TLS 설정을 사용하지 않는 기존 일반 배포는 기본 슬롯 파일로 실행한다.
 - 점검 계정에 대상 스키마 SELECT, 백업 계정에 대상 SELECT·SHOW VIEW, migrator에 대상 스키마용 Flyway DDL/DML, 런타임에는 대상 DML만 부여한다. 상속 역할·전역 런타임 권한은 지원하지 않는다. 별도 fence 계정에는 전용 MySQL 인스턴스에서만 `CREATE USER`, `PROCESS`, `mysql.*`과 `performance_schema.*`·대상 스키마 SELECT를 부여한다. 이 계정은 계정 잠금 권한을 가지므로 Jenkins에 전달하지 않는다. DB는 앱 전용 인스턴스를 전제로 하며 관리자·다른 배치의 동시 접속을 차단한다. 각 계정에 TLS를 요구한다.
 - 승인된 기존 슬롯은 Compose 프로젝트 라벨로 찾는다. 별도 Worker·배치 컨테이너는 `writers`에 실제 이름을 등록하고 관련 DB 사용자 이름은 `extra_writers`에 등록한다. 창 시작 전에 운영자가 이들을 정지한다. 추가 writer 잠금은 자동 복구하지 않으므로 성공 후 별도 승인으로 재개한다.
 - `recovery.json`은 `database` UUID, 정수 `expires`(UTC epoch seconds), `independent_store`·`withdrawal_replay`·`rights_replay`(각 검토된 독립 복구 증적의 SHA-256)를 담는다. 탈퇴·권리 중단 재적용을 실제 운영 복구 검증에서 수행한 이후 증적을 작성한다. 드라이버는 실제 운영 복구 저장소로 데이터를 전송하지 않는다.

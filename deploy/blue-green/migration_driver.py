@@ -18,27 +18,20 @@ import zlib
 from urllib.parse import parse_qs, urlsplit
 
 from migration import FILENAME, HEX256, IDENTITY, encoded, fingerprint, pending_migrations, protected
-from release import DIGEST, SHA, DeployError, replace, require
+from release import DIGEST, HERE, SHA, DeployError, Deployment, replace, require
 
 CONFIG = Path("/etc/sakezuki/migration/driver.json")
-PHASES = ("inspect", "rehearse", "quiesce", "final-backup", "migrate", "preflight-candidate", "check-candidate")
+PHASES = ("inspect", "probe-candidate", "rehearse", "quiesce", "final-backup", "migrate", "preflight-candidate", "check-candidate")
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 SQL_NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
 ACCOUNT_HOST = re.compile(r"[a-zA-Z0-9%_.:-]{1,255}")
 HISTORY = ("SELECT installed_rank,version,script,checksum,success "
            "FROM flyway_schema_history ORDER BY installed_rank")
-# 기존 열은 모두 대사하고 신규 마이그레이션이 추가한 열은 별도 불변식에서 검증한다.
-TABLES = {
-    "MEMBER": ("no",), "SOCIAL_ACCOUNT": ("no",), "MEMBER_AUTHORITY": (),
-    "AUTH_TOKEN_FAMILY": ("id",), "AUTH_REFRESH_TOKEN": ("token_hash",),
-    "CREDIT_ACCOUNT": ("member_no",), "CREDIT_GRANT": ("id",), "CREDIT_LEDGER": ("id",),
-    "CREDIT_DAILY_USAGE": (), "CREDIT_RECONCILIATION": ("member_no",),
-    "RECOMMEND_REQUEST": ("id",), "RECOMMEND_SAKE": ("no",), "RECOMMEND_FOOD": ("no",),
-    "SAKE": ("no",), "SAKE_RECOMMEND_PROFILE": ("sake_no",), "BREWERY": ("no",), "BRAND": ("no",),
-    "CATALOG_SUBMISSION": ("id",), "SUBMISSION_REVISION": ("submission_id", "revision_no"),
-    "SUBMISSION_APPROVAL": (), "IMAGE_ASSET": ("id",), "IMAGE_OBJECT": ("id",),
-    "IMAGE_RIGHTS_EVENT": ("id",), "SAKE_IMAGE": (), "SUBMISSION_IMAGE_APPROVAL_JOB": ("id",),
-}
+SCHEMA_MANIFEST = HERE / "reconciliation-schema.json"
+TEXT_TYPES = {"char", "varchar", "tinytext", "text", "mediumtext", "longtext", "enum", "set",
+              "binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob", "bit"}
+EXACT_TYPES = {"decimal", "tinyint", "smallint", "mediumint", "int", "bigint",
+               "date", "datetime", "timestamp", "time", "year"}
 DISABLED = (
     "DEMO_LOGIN_ENABLED", "RECOMMEND_CANDIDATES_ENABLED", "RECOMMEND_PERSONALIZATION_ENABLED",
     "MEMBER_WITHDRAWAL_ENABLED", "MEMBER_ADMIN_ENABLED", "MEMBER_CLEANUP_ENABLED",
@@ -198,8 +191,9 @@ class Driver:
         require(len(key) >= 32, "Migration approval key is too short")
         release_config = self.verify(self.root / "config.json")
         backend_env = self.verify(Path(read_json(release_config)["backend_env"]))
-        inputs = [sha_file(path) for path in (self.credentials, self.ca, self.trust, self.connector, self.attestation,
-                                             release_config, backend_env, Path(__file__).resolve())]
+        inputs = [sha_file(self.verify(path)) for path in (self.credentials, self.ca, self.trust, self.connector, self.attestation,
+                                             release_config, backend_env, Path(__file__).resolve(),
+                                             HERE / 'slot.yaml', HERE / 'slot-tls.yaml', HERE / 'release.py', SCHEMA_MANIFEST)]
         return hmac.digest(key, encoded([self.config, inputs]), "sha256").hex()
 
     def docker(self, *args, **options):
@@ -310,8 +304,10 @@ class Driver:
                             self.config["flyway_image"]).strip() == b"12.4.0" and
                 self.docker("image", "inspect", "--format", "{{.Id}}", self.config["mysql_image"]).strip() ==
                 self.config["mysql_image"].encode(), "Client images do not match the installed contract")
-        return {"database": database, "history": self.history(lambda q: self.mysql("inspect", q)),
-                "preconditions": self.preconditions()}
+        query = lambda q: self.mysql("inspect", q)
+        history = self.history(query)
+        self.schema_columns(query, len(history))
+        return {"database": database, "history": history, "preconditions": self.preconditions()}
 
     def account_sql(self, role):
         value = self.accounts[role]
@@ -379,39 +375,99 @@ class Driver:
                 "Operating database history changed")
 
     @staticmethod
-    def snapshot(query, columns=None):
+    def schema_columns(query, version):
+        require(25 <= version <= 29, "Unsupported reconciliation schema")
+        manifest = read_json(SCHEMA_MANIFEST)
+        expected = {}
+        for revision in range(25, version + 1):
+            expected.update(manifest[str(revision)])
+        rows = query(
+            "SELECT TABLE_NAME,COLUMN_NAME,DATA_TYPE,COLUMN_TYPE FROM information_schema.columns "
+            "JOIN information_schema.tables USING (TABLE_SCHEMA,TABLE_NAME) WHERE TABLE_SCHEMA=DATABASE() "
+            "AND TABLE_TYPE='BASE TABLE' AND TABLE_NAME<>'flyway_schema_history' "
+            "ORDER BY TABLE_NAME, ORDINAL_POSITION"
+        ).decode().splitlines()
+        columns = {}
+        for line in rows:
+            table, column, data_type, column_type = line.split("\t")
+            columns.setdefault(identifier(table, SQL_NAME), {})[identifier(column, SQL_NAME)] = [data_type, column_type]
+        require(columns.keys() == expected.keys(), "Unexpected or missing reconciliation tables")
+        for table, metadata in columns.items():
+            require(fingerprint(metadata) == expected[table], f"Unexpected reconciliation columns for {table}")
+        return columns
+
+    @staticmethod
+    def reconciliation_value(name, data_type):
+        column = f"`{identifier(name, SQL_NAME)}`"
+        if data_type in TEXT_TYPES:
+            return f"HEX(CAST({column} AS BINARY))"
+        if data_type in EXACT_TYPES:
+            return f"CAST({column} AS CHAR CHARACTER SET ascii)"
+        if data_type in {"float", "double"}:
+            # FLOAT를 DOUBLE로 정확히 승격하고 MySQL JSON의 왕복 가능한 숫자 표현을 사용한다.
+            return f"CAST({column} AS DOUBLE)"
+        require(data_type == "json", "Unsupported reconciliation column type")
+        return f"HEX(CAST({column} AS CHAR CHARACTER SET utf8mb4))"
+
+    @classmethod
+    def snapshot(cls, query, version, columns=None):
+        live = cls.schema_columns(query, version)
         if columns is None:
-            keys = ",".join(f"'{table}'" for table in TABLES)
-            rows = query("SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() "
-                         f"AND TABLE_NAME IN ({keys}) ORDER BY TABLE_NAME,ORDINAL_POSITION").decode().splitlines()
-            columns = {table: [] for table in TABLES}
-            for line in rows:
-                table, column = line.split("\t")
-                columns[table].append(identifier(column, SQL_NAME))
-            require(all(columns.values()), "Some reconciliation tables are missing")
-        require(columns.keys() == TABLES.keys(), "Unexpected data reconciliation scope")
-        statements = ["START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY;"]
-        for table in TABLES:
-            names = [identifier(col, SQL_NAME) for col in columns[table]]
-            args = ",".join(f"HEX(`{col}`)" for col in names)
+            columns = {table: sorted(metadata) for table, metadata in live.items()}
+        require(columns.keys() <= live.keys() and all(set(names) <= live[table].keys()
+                                                       for table, names in columns.items()),
+                "Unexpected data reconciliation scope")
+        statements = ["SET SESSION time_zone='+00:00';", "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY;"]
+        for table, names in sorted(columns.items()):
+            args = ",".join(cls.reconciliation_value(col, live[table][col][0]) for col in names)
             statements += [f"SELECT '{table}';",
-                           f"SELECT SHA2(CAST(JSON_ARRAY({args}) AS CHAR),256) AS row_hash "
+                           f"SELECT SHA2(CAST(JSON_ARRAY({args}) AS CHAR CHARACTER SET utf8mb4),256) AS row_hash "
                            f"FROM `{table}` ORDER BY row_hash;"]
-        # 동일 시점에서 행 해시만 스트리밍하고 원본 개인정보를 증적에 남기지 않는다.
+        # JSON 배열이 NULL과 열 경계를 구분한다. 행 해시는 고정 길이로 정렬·스트리밍한다.
         with tempfile.TemporaryFile() as stream:
             query("\n".join([*statements, "COMMIT;"]), stdout=stream)
             stream.seek(0)
             hashes = {}
+            digest = None
             for line in stream:
                 value = line.rstrip(b"\r\n")
                 if re.fullmatch(rb"[0-9a-f]{64}", value):
+                    require(digest is not None, "Missing reconciliation table marker")
                     digest.update(value)
                 else:
                     table = value.decode()
-                    require(table in TABLES and table not in hashes, "Invalid reconciliation stream")
+                    require(table in columns and table not in hashes, "Invalid reconciliation stream")
                     digest = hashes[table] = hashlib.sha256()
-        require(hashes.keys() == TABLES.keys(), "Incomplete reconciliation snapshot")
+        require(hashes.keys() == columns.keys(), "Incomplete reconciliation snapshot")
         return {"columns": columns, "hashes": {table: digest.hexdigest() for table, digest in hashes.items()}}
+
+    @staticmethod
+    def migration_defaults(query, before, after):
+        checks = {
+            26: ["SELECT COUNT(*) FROM MEMBER_LIFECYCLE_GUARD WHERE id=1",
+                 "SELECT NOT EXISTS(SELECT 1 FROM MEMBER_WITHDRAWAL UNION ALL SELECT 1 FROM MEMBER_ADMIN_AUDIT)",
+                 "SELECT NOT EXISTS(SELECT 1 FROM ACCOUNT_SECURITY_INTENT WHERE withdrawal_receipt_hash IS NOT NULL)"],
+            27: ["SELECT COUNT(*) FROM MEMBER_BENEFIT_GUARD WHERE id=1",
+                 "SELECT NOT EXISTS(SELECT 1 FROM MEMBER WHERE initial_benefit_limited OR "
+                 "lifecycle_id<>SHA2(CONCAT('member-v27:',no,':',COALESCE(created_at,'')),256))",
+                 "SELECT NOT EXISTS(SELECT 1 FROM MEMBER_WITHDRAWAL w LEFT JOIN MEMBER m ON w.member_no=m.no "
+                 "WHERE m.no IS NULL OR w.lifecycle_id<>m.lifecycle_id OR w.stage<>'SCRUB')",
+                 "SELECT NOT EXISTS(SELECT 1 FROM IMAGE_ASSET WHERE erasure_sealed)",
+                 "SELECT NOT EXISTS(SELECT 1 FROM MEMBER_BENEFIT_KEY UNION ALL SELECT 1 FROM SOCIAL_INITIAL_BENEFIT "
+                 "UNION ALL SELECT 1 FROM MEMBER_WITHDRAWAL_EVIDENCE UNION ALL SELECT 1 FROM MEMBER_OBJECT_ERASURE)"],
+            28: ["SELECT NOT EXISTS(SELECT 1 FROM IMAGE_ASSET WHERE ugc_root_asset_id IS NOT NULL "
+                 "UNION ALL SELECT 1 FROM IMAGE_RIGHTS_EVENT WHERE ugc_policy_version IS NOT NULL OR ugc_scope_flags IS NOT NULL "
+                 "UNION ALL SELECT 1 FROM SUBMISSION_IMAGE_APPROVAL_JOB "
+                 "WHERE material_policy_version IS NOT NULL OR selected_asset_id IS NOT NULL)",
+                 "SELECT NOT EXISTS(SELECT 1 FROM UGC_IMAGE_STOP UNION ALL SELECT 1 FROM SUBMISSION_MATERIAL_LICENSE "
+                 "UNION ALL SELECT 1 FROM SUBMISSION_IMAGE_EDIT UNION ALL SELECT 1 FROM SUBMISSION_IMAGE_EDIT_REQUEST "
+                 "UNION ALL SELECT 1 FROM SUBMISSION_IMAGE_SELECTION)"],
+            29: ["SELECT NOT EXISTS(SELECT 1 FROM RECOMMEND_CANDIDATE_EVALUATION)"],
+        }
+        statements = [statement for version in range(before + 1, after + 1) for statement in checks[version]]
+        if statements:
+            require(query("SET SESSION time_zone='+00:00';" + ";".join(statements)).splitlines() ==
+                    [b"1"] * len(statements), "Unexpected backfill or new migration data")
 
     @staticmethod
     def invariant(query):
@@ -567,7 +623,8 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
         database, query, password, uuid = self.restore_mysql(dump, meta)
         require(self.history(query) == request["baseline"]["history"], "Restored Flyway history differs")
         self.invariant(query)
-        before = self.snapshot(query)
+        version = len(request["baseline"]["history"])
+        before = self.snapshot(query, version)
         network = f"container:{database}"
         # Flyway와 앱은 network=none인 복원 DB의 루프백만 공유한다.
         url = f"jdbc:mysql://127.0.0.1:3306/{self.db['schema']}?sslMode=DISABLED&allowPublicKeyRetrieval=true"
@@ -579,8 +636,9 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
         self.flyway(network, old_sql, "validate", url=url, credentials=account)
         self.flyway(network, sql, "migrate", url=url, credentials=account)
         self.flyway(network, sql, "validate", url=url, credentials=account)
-        require(self.history(query) == expected and self.snapshot(query, before["columns"]) == before,
+        require(self.history(query) == expected and self.snapshot(query, len(expected), before["columns"]) == before,
                 "Isolated migration changed protected data or history")
+        self.migration_defaults(query, version, len(expected))
         self.invariant(query)
         readiness = self.isolated_candidate(database, query, request["release"])
         receipt = {"backup": backup, "restore": fingerprint([uuid, meta["sha256"]]),
@@ -676,7 +734,8 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         self.drained(request)
         query = lambda q, **options: self.mysql("inspect", q, **options)
         self.invariant(query)
-        before = self.snapshot(query)
+        version = len(request["baseline"]["history"])
+        before = self.snapshot(query, version)
         _, metadata, digest = self.backup("final", before)
         self.drained(request)
         self.write_bundle(self.evidence_file(request["plan"], "final"),
@@ -695,21 +754,44 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
                 "Final backup bytes differ")
         before = metadata["snapshot"]
         query = lambda q, **options: self.mysql("inspect", q, **options)
-        require(self.snapshot(query, before["columns"]) == before, "Protected data changed after final backup")
+        version = len(request["baseline"]["history"])
+        require(self.snapshot(query, version, before["columns"]) == before, "Protected data changed after final backup")
         self.drained(request)
         # 실제 DDL 직전에 승인된 SQL tree와 기존 이력을 다시 확인한다.
         self.migration_inputs(request)
         self.flyway(self.config["network"], sql, "migrate")
         self.flyway(self.config["network"], sql, "validate")
         require(self.db_identity("inspect") == metadata["database"] and self.history(query) == expected and
-                self.snapshot(query, before["columns"]) == before, "Operating migration changed data or history")
+                self.snapshot(query, len(expected), before["columns"]) == before, "Operating migration changed data or history")
+        self.migration_defaults(query, version, len(expected))
         self.invariant(query)
         self.write_bundle(self.evidence_file(request["plan"], "applied"),
                           {"target": request["release"], "final": request["final"], "history": expected})
         return {"validated": True, "reconciled": True}
 
+    def deployment(self):
+        return Deployment(self.root)
+
+    def probe_candidate(self, request):
+        self.candidate_config()
+        require(request["baseline"]["preconditions"] == self.preconditions(),
+                "Protected TLS configuration changed")
+        self.baseline(request)
+        release = request["release"]
+        deployment = self.deployment()
+        require(deployment.request({key: value for key, value in release.items() if key != "slot"},
+                                   release["slot"]) == release and release["slot"] in ("blue", "green"),
+                "Invalid TLS probe release")
+        self.candidate_image(release)
+        deployment.candidate_tls(release, self.db["uuid"], self.verify)
+        require(request["baseline"]["preconditions"] == self.preconditions(),
+                "Protected TLS configuration changed during candidate probe")
+        return {"tls": "verified"}
+
     def candidate_config(self, info=None):
         config = read_json(self.verify(self.root / "config.json"))
+        require(self.deployment().trust_store(self.verify) == self.trust,
+                "Candidate must mount the approved driver trust store")
         path = self.verify(Path(config["backend_env"]))
         values = {}
         for line in path.read_text().splitlines():
@@ -724,7 +806,7 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         if info:
             values = dict(item.split("=", 1) for item in info["Config"]["Env"])
         dangerous = ("SPRING_APPLICATION_JSON", "SPRING_CONFIG", "SPRING_PROFILES", "SPRING_FLYWAY",
-                     "SPRING_DATASOURCE", "SPRING_JPA", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH")
+                     "SPRING_DATASOURCE", "SPRING_JPA", "LOADER_", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH")
         allowed_overrides = {"SPRING_DATASOURCE_URL": values.get("SPRING_DATASOURCE_URL"),
                              "SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE": "10",
                              "SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT": "3000",
@@ -740,7 +822,12 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         require(url.username is None and url.password is None and not url.fragment and
                 url.hostname == self.db["host"] and (url.port or 3306) == self.db["port"] and
                 url.path == "/" + self.db["schema"] and query.get("sslMode") == ["VERIFY_IDENTITY"] and
-                all(key not in query for key in ("user", "password", "socketFactory", "dnsSrv", "allowLoadLocalInfile")),
+                query.get("trustCertificateKeyStoreUrl") == ["file:/run/mysql-trust.p12"] and
+                query.get("trustCertificateKeyStoreType") == ["PKCS12"] and
+                query.get("fallbackToSystemTrustStore") == ["false"] and
+                query.keys() <= {"sslMode", "trustCertificateKeyStoreUrl", "trustCertificateKeyStoreType",
+                                 "trustCertificateKeyStorePassword", "fallbackToSystemTrustStore",
+                                 "serverTimezone", "connectionTimeZone", "characterEncoding"} and all(len(value) == 1 for value in query.values()),
                 "Candidate JDBC target or TLS policy differs")
         require(values.get("AUTH_SIGNUP_MODE") == "CLOSED" and
                 all(values.get(key, "false") == "false" for key in DISABLED) and
@@ -772,6 +859,10 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         require(info["Config"]["Image"] == self.candidate_image(request["release"]),
                 "Unexpected running candidate")
         self.candidate_config(info)
+        mounts = [mount for mount in info["Mounts"] if mount["Destination"] == "/run/mysql-trust.p12"]
+        require(len(mounts) == 1 and mounts[0]["Source"] == str(self.trust) and
+                mounts[0]["Type"] == "bind" and not mounts[0]["RW"],
+                "Running candidate trust store mount differs")
         self.db_identity("runtime")
         self.smoke(candidate)
         self.invariant(lambda q: self.mysql("inspect", q))
@@ -789,6 +880,9 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
                     if phase == "inspect":
                         exact(request, "")
                         return self.inspect()
+                    if phase == "probe-candidate":
+                        exact(request, "release baseline")
+                        return self.probe_candidate(request)
                     keys = "sql baseline release pending" if phase == "rehearse" else (
                         "sql baseline release pending plan active evidence" +
                         (" final" if phase in ("migrate", "preflight-candidate", "check-candidate") else ""))

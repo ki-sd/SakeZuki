@@ -115,7 +115,7 @@ jobs:
           docker pull mysql:8.4.13
           docker pull flyway/flyway:12.4.0
           docker pull curlimages/curl:8.14.1
-          (cd backend && bash ./gradlew --no-daemon bootJar)
+          docker build --label org.opencontainers.image.revision="$(git rev-parse HEAD)" -t sakezuki-ops-qa-backend:local backend
           python3 -B deploy/blue-green/test_migration_driver_mysql.py
 
   arm64-smoke:

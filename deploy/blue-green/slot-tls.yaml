@@ -1,0 +1,9 @@
+services:
+  slot-backend:
+    volumes:
+      - type: bind
+        source: ${SAKEZUKI_BACKEND_TRUST_STORE:?}
+        target: /run/mysql-trust.p12
+        read_only: true
+        bind:
+          create_host_path: false

@@ -211,6 +211,8 @@ class HostMigration:
         new_files = sql_files(self.git, candidate["sha"], candidate["migration"])
         baseline = self.history()
         pending = pending_migrations(old_files, new_files, baseline["history"])
+        require(self.step("probe-candidate", {"release": candidate, "baseline": baseline}) == {"tls": "verified"},
+                "Candidate TLS was not verified")
         with tempfile.TemporaryDirectory(prefix="sql-", dir=self.directory) as scratch:
             self.write_sql(new_files, Path(scratch))
             evidence = self.evidence(self.step("rehearse", {"sql": scratch, "baseline": baseline,
@@ -249,6 +251,8 @@ class HostMigration:
         new_files = sql_files(self.git, target["sha"], target["migration"])
         require(pending_migrations(old_files, new_files, current["history"]) == plan["pending"],
                 "Pending migration bytes changed after approval")
+        require(self.step("probe-candidate", {"release": target, "baseline": current}) == {"tls": "verified"},
+                "Candidate TLS was not verified after approval")
         require(int(time.time()) < plan["expires"], "Migration approval expired")
         with tempfile.TemporaryDirectory(prefix="sql-", dir=self.directory) as scratch:
             self.write_sql(new_files, Path(scratch))

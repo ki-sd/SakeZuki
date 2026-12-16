@@ -14,12 +14,13 @@ import zipfile
 
 from migration import MIGRATIONS, encoded, pending_migrations, sql_files
 from migration_driver import Driver, DeployError, run
-from release import replace
+from release import Deployment, replace
 from test_v18_cutover import ROOT, SCHEMA, SEED, V25_SEED
 
 MYSQL = "mysql:8.4.13"
 FLYWAY = "flyway/flyway:12.4.0"
 HTTP = "curlimages/curl:8.14.1"
+BACKEND = "sakezuki-ops-qa-backend:local"
 
 
 def docker(*args, **kwargs):
@@ -45,6 +46,14 @@ def fixture_path(path, *, directory=False, secret=False):
     return path
 
 
+class FixtureDeployment(Deployment):
+    def image(self, release, kind):
+        return BACKEND
+
+    def trust_store(self, verify=None):
+        return super().trust_store(verify or fixture_path)
+
+
 class FixtureDriver(Driver):
     def docker(self, *args, **options):
         try:
@@ -63,21 +72,13 @@ class FixtureDriver(Driver):
                     print(log, flush=True)
             raise
 
+    def deployment(self):
+        return FixtureDeployment(self.root)
+
     def candidate_image(self, release):
-        return self.config["flyway_image"]
-
-    def start_backend(self, network, env_file, labels=()):
-        jar, = (ROOT / "backend/build/libs").glob("backend-*.jar")
-        candidate = self.create(network, self.config["flyway_image"],
-                                ["-jar", "/app.jar", "--spring.config.import="],
-                                entrypoint="/opt/java/openjdk/bin/java",
-                                mounts=((jar, "/app.jar"), (self.trust, "/run/mysql-trust.p12")),
-                                options=("--env-file", str(env_file), "--memory", "1100m", *labels), owned=not labels)
-        self.docker("start", candidate)
-        return candidate
-
-    def start_isolated_candidate(self, database, image, env_file):
-        return self.start_backend(f"container:{database}", env_file)
+        image, = json.loads(docker("image", "inspect", BACKEND))
+        assert image["Config"]["Labels"]["org.opencontainers.image.revision"] == release["sha"]
+        return BACKEND
 
 
 def check_authenticated_history(driver, candidate):
@@ -142,21 +143,88 @@ def tls(root):
     return ca, cert, server_key, store
 
 
+def check_candidate_tls(driver, state, env, store, config, target, baseline):
+    def probe(current):
+        return driver.execute("probe-candidate", {"release": target, "baseline": current})
+
+    assert probe(baseline) == {"tls": "verified"}
+    original = store.read_bytes()
+    env_bytes = env.read_bytes()
+    config_path = state / "config.json"
+
+    def set_store(content):
+        replace(store, content)
+        config["backend_trust_store"]["sha256"] = hashlib.sha256(content).hexdigest()
+        replace(config_path, encoded(config))
+
+    set_store(b"changed after approval")
+    expect_failure(lambda: probe(baseline), "TLS configuration changed")
+    expect_failure(lambda: probe(baseline | {"preconditions": driver.preconditions()}), "Compose TLS probe failed")
+    foreign = store.parent / "untrusted-ca"
+    foreign.mkdir()
+    _, _, _, other_store = tls(foreign)
+    set_store(other_store.read_bytes())
+    expect_failure(lambda: probe(baseline | {"preconditions": driver.preconditions()}), "Compose TLS probe failed")
+    set_store(original)
+    store.unlink()
+    expect_failure(lambda: probe(baseline), "trust store is missing")
+    set_store(original)
+    driver.db["host"] = "wrong-san"
+    replace(env, env_bytes.replace(b"driver-source:", b"wrong-san:"))
+    expect_failure(lambda: probe(baseline | {"preconditions": driver.preconditions()}), "Compose TLS probe failed")
+    driver.db["host"] = "driver-source"
+    replace(env, env_bytes)
+    assert probe(baseline) == {"tls": "verified"}
+    assert len(driver.execute("inspect", {})["history"]) == 25
+    assert not (state / "state.json").exists()
+    print("PASS: real Compose TLS read-only probe rejects missing, corrupt, changed, untrusted and wrong-SAN trust", flush=True)
+
+
+def check_reconciliation_types(query):
+    values = [
+        ("decimal(8,3)", "decimal", "1.200", "1.400"),
+        ("decimal(8,3)", "decimal", "1.500", "1.900"),
+        ("decimal(8,3)", "decimal", "-1.200", "-1.400"),
+        ("float", "float", "1.0000000000000000", "1.00000011920928955078125"),
+        ("double", "double", "1.0000000000000000", "1.0000000000000002"),
+        ("varchar(32) CHARACTER SET utf8mb4", "varchar", "NULL", "''"),
+        ("varchar(32) CHARACTER SET utf8mb4", "varchar", "_utf8mb4'한글日本語'", "_utf8mb4'한글日本'"),
+        ("varbinary(32)", "varbinary", "X'00FF00'", "X'00FF01'"),
+        ("datetime(6)", "datetime", "'2024-01-01 00:00:00.123456'", "'2024-01-01 00:00:00.123457'"),
+        ("timestamp(6)", "timestamp", "'2024-01-01 00:00:00.123456'", "'2024-01-01 00:00:00.123457'"),
+    ]
+    for definition, kind, left, right in values:
+        expr = Driver.reconciliation_value("sample", kind)
+        result = query("SET SESSION time_zone='+00:00'; SET NAMES utf8mb4;"
+                       f"CREATE TEMPORARY TABLE qa_hash (sample {definition} NULL); "
+                       f"INSERT INTO qa_hash VALUES ({left}),({right}),({left}); "
+                       f"SELECT SHA2(CAST(JSON_ARRAY({expr}) AS CHAR CHARACTER SET utf8mb4),256) FROM qa_hash"
+                       ).splitlines()
+        assert len(result) == 3 and result[0] != result[1] and result[0] == result[2], (definition, left, right)
+    print("PASS: MySQL type-specific hashes preserve decimals, FLOAT/DOUBLE, null, text, bytes and fractional time", flush=True)
+
+
 def test(root):
     ca, cert, key, store = tls(root)
-    jar, = (ROOT / "backend/build/libs").glob("backend-*.jar")
+    jar = root / "app.jar"
+    image_container = docker("create", BACKEND).decode().strip()
+    try:
+        docker("cp", f"{image_container}:/app/app.jar", str(jar))
+    finally:
+        docker("rm", "-v", image_container)
     connector = root / "mysql-connector-j.jar"
     with zipfile.ZipFile(jar) as archive:
         path, = [name for name in archive.namelist() if name.startswith("BOOT-INF/lib/mysql-connector-j-")]
         replace(connector, archive.read(path))
-    for image in (MYSQL, FLYWAY, HTTP):
+    jar.unlink()
+    for image in (MYSQL, FLYWAY, HTTP, BACKEND):
         docker("image", "inspect", image)
     network = f"sakezuki-driver-{secrets.token_hex(6)}"
     root_password = "root-" + secrets.token_hex(20)
     with contextlib.ExitStack() as cleanup:
         docker("network", "create", "--internal", network)
         cleanup.callback(docker, "network", "rm", network)
-        source = docker("run", "-d", "--pull", "never", "--network", network, "--network-alias", "driver-source",
+        source = docker("run", "-d", "--pull", "never", "--network", network, "--network-alias", "driver-source", "--network-alias", "wrong-san",
                         "--tmpfs", "/var/lib/mysql", "-e", f"MYSQL_ROOT_PASSWORD={root_password}",
                         "-e", f"MYSQL_DATABASE={SCHEMA}",
                         "-v", f"{ca}:/fixture-ca.pem:ro", "-v", f"{cert}:/fixture-cert.pem:ro",
@@ -230,7 +298,12 @@ def test(root):
                       "GEMINI_API_KEY": "synthetic", "JWT_SECRET": "0123456789abcdef" * 4,
                       "SAKEZUKI_BLUE_GREEN_ENABLED": "true"}
         replace(env, ("\n".join(f"{k}={v}" for k, v in env_values.items()) + "\n").encode())
-        replace(state / "config.json", encoded({"backend_env": str(env), "project_prefix": network}))
+        release_config = {"backend_env": str(env), "project_prefix": network, "host": "fixture.invalid",
+                          "network": network, "nginx": "unused", "image_prefix": "ghcr.io/ki-sd/sakezuki",
+                          "platform": "amd64", "https_port": 443, "drain_seconds": 10,
+                          "min_memory_mib": 1, "min_disk_mib": 1,
+                          "backend_trust_store": {"path": str(store), "sha256": hashlib.sha256(store.read_bytes()).hexdigest()}}
+        replace(state / "config.json", encoded(release_config))
         image_ids = {key: docker("image", "inspect", "--format", "{{.Id}}", name).decode().strip()
                      for key, name in (("mysql_image", MYSQL), ("flyway_image", FLYWAY), ("http_image", HTTP))}
         settings = dict(database={"uuid": uuid, "mysql_version": "8.4.13", "host": "driver-source",
@@ -255,6 +328,13 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
         root_query((Path(__file__).with_name("shared-schema.sql")).read_text())
         baseline = driver.execute("inspect", {})
         assert len(baseline["history"]) == 25
+        assert len(Driver.schema_columns(root_query, 25)) == 48
+        root_query("CREATE TABLE QA_EXTRA(id INT PRIMARY KEY)")
+        expect_failure(lambda: driver.execute("inspect", {}), "Unexpected or missing reconciliation tables")
+        root_query("DROP TABLE QA_EXTRA")
+        root_query("ALTER TABLE ACCOUNT_SECURITY_RATE ADD COLUMN qa_extra INT")
+        expect_failure(lambda: driver.execute("inspect", {}), "Unexpected reconciliation columns")
+        root_query("ALTER TABLE ACCOUNT_SECURITY_RATE DROP COLUMN qa_extra")
         driver.work = root
         expect_failure(lambda: driver.mysql("runtime", "CREATE TABLE MUST_NOT_EXIST(id INT)"), "Protected command failed")
         assert root_query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
@@ -264,6 +344,10 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
         settings["database"]["uuid"] = uuid
         target = {"slot": "green", "sha": revision, "migration": tree, "generation": 2,
                   "backend": "sha256:" + "a" * 64, "frontend": "sha256:" + "b" * 64}
+        check_candidate_tls(driver, state, env, store, release_config, target, baseline)
+        check_reconciliation_types(root_query)
+        root_query("INSERT INTO ACCOUNT_SECURITY_RATE(member_no,operation,window_epoch,hits) VALUES(99001,'QA',1,1);")
+        root_query("UPDATE SAKE_RECOMMEND_PROFILE SET acidity_min=1.2 ORDER BY sake_no LIMIT 1;")
         pending = pending_migrations({n: files[n] for n in range(1, 26)}, files, baseline["history"])
         request = {"sql": str(sql), "baseline": baseline, "pending": pending, "release": target}
         alter = sql / pending[-1]["file"]
@@ -300,14 +384,24 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
         with backup_file.open("r+b") as stream:
             stream.truncate(backup_file.stat().st_size - 1)
         full = scope | {"final": final}
+        for changed, restored in (
+            ("UPDATE SAKE_RECOMMEND_PROFILE SET acidity_min=1.4 ORDER BY sake_no LIMIT 1",
+             "UPDATE SAKE_RECOMMEND_PROFILE SET acidity_min=1.2 ORDER BY sake_no LIMIT 1"),
+            ("UPDATE ACCOUNT_SECURITY_RATE SET hits=2 WHERE operation='QA'",
+             "UPDATE ACCOUNT_SECURITY_RATE SET hits=1 WHERE operation='QA'"),
+        ):
+            root_query(changed)
+            expect_failure(lambda: driver.execute("migrate", full), "Protected data changed after final backup")
+            assert len(driver.execute("inspect", {})["history"]) == 25
+            root_query(restored)
+        print("PASS: profile decimal and ACCOUNT_SECURITY_RATE row changes block DDL", flush=True)
         assert driver.execute("migrate", full) == {"validated": True, "reconciled": True}
         journal("staging")
         assert driver.execute("preflight-candidate", full) == {"policy": "approved"}
-        driver.work = root
-        candidate = driver.start_backend(network, env, labels=("--label", f"com.docker.compose.project={network}-green",
-                                                                 "--label", "com.docker.compose.service=slot-backend"))
-        cleanup.callback(docker, "rm", "-fv", candidate)
-        # 후보는 제어부가 소유한 배포 컨테이너를 흉내 낸다. 드라이버 임시 컨테이너 label과 분리한다.
+        deployment = driver.deployment()
+        cleanup.callback(deployment.compose, target, "down")
+        deployment.compose(target, "up", "-d", "--no-deps", "--pull", "never", "slot-backend")
+        candidate = deployment.compose(target, "ps", "-q", "slot-backend", capture=True).strip()
         for _ in range(30):
             try:
                 assert driver.execute("check-candidate", full) == {"compatible": True, "policy": "approved"}
