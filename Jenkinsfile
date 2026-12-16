@@ -49,5 +49,35 @@ pipeline {
                 }
             }
         }
+        stage('Approve the rehearsed schema release') {
+            when { expression { fileExists('migration-plan.json') } }
+            steps {
+                archiveArtifacts artifacts: 'migration-plan.json', fingerprint: true
+                script {
+                    def plan = readFile('migration-plan.json').trim()
+                    timeout(time: 25, unit: 'MINUTES') {
+                        env.MIGRATION_APPROVER = input(
+                            message: "Approve the exact rehearsed schema release and maintenance window?\n${plan}",
+                            ok: 'Approve schema cutover',
+                            submitter: env.SAKEZUKI_SCHEMA_APPROVERS,
+                            submitterParameter: 'MIGRATION_APPROVER'
+                        ) as String
+                    }
+                }
+            }
+        }
+        stage('Apply the approved schema release') {
+            when { expression { fileExists('migration-plan.json') } }
+            steps {
+                withCredentials([
+                    string(credentialsId: 'sakezuki-github-verify', variable: 'GITHUB_VERIFY_TOKEN'),
+                    sshUserPrivateKey(credentialsId: 'sakezuki-oci-deploy-key', keyFileVariable: 'OCI_KEY', usernameVariable: 'OCI_USER'),
+                    file(credentialsId: 'sakezuki-oci-known-hosts', variable: 'OCI_KNOWN_HOSTS'),
+                    file(credentialsId: 'sakezuki-schema-approval-key', variable: 'MIGRATION_APPROVAL_KEY')
+                ]) {
+                    sh 'bash deploy/blue-green/apply_verified_migration.sh'
+                }
+            }
+        }
     }
 }

@@ -9,5 +9,6 @@
   "min_disk_mib": 4096,
   "drain_seconds": 30,
   "https_port": 443,
+  "approved_schema_cutover": false,
   "platform": "arm64"
 }

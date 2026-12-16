@@ -1,0 +1,24 @@
+{
+  "database": {
+    "host": "mysql",
+    "port": 3306,
+    "schema": "sakezuki",
+    "uuid": "REPLACE_WITH_VERIFIED_SERVER_UUID",
+    "mysql_version": "8.4.13"
+  },
+  "storage": "/var/lib/sakezuki-schema-backup",
+  "deployment": "/var/lib/sakezuki-release",
+  "mysql_image": "REPLACE_WITH_LOCAL_MYSQL_IMAGE_ID",
+  "flyway_image": "REPLACE_WITH_LOCAL_FLYWAY_IMAGE_ID",
+  "http_image": "REPLACE_WITH_LOCAL_CURL_IMAGE_ID",
+  "image_prefix": "ghcr.io/ki-sd/sakezuki",
+  "network": "sakezuki_default",
+  "writers": [],
+  "extra_writers": [],
+  "recovery_attestation": "/etc/sakezuki/migration/recovery.json",
+  "approval_key": "/etc/sakezuki/migration/approval-key",
+  "credentials": "/etc/sakezuki/migration/accounts.json",
+  "tls_ca": "/etc/sakezuki/migration/mysql-ca.pem",
+  "mysql_connector": "/etc/sakezuki/migration/mysql-connector-j.jar",
+  "trust_store": "/etc/sakezuki/migration/mysql-trust.p12"
+}

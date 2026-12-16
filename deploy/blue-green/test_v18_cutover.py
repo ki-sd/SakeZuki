@@ -6,6 +6,7 @@ from contextlib import ExitStack
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import secrets
 import subprocess
@@ -52,8 +53,44 @@ SELECT id,member_no,idempotency_key,payload_hash,kind,input_value,status,result_
 SELECT id,member_no,reference_id,kind,delta,balance_after,created_at_epoch FROM CREDIT_LEDGER ORDER BY id;
 """
 
+V25_SEED = """
+INSERT INTO SOCIAL_ACCOUNT(member_no,provider,provider_user_id) VALUES (99002,'GOOGLE','synthetic-cutover');
+INSERT INTO RECOMMEND_SAKE(food,sake_no,reason) SELECT 'Cutover food',MIN(no),'Fixture pairing' FROM SAKE;
+INSERT INTO RECOMMEND_FOOD(sake_no,name,reason) SELECT MIN(no),'Cutover meal','Fixture pairing' FROM SAKE;
+INSERT INTO CATALOG_SUBMISSION(id,owner_no,status,creation_key,payload_hash)
+VALUES ('00000000-0000-0000-0000-000000000071',99001,'PENDING',
+        '00000000-0000-0000-0000-000000000072',REPEAT('a',64));
+INSERT INTO SUBMISSION_REVISION(submission_id,revision_no,author_no,author_role,revision_kind,payload)
+VALUES ('00000000-0000-0000-0000-000000000071',1,99001,'MEMBER','INITIAL','{"fixture":true}');
+UPDATE CATALOG_SUBMISSION SET current_revision_no=1 WHERE id='00000000-0000-0000-0000-000000000071';
+INSERT INTO IMAGE_ASSET(id,source_type,evidence_ref,original_mime,original_bytes,original_width,
+                        original_height,original_sha256,transformed_mime,transformed_bytes,
+                        transformed_width,transformed_height,transformed_sha256,transform_version)
+VALUES ('00000000-0000-0000-0000-000000000073','ADMIN','fixture','image/jpeg',1,1,1,REPEAT('a',64),
+        'image/jpeg',1,1,1,REPEAT('b',64),'image-v1');
+INSERT INTO IMAGE_RIGHTS_EVENT(asset_id,decision,scope,evidence_ref,decided_by,valid_from)
+VALUES ('00000000-0000-0000-0000-000000000073','GRANTED','PUBLIC_WEB','fixture','fixture',UTC_TIMESTAMP(6));
+"""
 
-def main(legacy_ref):
+V25_SNAPSHOT = """
+SELECT no,member_no,provider,provider_user_id FROM SOCIAL_ACCOUNT WHERE member_no=99002;
+SELECT a.member_no,a.balance,g.id,g.source,g.issued_amount,g.remaining,r.id,r.credit_service_date
+FROM CREDIT_ACCOUNT a JOIN CREDIT_GRANT g ON g.member_no=a.member_no
+JOIN RECOMMEND_REQUEST r ON r.credit_grant_id=g.id AND r.member_no=a.member_no WHERE a.member_no=99001;
+SELECT r.food,r.sake_no,r.reason,s.name_ja,s.name_ko FROM RECOMMEND_SAKE r JOIN SAKE s ON s.no=r.sake_no
+WHERE r.food='Cutover food';
+SELECT r.name,r.sake_no,r.reason,s.name_ja,s.name_ko FROM RECOMMEND_FOOD r JOIN SAKE s ON s.no=r.sake_no
+WHERE r.name='Cutover meal';
+SELECT s.id,s.owner_no,s.status,r.author_no,r.revision_no,r.payload
+FROM CATALOG_SUBMISSION s JOIN SUBMISSION_REVISION r ON r.submission_id=s.id AND r.revision_no=s.current_revision_no
+WHERE s.id='00000000-0000-0000-0000-000000000071';
+SELECT a.id,a.transformed_sha256,e.decision,e.scope,e.evidence_ref,e.valid_from
+FROM IMAGE_ASSET a JOIN IMAGE_RIGHTS_EVENT e ON e.asset_id=a.id WHERE a.id='00000000-0000-0000-0000-000000000073';
+"""
+
+
+
+def main(legacy_ref, rehearse_restore=False):
     jar, = (ROOT / "backend/build/libs").glob("backend-*.jar")
     classpath = (ROOT / "backend/build/auth-e2e-classpath.txt").read_text().strip()
     with tempfile.TemporaryDirectory(prefix="sakezuki-cutover-") as scratch, ExitStack() as cleanup:
@@ -61,7 +98,8 @@ def main(legacy_ref):
         # Reconstruct Flyway checksums from the historical checkout, independently of the current source.
         for file in (ROOT / MIGRATIONS).glob("V*__*.sql"):
             if int(file.name.split("__", 1)[0][1:]) <= 18:
-                data = subprocess.check_output(["git", "show", f"{legacy_ref}:{MIGRATIONS}/{file.name}"], cwd=ROOT)
+                data = (subprocess.check_output(["git", "show", f"{legacy_ref}:{MIGRATIONS}/{file.name}"], cwd=ROOT)
+                        if legacy_ref else file.read_bytes())
                 (temp / file.name).write_bytes(data)
 
         password = secrets.token_hex(24)
@@ -69,26 +107,30 @@ def main(legacy_ref):
         name = temp.name
         mysql_env = {**os.environ, "MYSQL_ROOT_PASSWORD": secrets.token_hex(24), "MYSQL_PASSWORD": password,
                      "MYSQL_DATABASE": SCHEMA, "MYSQL_USER": "cutover_migrator"}
-        identifier = run("docker", "run", "-d", "--pull", "never", "--name", name,
-                         "-p", "127.0.0.1::3306", "--tmpfs", "/var/lib/mysql",
-                         "-e", "MYSQL_ROOT_PASSWORD", "-e", "MYSQL_PASSWORD", "-e", "MYSQL_DATABASE",
-                         "-e", "MYSQL_USER", "mysql:8.4.13", env=mysql_env, capture_output=True).strip()
-        cleanup.callback(subprocess.run, ["docker", "rm", "-f", identifier], stdout=subprocess.DEVNULL, check=True)
-        mysql = ["docker", "exec", "-i", identifier, "sh", "-c",
-                 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --batch --raw --skip-column-names --skip-force -h127.0.0.1 -uroot "$1"',
-                 "mysql", SCHEMA]
+        def start_mysql(container_name):
+            identifier = run("docker", "run", "-d", "--pull", "never", "--name", container_name,
+                             "-p", "127.0.0.1::3306", "--tmpfs", "/var/lib/mysql",
+                             "--memory", "800m", "--cpus", "1.0", "-e", "MYSQL_ROOT_PASSWORD",
+                             "-e", "MYSQL_PASSWORD", "-e", "MYSQL_DATABASE", "-e", "MYSQL_USER",
+                             "mysql:8.4.13", env=mysql_env, capture_output=True).strip()
+            cleanup.callback(subprocess.run, ["docker", "rm", "-f", identifier], stdout=subprocess.DEVNULL, check=True)
+            mysql = ["docker", "exec", "-i", identifier, "sh", "-c",
+                     'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --batch --raw --skip-column-names --skip-force -h127.0.0.1 -uroot "$1"',
+                     "mysql", SCHEMA]
+            for _ in range(90):
+                if subprocess.run(mysql, input="SELECT 1;", text=True, capture_output=True).returncode == 0:
+                    break
+                time.sleep(1)
+            else:
+                raise RuntimeError("Rehearsal MySQL did not start")
+            port = run("docker", "port", identifier, "3306/tcp", capture_output=True).strip().rsplit(":", 1)[1]
+            return identifier, mysql, port
+
+        identifier, mysql, port = start_mysql(name)
 
         def query(statement):
             return run(*mysql, input=statement, capture_output=True).strip()
 
-        for _ in range(90):
-            if subprocess.run(mysql, input="SELECT 1;", text=True, capture_output=True).returncode == 0:
-                break
-            time.sleep(1)
-        else:
-            raise RuntimeError("Rehearsal MySQL did not start")
-
-        port = run("docker", "port", identifier, "3306/tcp", capture_output=True).strip().rsplit(":", 1)[1]
         env = {key: os.environ[key] for key in ("PATH", "JAVA_HOME") if key in os.environ}
         env["CUTOVER_JDBC_URL"] = f"jdbc:mysql://127.0.0.1:{port}/{SCHEMA}?serverTimezone=UTC"
 
@@ -118,6 +160,35 @@ def main(legacy_ref):
             SELECT COUNT(*) FROM MEMBER WHERE no IN (99001,99002) AND onboarding_signup;
             """) == "LEGACY:10:9:0\n9:2\nLEGACY_UNKNOWN\n0"
 
+        if rehearse_restore:
+            query(V25_SEED)
+            v25_data = query(V25_SNAPSHOT)
+            assert len(v25_data.splitlines()) == 6
+            history_v25 = "SELECT installed_rank,version,script,checksum,success FROM flyway_schema_history ORDER BY installed_rank;"
+            v25_history = query(history_v25)
+            dump = temp / "v25.sql"
+            with dump.open("xb") as backup:
+                subprocess.run(["docker", "exec", identifier, "sh", "-c",
+                                'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -h127.0.0.1 -uroot '
+                                '--single-transaction --no-tablespaces --set-gtid-purged=OFF "$1"',
+                                "mysqldump", SCHEMA], stdout=backup, check=True, timeout=120)
+            dump.chmod(0o600)
+            with dump.open("rb") as backup:
+                digest = hashlib.file_digest(backup, "sha256").hexdigest()
+            source = identifier
+            identifier, mysql, port = start_mysql(name + "-restore")
+            assert identifier != source
+            assert query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE();") == "0"
+            env["CUTOVER_JDBC_URL"] = f"jdbc:mysql://127.0.0.1:{port}/{SCHEMA}?serverTimezone=UTC"
+            with dump.open("rb") as backup:
+                assert hashlib.file_digest(backup, "sha256").hexdigest() == digest
+                backup.seek(0)
+                subprocess.run(mysql, stdin=backup, stdout=subprocess.DEVNULL, check=True, timeout=120)
+            assert query(history_v25) == v25_history
+            assert query(V25_SNAPSHOT) == v25_data and query(SNAPSHOT) == before
+            run("docker", "stop", source, capture_output=True)
+            print("PASS: distinct empty MySQL restored from SHA-256-verified V25 backup", flush=True)
+
         flyway("upgrade-v26")
         assert query("SELECT version FROM flyway_schema_history WHERE installed_rank=26 AND success;") == "26"
         assert query(SNAPSHOT) == before
@@ -143,6 +214,15 @@ def main(legacy_ref):
         check_or_apply(mysql)
         check_or_apply(mysql, verify_only=True)
         flyway("validate", runtime=True)
+
+        if rehearse_restore:
+            assert query(V25_SNAPSHOT) == v25_data
+            denied = subprocess.run(["docker", "exec", identifier, "sh", "-c",
+                                     'MYSQL_PWD="$1" exec mysql -h127.0.0.1 -ucutover_runtime "$2" '
+                                     '-e "CREATE TABLE MUST_NOT_EXIST(id INT);"', "mysql", runtime_password, SCHEMA],
+                                    capture_output=True, text=True)
+            assert denied.returncode != 0 and "ERROR 1142" in denied.stderr
+            print("PASS: V25 domain relations preserved; runtime CREATE TABLE denied", flush=True)
 
         provider, issuer, *_ = oidc(temp)
         cleanup.callback(provider.server_close)
@@ -231,10 +311,28 @@ def main(legacy_ref):
         query(restore_stops)
         query(restore_stops)
         assert query("SELECT reason_code FROM UGC_IMAGE_STOP ORDER BY root_or_asset;") == "RIGHTS\nREPORT"
+        if rehearse_restore:
+            for sql in (ROOT / MIGRATIONS).glob("V*__*.sql"):
+                shutil.copyfile(sql, temp / sql.name)
+            (temp / "V30__synthetic_partial_failure.sql").write_text(
+                "CREATE TABLE PARTIAL_DDL_PROBE(id INT PRIMARY KEY);\n"
+                "INSERT INTO TABLE_THAT_MUST_NOT_EXIST VALUES (1);\n")
+            try:
+                flyway("partial", str(temp))
+            except subprocess.CalledProcessError:
+                pass
+            else:
+                raise AssertionError("Flyway accepted a deliberately broken migration")
+            assert query("SELECT version,success FROM flyway_schema_history WHERE version='30';") == "30\t0"
+            assert query("SELECT COUNT(*) FROM PARTIAL_DDL_PROBE;") == "0"
+            print("PASS: failed Flyway history and committed partial DDL are both observable", flush=True)
         print(f"PASS: MySQL {query('SELECT VERSION();')}, Flyway V18 → V25 → V26 → V27 → V28 → V29, data preserved, V29 readiness and offline withdrawal replay")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--legacy-ref", required=True, help="Commit containing the historical V1–V18 SQL files")
-    main(parser.parse_args().legacy_ref)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--legacy-ref", help="Commit containing the historical V1–V18 SQL files")
+    mode.add_argument("--v25-backup-restore", action="store_true", help="Rehearse a synthetic V25 backup and V29 restore")
+    args = parser.parse_args()
+    main(args.legacy_ref, args.v25_backup_restore)

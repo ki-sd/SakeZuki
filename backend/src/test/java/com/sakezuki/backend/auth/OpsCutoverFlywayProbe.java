@@ -19,6 +19,7 @@ public final class OpsCutoverFlywayProbe {
         if (args[0].equals("upgrade-v27")) settings.target("27");
         if (args[0].equals("upgrade-v28")) settings.target("28");
         if (args[0].equals("upgrade-v29")) settings.target("29");
+        if (args[0].equals("partial")) settings.locations("filesystem:" + args[1]).target("30");
         var flyway = settings.load();
         switch (args[0]) {
             case "bootstrap-v18", "migrate", "upgrade-v26", "upgrade-v27", "upgrade-v28", "upgrade-v29" -> {
@@ -31,6 +32,10 @@ public final class OpsCutoverFlywayProbe {
                 if (flyway.migrate().migrationsExecuted != expected) {
                     throw new IllegalStateException("Unexpected migration count");
                 }
+            }
+            case "partial" -> {
+                if (!"cutover_migrator".equals(user)) throw new IllegalArgumentException("Migrator required");
+                flyway.migrate();
             }
             case "validate" -> {
                 if (!"cutover_runtime".equals(user)) throw new IllegalArgumentException("Runtime user required");

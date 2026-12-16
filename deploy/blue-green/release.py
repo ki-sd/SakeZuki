@@ -3,14 +3,18 @@
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+import stat
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -80,14 +84,57 @@ class Deployment:
     def image(self, release, kind):
         return f"{self.config['image_prefix']}-{kind}@{release[kind]}"
 
-    def compose(self, release, *args, **kwargs):
+    def trust_store(self, verify=None):
+        setting = self.config.get("backend_trust_store")
+        if setting is None:
+            return None
+        if verify is None:
+            from migration import protected
+            verify = protected
+        require(isinstance(setting, dict) and set(setting) == {"path", "sha256"} and
+                isinstance(setting["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", setting["sha256"]),
+                "Invalid candidate trust store configuration")
+        path = Path(setting["path"])
+        require(path.is_absolute() and ".." not in path.parts, "Expected an absolute candidate trust store path")
+        require(path.is_file(), "Candidate trust store is missing")
+        path = verify(path)
+        require(stat.S_IMODE(path.stat().st_mode) in (0o600, 0o640, 0o644),
+                "Invalid candidate trust store permissions")
+        with path.open("rb") as stream:
+            require(hashlib.file_digest(stream, "sha256").hexdigest() == setting["sha256"],
+                    "Candidate trust store checksum differs")
+        return path
+
+    def compose(self, release, *args, project=None, verify=None, **kwargs):
         env = {**os.environ, "BACKEND_IMAGE": self.image(release, "backend"),
                "FRONTEND_IMAGE": self.image(release, "frontend"), "SAKEZUKI_BACKEND_ENV": self.config["backend_env"],
                "SAKEZUKI_HOST": self.config["host"], "SAKEZUKI_SLOT": release["slot"],
                "SAKEZUKI_NETWORK": self.config["network"]}
-        project = f"{self.config['project_prefix']}-{release['slot']}"
+        project = project or f"{self.config['project_prefix']}-{release['slot']}"
+        files = ["-f", str(HERE / "slot.yaml")]
+        trust = self.trust_store(verify)
+        if trust:
+            env["SAKEZUKI_BACKEND_TRUST_STORE"] = str(trust)
+            files += ["-f", str(HERE / "slot-tls.yaml")]
         return command("docker", "compose", "--env-file", "/dev/null", "-p", project,
-                       "-f", str(HERE / "slot.yaml"), *args, env=env, **kwargs)
+                       *files, *args, env=env, **kwargs)
+
+    def candidate_tls(self, release, database, verify):
+        # 후보와 같은 Compose 파일 및 환경으로 JDBC 전용 진입점만 실행한다.
+        name = f"sakezuki-tls-probe-{secrets.token_hex(8)}"
+        try:
+            result = self.compose(
+                release, "run", "--rm", "--name", name, "--no-deps", "--pull", "never", "-T", "--entrypoint", "java",
+                "slot-backend", "-Dloader.main=com.sakezuki.backend.ops.DatabaseTlsProbe",
+                "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher", database,
+                project=f"{self.config['project_prefix']}-tls-probe", verify=verify,
+                capture=True, quiet=True, timeout=30,
+            )
+        except (subprocess.SubprocessError, OSError):
+            with contextlib.suppress(subprocess.SubprocessError, OSError):
+                command("docker", "rm", "-f", name, capture=True, quiet=True, timeout=15)
+            raise DeployError("Candidate Compose TLS probe failed") from None
+        require(result.strip() == "Database TLS verified", "Candidate Compose TLS probe failed")
 
     def nginx(self, *args, **kwargs):
         return command("docker", "exec", self.config["nginx"], *args, **kwargs)
@@ -116,6 +163,26 @@ class Deployment:
                 "Live Nginx release differs from state. Inspect routing before making changes.")
         require(self.routes.read_bytes() == self.rendered(release),
                 "On-disk Nginx routes differ from state. Inspect routing before making changes.")
+
+    def maintenance(self, enabled):
+        flag = self.proxy / "maintenance.flag"
+        if not enabled:
+            flag.unlink()
+            descriptor = os.open(flag.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+            return
+        replace(flag, b"schema migration\n")
+        host, port = self.config["host"], self.config["https_port"]
+        for local in (True, False):
+            resolve = ("--resolve", f"{host}:{port}:127.0.0.1", "--noproxy", host) if local else ()
+            for path in ("/__sakezuki_release", "/api/health/ready", "/"):
+                body = command("curl", "--proto", "=https", "--silent", "--show-error",
+                               "--max-time", "8", "--write-out", "\n%{http_code}", *resolve,
+                               f"https://{host}:{port}{path}", capture=True, quiet=True, timeout=10)
+                require(body == "sakezuki schema maintenance\n503", "Nginx maintenance gate is not confirmed")
 
     def verify_https(self, release, local):
         name = "loopback" if local else "public"
@@ -357,6 +424,17 @@ class Deployment:
             print("Blue staged. Install the approved proxy override and verify status before enabling Jenkins.")
             return
         require(self.state is not None, "Blue/Green has not been seeded")
+        require(not self.state.get("schema_change"),
+                "Schema cutover journal is active. Keep maintenance and use the operator recovery procedure.")
+        if action in ("plan-migration", "apply-migration"):
+            from migration import HostMigration, read_request
+
+            require(self.config.get("approved_schema_cutover") is True, "Approved schema cutover is disabled")
+            request = read_request(sys.stdin)
+            migration = HostMigration(self)
+            result = migration.prepare(request) if action == "plan-migration" else migration.execute(request)
+            print(json.dumps(result, sort_keys=True))
+            return
         if action == "check":
             with contextlib.redirect_stdout(sys.stderr):
                 self.recover()
@@ -391,8 +469,15 @@ class Deployment:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("/var/lib/sakezuki-release"))
-    parser.add_argument("action", choices=("seed", "deploy", "status", "check", "recover", "rollback"))
+    parser.add_argument("action", choices=("seed", "deploy", "status", "check", "recover", "rollback",
+                                           "plan-migration", "apply-migration"))
     args = parser.parse_args()
+    if args.action in ("plan-migration", "apply-migration"):
+        def interrupt(signum, frame):
+            raise InterruptedError("Schema migration interrupted")
+
+        for signum in (signal.SIGHUP, signal.SIGTERM):
+            signal.signal(signum, interrupt)
     with (args.root / "lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -404,4 +489,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("release", sys.modules[__name__])
     main()

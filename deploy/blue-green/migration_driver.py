@@ -1,0 +1,926 @@
+"""OCI schema driver. Its installed entry point accepts a phase and one JSON request."""
+import contextlib
+import fcntl
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+from urllib.parse import parse_qs, urlsplit
+
+from migration import FILENAME, HEX256, IDENTITY, encoded, fingerprint, pending_migrations, protected
+from release import DIGEST, HERE, SHA, DeployError, Deployment, replace, require
+
+CONFIG = Path("/etc/sakezuki/migration/driver.json")
+PHASES = ("inspect", "probe-candidate", "rehearse", "quiesce", "final-backup", "migrate", "preflight-candidate", "check-candidate")
+NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
+SQL_NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
+ACCOUNT_HOST = re.compile(r"[a-zA-Z0-9%_.:-]{1,255}")
+HISTORY = ("SELECT installed_rank,version,script,checksum,success "
+           "FROM flyway_schema_history ORDER BY installed_rank")
+SCHEMA_MANIFEST = HERE / "reconciliation-schema.json"
+TEXT_TYPES = {"char", "varchar", "tinytext", "text", "mediumtext", "longtext", "enum", "set",
+              "binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob", "bit"}
+EXACT_TYPES = {"decimal", "tinyint", "smallint", "mediumint", "int", "bigint",
+               "date", "datetime", "timestamp", "time", "year"}
+DISABLED = (
+    "DEMO_LOGIN_ENABLED", "RECOMMEND_CANDIDATES_ENABLED", "RECOMMEND_PERSONALIZATION_ENABLED",
+    "MEMBER_WITHDRAWAL_ENABLED", "MEMBER_ADMIN_ENABLED", "MEMBER_CLEANUP_ENABLED",
+    "MEMBER_INITIAL_BENEFIT_ENABLED", "UGC_IMAGE_REVIEW_ENABLED", "TURNSTILE_ENABLED",
+    "TURNSTILE_VERIFICATION_ENABLED", "TURNSTILE_GRANT_ENABLED", "NAVER_LOGIN_ENABLED",
+    "UGC_IMAGE_APPROVAL_ENABLED", "ACCOUNT_SECURITY_GOOGLE_REAUTHENTICATION_ENABLED",
+)
+ROLES = ("inspect", "backup", "fence", "migrator", "runtime")
+
+
+def sha_file(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def bounded_json(stream, limit=65536):
+    from github_gate import unique_object
+
+    raw = stream.read(limit + 1)
+    require(len(raw) <= limit, "Input exceeds size limit")
+    data = json.loads(raw, object_pairs_hook=unique_object)
+    require(isinstance(data, dict), "Expected a JSON object")
+    return data
+
+
+def read_json(path):
+    with path.open("rb") as stream:
+        return bounded_json(stream)
+
+
+def exact(value, keys):
+    require(isinstance(value, dict) and value.keys() == set(keys.split()), "Unexpected driver fields")
+
+
+def identifier(value, pattern=NAME):
+    require(isinstance(value, str) and pattern.fullmatch(value), "Invalid driver identifier")
+    return value
+
+
+def private(directory):
+    require(directory.is_dir() and not directory.is_symlink() and directory.stat().st_uid == os.geteuid() and
+            not directory.stat().st_mode & 0o077, "Driver state directory must be private")
+    return directory
+
+
+def stop_on_signal(signum, frame):
+    raise InterruptedError("Migration driver interrupted")
+
+
+def run(arguments, *, stdin=None, data=None, stdout=subprocess.PIPE, timeout=90):
+    # 하위 CLI를 독립 프로세스 그룹으로 관리하고 명령·비밀·SQL 오류 원문은 출력하지 않는다.
+    env = {"PATH": "/usr/bin:/bin", "HOME": "/root", "LANG": "C.UTF-8"}
+    child = subprocess.Popen(arguments, stdin=subprocess.PIPE if data is not None else (stdin or subprocess.DEVNULL),
+                             stdout=stdout, stderr=subprocess.DEVNULL, start_new_session=True, env=env)
+    try:
+        output, _ = child.communicate(data, timeout=timeout)
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child.pid, signal.SIGKILL)
+        child.communicate()
+        raise
+    require(child.returncode == 0, f"Protected command failed (exit {child.returncode})")
+    return output
+
+
+def scoped_grants(output, schema, *, runtime=False, backup=False, migrator=False):
+    # 역할·동적 권한·위임 및 전역 권한은 허용하지 않는다. 런타임은 기존 DML만 허용한다.
+    allowed = {"SELECT"}
+    if runtime:
+        allowed |= {"INSERT", "UPDATE", "DELETE"}
+    if backup:
+        allowed.add("SHOW VIEW")
+    if migrator:
+        allowed |= {"ALL PRIVILEGES", "INSERT", "UPDATE", "DELETE", "ALTER", "CREATE", "DROP",
+                    "INDEX", "REFERENCES", "CREATE VIEW", "SHOW VIEW", "CREATE TEMPORARY TABLES"}
+    for row in output.decode().splitlines():
+        match = re.fullmatch(r"GRANT ([A-Z ,]+) ON (.+) TO `[^`]+`@`[^`]+`", row)
+        require(match, "Unapproved database grant form")
+        privileges = set(match[1].split(", "))
+        if privileges == {"USAGE"} and match[2] == "*.*":
+            continue
+        require(privileges <= allowed and
+                (match[2] == f"`{schema}`.*" or
+                 re.fullmatch(rf"`{re.escape(schema)}`\.`[A-Za-z0-9_]+`", match[2])),
+                "Unapproved database privilege")
+
+
+class Driver:
+    def __init__(self, config, verify=protected):
+        self.verify = verify
+        self.config = config
+        exact(config, "database storage deployment mysql_image flyway_image http_image image_prefix network "
+                      "writers extra_writers recovery_attestation approval_key credentials tls_ca trust_store mysql_connector")
+        db = config["database"]
+        exact(db, "host port schema uuid mysql_version")
+        self.db = db
+        identifier(db["host"])
+        identifier(db["schema"], SQL_NAME)
+        identifier(db["uuid"], IDENTITY)
+        identifier(db["mysql_version"], re.compile(r"8\.4\.\d+"))
+        require(type(db["port"]) is int and 0 < db["port"] < 65536, "Invalid database port")
+        self.storage = self.path("storage", directory=True)
+        self.root = self.path("deployment", directory=True)
+        self.scratch_root = private(verify(self.root / "migration", directory=True))
+        private(self.storage)
+        identifier(config["network"])
+        identifier(config["image_prefix"], re.compile(r"ghcr\.io/[a-z0-9._/-]+"))
+        for name in ("mysql_image", "flyway_image", "http_image"):
+            identifier(config[name], DIGEST)
+        for name in ("writers", "extra_writers"):
+            require(isinstance(config[name], list) and len(set(config[name])) == len(config[name]),
+                    "Expected a unique writer list")
+            for item in config[name]:
+                identifier(item)
+        self.ca = self.path("tls_ca")
+        self.trust = self.path("trust_store")
+        self.connector = self.path("mysql_connector")
+        self.approval_key = self.path("approval_key", secret=True)
+        self.credentials = self.path("credentials", secret=True)
+        self.attestation = self.path("recovery_attestation")
+        self.accounts = read_json(self.credentials)
+        exact(self.accounts, "inspect backup fence migrator runtime")
+        for value in self.accounts.values():
+            exact(value, "user host password")
+            identifier(value["user"], SQL_NAME)
+            identifier(value["host"], ACCOUNT_HOST)
+            # 제한된 문자 집합은 MySQL 옵션 파일·Flyway TOML 보간 및 SQL 인용을 고정한다.
+            require(re.fullmatch(r"[A-Za-z0-9._~!+-]{20,128}", value["password"]), "Invalid protected credential")
+        users = [value["user"] for value in self.accounts.values()]
+        require(len(set(users)) == len(ROLES), "Database roles must use distinct accounts")
+        require(not set(users) & set(config["extra_writers"]), "Extra writers overlap driver roles")
+        for user in config["extra_writers"]:
+            identifier(user, SQL_NAME)
+        self.recovery()
+        self.owner = secrets.token_hex(12)
+        self.label = "io.sakezuki.schema-driver"
+        self.containers = []
+
+    def path(self, name, **kwargs):
+        path = Path(self.config[name])
+        require(path.is_absolute() and ".." not in path.parts, "Expected an absolute protected path")
+        return self.verify(path, **kwargs)
+
+    def recovery(self):
+        record = read_json(self.attestation)
+        exact(record, "database expires independent_store withdrawal_replay rights_replay")
+        require(record["database"] == self.db["uuid"] and type(record["expires"]) is int and
+                record["expires"] > int(time.time()) and
+                all(isinstance(record[key], str) and HEX256.fullmatch(record[key])
+                    for key in ("independent_store", "withdrawal_replay", "rights_replay")),
+                "Independent recovery evidence is absent or expired")
+
+    def preconditions(self):
+        self.recovery()
+        # 공개 계획에는 고엔트로피 호스트 키로 봉인한 설정 요약만 전달한다.
+        key = self.approval_key.read_bytes()
+        require(len(key) >= 32, "Migration approval key is too short")
+        release_config = self.verify(self.root / "config.json")
+        backend_env = self.verify(Path(read_json(release_config)["backend_env"]))
+        inputs = [sha_file(self.verify(path)) for path in (self.credentials, self.ca, self.trust, self.connector, self.attestation,
+                                             release_config, backend_env, Path(__file__).resolve(),
+                                             HERE / 'slot.yaml', HERE / 'slot-tls.yaml', HERE / 'release.py', SCHEMA_MANIFEST)]
+        return hmac.digest(key, encoded([self.config, inputs]), "sha256").hex()
+
+    def docker(self, *args, **options):
+        return run(["docker", *args], **options)
+
+    def create(self, network, image, args, *, mounts=(), options=(), entrypoint=None, owned=True):
+        argv = ["create", "--pull", "never", "-i", "--network", network, *options]
+        if owned:
+            argv += ["--label", f"{self.label}={self.owner}"]
+        for src, target in mounts:
+            require("," not in str(src), "Unsupported mount path")
+            argv += ["--mount", f"type=bind,src={src},dst={target},readonly"]
+        if entrypoint:
+            argv += ["--entrypoint", entrypoint]
+        container = self.docker(*argv, image, *args).decode().strip()
+        identifier(container, HEX256)
+        if owned:
+            self.containers.append(container)
+        return container
+
+    def remove_container(self, container):
+        self.docker("rm", "-fv", container, timeout=30)
+        self.containers.remove(container)
+
+    def container(self, network, image, args, *, mounts=(), entrypoint=None, timeout=90, **streams):
+        hardened = ("--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt", "no-new-privileges", "--memory", "512m", "--cpus", "1")
+        container = self.create(network, image, args, mounts=mounts, options=hardened, entrypoint=entrypoint)
+        try:
+            attach = "-ai" if streams.get("data") is not None or streams.get("stdin") is not None else "-a"
+            return self.docker("start", attach, container, timeout=timeout, **streams)
+        finally:
+            self.remove_container(container)
+
+    def option_file(self, name, contents):
+        path = self.work / name
+        replace(path, contents.encode())
+        return path
+
+    def mysql(self, role, sql=None, *, dump=False, stdout=subprocess.PIPE):
+        account = self.accounts[role]
+        cnf = self.option_file(f"{role}.cnf", "[client]\n" + "\n".join((
+            f"host={self.db['host']}", f"port={self.db['port']}", f"user={account['user']}",
+            f'password="{account["password"]}"', "ssl-mode=VERIFY_IDENTITY", "ssl-ca=/run/db-ca.pem",
+            "protocol=TCP", "")))
+        mounts = ((cnf, "/run/client.cnf"), (self.ca, "/run/db-ca.pem"))
+        args = (["--single-transaction", "--quick", "--skip-lock-tables", "--no-tablespaces",
+                 "--set-gtid-purged=OFF", "--skip-triggers", "--hex-blob"] if dump else
+                ["--connect-timeout=5", "--batch", "--skip-column-names", "--default-character-set=utf8mb4"])
+        return self.container(
+            self.config["network"], self.config["mysql_image"],
+            ["630" if dump else "85", "/usr/bin/mysqldump" if dump else "/usr/bin/mysql",
+             "--defaults-file=/run/client.cnf", *args, self.db["schema"]],
+            mounts=mounts, entrypoint="/usr/bin/timeout", timeout=650 if dump else 100,
+            data=sql.encode() if sql else None, stdout=stdout)
+
+    @staticmethod
+    def history(query):
+        rows = []
+        for line in query(HISTORY).decode().splitlines():
+            rank, version, script, checksum, success = line.split("\t")
+            rows.append([int(rank), version, script, int(checksum), int(success)])
+        require(rows and all(rank == n and version == str(n) and row_success == 1
+                             for n, (rank, version, _, _, row_success) in enumerate(rows, 1)),
+                "Flyway history is empty or includes invalid rows")
+        return rows
+
+    def db_identity(self, role):
+        rows = self.mysql(role, "SELECT @@server_uuid,VERSION(),DATABASE(),CURRENT_USER();"
+                               "SHOW SESSION STATUS LIKE 'Ssl_cipher';").decode().splitlines()
+        account = self.accounts[role]
+        uuid, version, schema, user = rows[0].split("\t")
+        require((uuid, version, schema, user) == (self.db["uuid"], self.db["mysql_version"], self.db["schema"],
+                                                  f"{account['user']}@{account['host']}") and
+                len(rows) == 2 and rows[1].startswith("Ssl_cipher\t") and bool(rows[1].split("\t")[1]),
+                "Database identity, role or TLS differs from approved configuration")
+        return uuid
+
+    def flyway(self, network, sql, phase, *, url=None, credentials=None):
+        require(phase in ("info", "validate", "migrate"), "Unexpected Flyway command")
+        account = credentials or self.accounts["migrator"]
+        if not url:
+            self.db_identity("migrator")
+            url = (f"jdbc:mysql://{self.db['host']}:{self.db['port']}/{self.db['schema']}"
+                   "?sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/run/mysql-trust.p12"
+                   "&trustCertificateKeyStoreType=PKCS12&trustCertificateKeyStorePassword=changeit"
+                   "&fallbackToSystemTrustStore=false")
+        config = self.option_file("flyway.conf", "\n".join((
+            f"flyway.url={url}", f"flyway.user={account['user']}", f"flyway.password={account['password']}",
+            "flyway.driver=com.mysql.cj.jdbc.Driver", "flyway.cleanDisabled=true", "flyway.validateOnMigrate=true", "flyway.baselineOnMigrate=false",
+            "flyway.outOfOrder=false", "flyway.connectRetries=0", "flyway.placeholderReplacement=false",
+            "flyway.createSchemas=false", "flyway.locations=filesystem:/run/migration-sql", "")))
+        mounts = ((sql, "/run/migration-sql"), (config, "/run/sakezuki.conf"), (self.trust, "/run/mysql-trust.p12"),
+                  (self.connector, "/flyway/drivers/sakezuki-mysql-connector.jar"))
+        return self.container(network, self.config["flyway_image"],
+                              ["630", "/flyway/flyway", "-configFiles=/run/sakezuki.conf", "-outputType=json", phase],
+                              mounts=mounts, entrypoint="/usr/bin/timeout", timeout=650)
+
+    def inspect(self):
+        self.candidate_config()
+        database = self.db_identity("inspect")
+        for role in ("backup", "fence", "migrator"):
+            self.db_identity(role)
+        scoped_grants(self.mysql("inspect", "SHOW GRANTS"), self.db["schema"])
+        scoped_grants(self.mysql("backup", "SHOW GRANTS"), self.db["schema"], backup=True)
+        self.check_runtime_grants()
+        scoped_grants(self.mysql("migrator", "SHOW GRANTS"), self.db["schema"], migrator=True)
+        require(self.docker("image", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.version"}}',
+                            self.config["flyway_image"]).strip() == b"12.4.0" and
+                self.docker("image", "inspect", "--format", "{{.Id}}", self.config["mysql_image"]).strip() ==
+                self.config["mysql_image"].encode(), "Client images do not match the installed contract")
+        query = lambda q: self.mysql("inspect", q)
+        history = self.history(query)
+        self.schema_columns(query, len(history))
+        return {"database": database, "history": history, "preconditions": self.preconditions()}
+
+    def account_sql(self, role):
+        value = self.accounts[role]
+        return f"'{value['user']}'@'{value['host']}'"
+
+    def check_runtime_grants(self):
+        scoped_grants(self.mysql("fence", f"SHOW GRANTS FOR {self.account_sql('runtime')}"), self.db["schema"],
+                      runtime=True)
+
+    def write_bundle(self, path, bundle):
+        replace(path, encoded(bundle))
+        return fingerprint(bundle)
+
+    def evidence_file(self, plan, name):
+        return self.storage / f"{identifier(plan, HEX256)}-{name}.json"
+
+    def from_evidence(self, path, digest):
+        value = read_json(self.verify(path))
+        require(fingerprint(value) == digest, "Private evidence checksum differs from approved plan")
+        return value
+
+    def migration_inputs(self, request):
+        path = Path(request["sql"])
+        require(path.parent == self.scratch_root and re.fullmatch(r"sql-[A-Za-z0-9_-]{8,32}", path.name),
+                "Expected the protected staged SQL directory")
+        private(self.verify(path, directory=True))
+        baseline = request["baseline"]
+        exact(baseline, "database history preconditions")
+        require(baseline["database"] == self.db["uuid"] and baseline["preconditions"] == self.preconditions(),
+                "Approved database or protected configuration changed")
+        old, new, tree = {}, {}, b""
+        for entry in sorted(path.iterdir()):
+            match = FILENAME.fullmatch(entry.name)
+            require(match and self.verify(entry).stat().st_size <= 16 * 1024**2, "Unexpected staged SQL")
+            content = entry.read_bytes()
+            version = int(match[1])
+            require(version not in new, "Duplicate staged migration version")
+            blob = hashlib.sha1(f"blob {len(content)}\0".encode() + content).digest()
+            tree += b"100644 " + entry.name.encode() + b"\0" + blob
+            checksum = 0
+            for line in re.split(r"\r\n|\n|\r", content.decode("utf-8-sig")):
+                checksum = zlib.crc32(line.encode(), checksum)
+            if checksum >= 2**31:
+                checksum -= 2**32
+            row = (entry.name, blob.hex(), checksum, content)
+            new[version] = row
+            if version <= len(baseline["history"]):
+                old[version] = row
+        release = request["release"]
+        exact(release, "sha generation migration backend frontend slot")
+        identifier(release["sha"], SHA)
+        require(release["slot"] in ("blue", "green"), "Invalid release slot")
+        identifier(release["backend"], DIGEST)
+        identifier(release["frontend"], DIGEST)
+        require(hashlib.sha1(f"tree {len(tree)}\0".encode() + tree).hexdigest() == release["migration"],
+                "SQL directory differs from approved Git tree")
+        require(list(sorted(new)) == list(range(1, len(new) + 1)) and 25 <= len(old) < len(new) <= 29 and
+                pending_migrations(old, new, baseline["history"]) == request["pending"],
+                "Unsupported cutover or staged SQL differs from approved plan")
+        return path, [[n, str(n), new[n][0], new[n][2], 1] for n in sorted(new)]
+
+    def baseline(self, request):
+        self.db_identity("inspect")
+        require(self.history(lambda q: self.mysql("inspect", q)) == request["baseline"]["history"],
+                "Operating database history changed")
+
+    @staticmethod
+    def schema_columns(query, version):
+        require(25 <= version <= 29, "Unsupported reconciliation schema")
+        manifest = read_json(SCHEMA_MANIFEST)
+        expected = {}
+        for revision in range(25, version + 1):
+            expected.update(manifest[str(revision)])
+        rows = query(
+            "SELECT TABLE_NAME,COLUMN_NAME,DATA_TYPE,COLUMN_TYPE FROM information_schema.columns "
+            "JOIN information_schema.tables USING (TABLE_SCHEMA,TABLE_NAME) WHERE TABLE_SCHEMA=DATABASE() "
+            "AND TABLE_TYPE='BASE TABLE' AND TABLE_NAME<>'flyway_schema_history' "
+            "ORDER BY TABLE_NAME, ORDINAL_POSITION"
+        ).decode().splitlines()
+        columns = {}
+        for line in rows:
+            table, column, data_type, column_type = line.split("\t")
+            columns.setdefault(identifier(table, SQL_NAME), {})[identifier(column, SQL_NAME)] = [data_type, column_type]
+        require(columns.keys() == expected.keys(), "Unexpected or missing reconciliation tables")
+        for table, metadata in columns.items():
+            require(fingerprint(metadata) == expected[table], f"Unexpected reconciliation columns for {table}")
+        return columns
+
+    @staticmethod
+    def reconciliation_value(name, data_type):
+        column = f"`{identifier(name, SQL_NAME)}`"
+        if data_type in TEXT_TYPES:
+            return f"HEX(CAST({column} AS BINARY))"
+        if data_type in EXACT_TYPES:
+            return f"CAST({column} AS CHAR CHARACTER SET ascii)"
+        if data_type in {"float", "double"}:
+            # FLOAT를 DOUBLE로 정확히 승격하고 MySQL JSON의 왕복 가능한 숫자 표현을 사용한다.
+            return f"CAST({column} AS DOUBLE)"
+        require(data_type == "json", "Unsupported reconciliation column type")
+        return f"HEX(CAST({column} AS CHAR CHARACTER SET utf8mb4))"
+
+    @classmethod
+    def snapshot(cls, query, version, columns=None):
+        live = cls.schema_columns(query, version)
+        if columns is None:
+            columns = {table: sorted(metadata) for table, metadata in live.items()}
+        require(columns.keys() <= live.keys() and all(set(names) <= live[table].keys()
+                                                       for table, names in columns.items()),
+                "Unexpected data reconciliation scope")
+        statements = ["SET SESSION time_zone='+00:00';", "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY;"]
+        for table, names in sorted(columns.items()):
+            args = ",".join(cls.reconciliation_value(col, live[table][col][0]) for col in names)
+            statements += [f"SELECT '{table}';",
+                           f"SELECT SHA2(CAST(JSON_ARRAY({args}) AS CHAR CHARACTER SET utf8mb4),256) AS row_hash "
+                           f"FROM `{table}` ORDER BY row_hash;"]
+        # JSON 배열이 NULL과 열 경계를 구분한다. 행 해시는 고정 길이로 정렬·스트리밍한다.
+        with tempfile.TemporaryFile() as stream:
+            query("\n".join([*statements, "COMMIT;"]), stdout=stream)
+            stream.seek(0)
+            hashes = {}
+            digest = None
+            for line in stream:
+                value = line.rstrip(b"\r\n")
+                if re.fullmatch(rb"[0-9a-f]{64}", value):
+                    require(digest is not None, "Missing reconciliation table marker")
+                    digest.update(value)
+                else:
+                    table = value.decode()
+                    require(table in columns and table not in hashes, "Invalid reconciliation stream")
+                    digest = hashes[table] = hashlib.sha256()
+        require(hashes.keys() == columns.keys(), "Incomplete reconciliation snapshot")
+        return {"columns": columns, "hashes": {table: digest.hexdigest() for table, digest in hashes.items()}}
+
+    @staticmethod
+    def migration_defaults(query, before, after):
+        checks = {
+            26: ["SELECT COUNT(*) FROM MEMBER_LIFECYCLE_GUARD WHERE id=1",
+                 "SELECT NOT EXISTS(SELECT 1 FROM MEMBER_WITHDRAWAL UNION ALL SELECT 1 FROM MEMBER_ADMIN_AUDIT)",
+                 "SELECT NOT EXISTS(SELECT 1 FROM ACCOUNT_SECURITY_INTENT WHERE withdrawal_receipt_hash IS NOT NULL)"],
+            27: ["SELECT COUNT(*) FROM MEMBER_BENEFIT_GUARD WHERE id=1",
+                 "SELECT NOT EXISTS(SELECT 1 FROM MEMBER WHERE initial_benefit_limited OR "
+                 "lifecycle_id<>SHA2(CONCAT('member-v27:',no,':',COALESCE(created_at,'')),256))",
+                 "SELECT NOT EXISTS(SELECT 1 FROM MEMBER_WITHDRAWAL w LEFT JOIN MEMBER m ON w.member_no=m.no "
+                 "WHERE m.no IS NULL OR w.lifecycle_id<>m.lifecycle_id OR w.stage<>'SCRUB' "
+                 "OR w.generation<>0 OR w.attempts<>0 OR w.due_epoch<>0 OR w.policy_version IS NOT NULL "
+                 "OR w.lease_owner IS NOT NULL OR w.lease_until IS NOT NULL OR w.failure_code IS NOT NULL "
+                 "OR w.completed_epoch IS NOT NULL OR w.evidence_until IS NOT NULL OR w.benefit_until IS NOT NULL "
+                 "OR w.restore_until IS NOT NULL)",
+                 "SELECT NOT EXISTS(SELECT 1 FROM IMAGE_ASSET WHERE erasure_sealed)",
+                 "SELECT NOT EXISTS(SELECT 1 FROM MEMBER_BENEFIT_KEY UNION ALL SELECT 1 FROM SOCIAL_INITIAL_BENEFIT "
+                 "UNION ALL SELECT 1 FROM MEMBER_WITHDRAWAL_EVIDENCE UNION ALL SELECT 1 FROM MEMBER_OBJECT_ERASURE)"],
+            28: ["SELECT NOT EXISTS(SELECT 1 FROM IMAGE_ASSET WHERE ugc_root_asset_id IS NOT NULL "
+                 "UNION ALL SELECT 1 FROM IMAGE_RIGHTS_EVENT WHERE ugc_policy_version IS NOT NULL OR ugc_scope_flags IS NOT NULL "
+                 "UNION ALL SELECT 1 FROM SUBMISSION_IMAGE_APPROVAL_JOB "
+                 "WHERE material_policy_version IS NOT NULL OR selected_asset_id IS NOT NULL)",
+                 "SELECT NOT EXISTS(SELECT 1 FROM UGC_IMAGE_STOP UNION ALL SELECT 1 FROM SUBMISSION_MATERIAL_LICENSE "
+                 "UNION ALL SELECT 1 FROM SUBMISSION_IMAGE_EDIT UNION ALL SELECT 1 FROM SUBMISSION_IMAGE_EDIT_REQUEST "
+                 "UNION ALL SELECT 1 FROM SUBMISSION_IMAGE_SELECTION)"],
+            29: ["SELECT NOT EXISTS(SELECT 1 FROM RECOMMEND_CANDIDATE_EVALUATION)"],
+        }
+        statements = [statement for version in range(before + 1, after + 1) for statement in checks[version]]
+        if statements:
+            require(query("SET SESSION time_zone='+00:00';" + ";".join(statements)).splitlines() ==
+                    [b"1"] * len(statements), "Unexpected backfill or new migration data")
+
+    @staticmethod
+    def invariant(query):
+        result = query("""
+SELECT COUNT(*) FROM AUTH_REFRESH_TOKEN t LEFT JOIN AUTH_TOKEN_FAMILY f ON t.family_id=f.id WHERE f.id IS NULL;
+SELECT COUNT(*) FROM RECOMMEND_REQUEST r LEFT JOIN CREDIT_GRANT g ON r.credit_grant_id=g.id
+WHERE r.status='RESERVED' AND (g.id IS NULL OR g.member_no<>r.member_no);
+SELECT COUNT(*) FROM RECOMMEND_REQUEST WHERE status='COMPLETED' AND result_snapshot IS NULL;
+SELECT COUNT(*) FROM IMAGE_RIGHTS_EVENT e LEFT JOIN IMAGE_ASSET a ON e.asset_id=a.id WHERE a.id IS NULL;
+SELECT COUNT(*) FROM CATALOG_SUBMISSION s LEFT JOIN SUBMISSION_REVISION r
+ON r.submission_id=s.id AND r.revision_no=s.current_revision_no
+WHERE s.current_revision_no IS NOT NULL AND r.revision_no IS NULL;
+""")
+        require(result.splitlines() == [b"0"] * 5, "Database domain invariant failed")
+
+    def backup(self, label, snapshot=None):
+        self.db_identity("backup")
+        existing = self.mysql("fence", """
+SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+AND table_type='BASE TABLE' AND engine<>'InnoDB';
+SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema=DATABASE();
+SELECT COUNT(*) FROM information_schema.events WHERE event_schema=DATABASE();
+SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE();
+""")
+        require(existing.splitlines() == [b"0"] * 4, "Unsupported database objects in backup scope")
+        allocated = int(self.mysql("inspect", "SELECT COALESCE(SUM(data_length+index_length),0) "
+                                   "FROM information_schema.tables WHERE table_schema=DATABASE()").strip())
+        require(shutil.disk_usage(self.storage).free >= max(512 * 1024**2, 3 * allocated),
+                "Insufficient protected backup workspace")
+        name = f"{label}-{secrets.token_hex(12)}"
+        dump = self.storage / f"{name}.sql"
+        try:
+            with dump.open("xb") as output:
+                os.fchmod(output.fileno(), 0o600)
+                self.mysql("backup", dump=True, stdout=output)
+                output.flush()
+                os.fsync(output.fileno())
+            size = dump.stat().st_size
+            with dump.open("rb") as stream:
+                stream.seek(max(size - 8192, 0))
+                require(b"-- Dump completed" in stream.read(), "Database backup is incomplete")
+            meta = {"name": name, "database": self.db["uuid"], "sha256": sha_file(dump),
+                    "bytes": size, "snapshot": snapshot, "captured": int(time.time())}
+            return dump, meta, self.write_bundle(self.storage / f"{name}.json", meta)
+        except BaseException:
+            dump.unlink(missing_ok=True)
+            raise
+
+    def restore_mysql(self, dump, metadata):
+        password = "rehearsal-" + secrets.token_hex(24)
+        schema = self.db["schema"]
+        container = self.create("none", self.config["mysql_image"], ["--event-scheduler=OFF", "--local-infile=OFF"],
+                                options=("--memory", "850m", "--cpus", "1", "--tmpfs", "/var/lib/mysql",
+                                         "--env", f"MYSQL_ROOT_PASSWORD={password}",
+                                         "--env", f"MYSQL_DATABASE={schema}"))
+        self.docker("start", container)
+
+        def query(sql=None, *, stdout=subprocess.PIPE, stdin=None):
+            return self.docker("exec", "-i", container, "/bin/sh", "-ec",
+                               'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; '
+                               'exec mysql --batch --skip-column-names --default-character-set=utf8mb4 -uroot "$1"',
+                               "mysql", schema, data=sql.encode() if sql else None, stdout=stdout,
+                               stdin=stdin, timeout=150)
+
+        deadline = time.monotonic() + 85
+        while time.monotonic() < deadline:
+            try:
+                state = query("SELECT @@server_uuid, VERSION(), @@skip_networking;"
+                              "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE();")
+                uuid, version, skip = state.splitlines()[0].decode().split("\t")
+                if skip == "0":
+                    break
+            except DeployError:
+                pass
+            time.sleep(1)
+        else:
+            raise DeployError("Isolated MySQL startup timed out")
+        require(uuid != metadata["database"] and version == self.db["mysql_version"] and
+                state.splitlines()[1:] == [b"0"], "Restore target is not a distinct empty MySQL")
+        require(sha_file(dump) == metadata["sha256"], "Backup bytes changed before restore")
+        # 덤프의 기존 뷰를 실행할 수 있도록 접근이 잠긴 읽기 전용 DEFINER를 격리 DB에만 준비한다.
+        definers = self.mysql("backup", "SELECT DISTINCT DEFINER FROM information_schema.views "
+                              "WHERE table_schema=DATABASE() ORDER BY DEFINER").decode().splitlines()
+        for definer in definers:
+            user, host = definer.split("@", 1)
+            identifier(user, SQL_NAME)
+            identifier(host, ACCOUNT_HOST)
+            account = f"'{user}'@'{host}'"
+            query(f"CREATE USER IF NOT EXISTS {account} ACCOUNT LOCK;"
+                  f"GRANT SELECT ON `{schema}`.* TO {account};")
+        with dump.open("rb") as stream:
+            query(stdin=stream, stdout=subprocess.DEVNULL)
+        return container, query, password, uuid
+
+    def http(self, container, path):
+        return self.container(f"container:{container}", self.config["http_image"],
+                              ["--noproxy", "*", "--silent", "--show-error", "--max-time", "8",
+                               "--write-out", "\n%{http_code}", f"http://127.0.0.1:8080{path}"],
+                              entrypoint="/usr/bin/curl", timeout=15)
+
+    def smoke(self, container):
+        ready, status = self.http(container, "/api/health/ready").rsplit(b"\n", 1)
+        require(status == b"200", "Candidate is not ready")
+        policy = json.loads(ready)
+        require(policy["status"] == "UP" and policy["signupPolicy"].startswith("auth-next-02:CLOSED:false:") and
+                policy["sessionManagementContract"] == "auth-next-08:v25:family-required" and
+                policy["recommendationContract"] == "recommend-next-01b:v29:off" and
+                policy.get("ugcImageReviewContract", "").endswith(":off") and
+                policy.get("memberCleanupContract", "").startswith("auth-next-10c:v27:false:false:"),
+                "Candidate feature or identity policy differs")
+        body, status = self.http(container, "/api/sake/list?page=1").rsplit(b"\n", 1)
+        require(status == b"200" and isinstance(json.loads(body)["list"], list), "Candidate catalog smoke failed")
+        for path in ("/api/user/account", "/api/user/recommendations"):
+            require(self.http(container, path).rsplit(b"\n", 1)[1] in (b"401", b"403"),
+                    "Candidate private account route lacks its authentication boundary")
+        return fingerprint(policy)
+
+    def candidate_image(self, release):
+        image = f"{self.config['image_prefix']}-backend@{release['backend']}"
+        info, = json.loads(self.docker("image", "inspect", image))
+        require(info["Config"]["Labels"]["org.opencontainers.image.revision"] == release["sha"],
+                "Candidate image revision differs")
+        return image
+
+    def start_isolated_candidate(self, database, image, env_file):
+        container = self.create(f"container:{database}", image, [],
+                                options=("--env-file", str(env_file), "--memory", "1100m", "--cpus", "1"))
+        self.docker("start", container)
+        return container
+
+    def isolated_candidate(self, database, query, release):
+        password = "rehearsal-" + secrets.token_hex(24)
+        query(f"CREATE USER 'smoke_runtime'@'127.0.0.1' IDENTIFIED BY '{password}';"
+              f"GRANT SELECT,INSERT,UPDATE,DELETE ON `{self.db['schema']}`.* TO 'smoke_runtime'@'127.0.0.1';")
+        env = {"MYSQL_HOST": "127.0.0.1", "MYSQL_PORT": "3306", "MYSQL_DATABASE": self.db["schema"],
+               "MYSQL_USER": "smoke_runtime", "MYSQL_PASSWORD": password, "AUTH_SIGNUP_MODE": "CLOSED",
+               "GEMINI_API_KEY": "isolated-no-provider", "GOOGLE_CLIENT_ID": "isolated",
+               "GOOGLE_CLIENT_SECRET": "isolated", "JWT_SECRET": "0123456789abcdef" * 4,
+               "SAKEZUKI_BLUE_GREEN_ENABLED": "true", **{key: "false" for key in DISABLED}}
+        env_file = self.option_file("isolated-backend.env", "\n".join(f"{k}={v}" for k, v in env.items()) + "\n")
+        candidate = self.start_isolated_candidate(database, self.candidate_image(release), env_file)
+        deadline = time.monotonic() + 100
+        while True:
+            try:
+                return self.smoke(candidate)
+            except (DeployError, ValueError, KeyError):
+                require(time.monotonic() < deadline, "Isolated candidate readiness or smoke failed")
+                time.sleep(2)
+
+    def rehearse(self, request, sql, expected):
+        self.baseline(request)
+        dump, meta, backup = self.backup("rehearsal")
+        database, query, password, uuid = self.restore_mysql(dump, meta)
+        require(self.history(query) == request["baseline"]["history"], "Restored Flyway history differs")
+        self.invariant(query)
+        version = len(request["baseline"]["history"])
+        before = self.snapshot(query, version)
+        network = f"container:{database}"
+        # Flyway와 앱은 network=none인 복원 DB의 루프백만 공유한다.
+        url = f"jdbc:mysql://127.0.0.1:3306/{self.db['schema']}?sslMode=DISABLED&allowPublicKeyRetrieval=true"
+        account = {"user": "root", "password": password}
+        old_sql = self.work / "previous-sql"
+        old_sql.mkdir(mode=0o700)
+        for row in request["baseline"]["history"]:
+            replace(old_sql / row[2], (sql / row[2]).read_bytes())
+        self.flyway(network, old_sql, "validate", url=url, credentials=account)
+        self.flyway(network, sql, "migrate", url=url, credentials=account)
+        self.flyway(network, sql, "validate", url=url, credentials=account)
+        require(self.history(query) == expected and self.snapshot(query, len(expected), before["columns"]) == before,
+                "Isolated migration changed protected data or history")
+        self.migration_defaults(query, version, len(expected))
+        self.invariant(query)
+        readiness = self.isolated_candidate(database, query, request["release"])
+        receipt = {"backup": backup, "restore": fingerprint([uuid, meta["sha256"]]),
+                   "rehearsal": fingerprint([expected, request["release"]]),
+                   "reconciliation": fingerprint(before), "readiness": readiness}
+        self.write_bundle(self.storage / f"{backup}-rehearsal.json", {"evidence": receipt, "backup": meta["name"],
+                                                                      "baseline": request["baseline"],
+                                                                      "release": request["release"]})
+        return receipt
+
+    def migration_journal(self, request, phase):
+        state = read_json(self.verify(self.root / "state.json"))
+        journal = state.get("schema_change", {})
+        require(journal.get("plan") == request["plan"] and journal.get("target") == request["release"] and
+                journal.get("phase") == phase, "No matching durable cutover journal")
+        require(self.verify(self.root / "proxy" / "maintenance.flag").read_bytes() == b"schema migration\n",
+                "Public maintenance marker is absent")
+
+    def writer_containers(self):
+        config = read_json(self.verify(self.root / "config.json"))
+        containers = set(self.config["writers"])
+        for slot in ("blue", "green"):
+            containers.update(self.docker("ps", "-aq", "--filter",
+                                          f"label=com.docker.compose.project={config['project_prefix']}-{slot}").decode().split())
+        for name in sorted(containers):
+            record, = json.loads(self.docker("container", "inspect", name))
+            require(record["State"]["Status"] in ("created", "exited") and not record["State"]["Running"],
+                    "A configured writer container is still running")
+
+    def fenced_accounts(self):
+        users = [self.accounts["runtime"]["user"], *self.config["extra_writers"]]
+        listing = ",".join(f"'{user}'" for user in users)
+        result = self.mysql("fence", f"SELECT User,Host,account_locked FROM mysql.user WHERE User IN ({listing}) "
+                           "ORDER BY User,Host").decode()
+        rows = [row.split("\t") for row in result.splitlines()]
+        require({user for user, _, _ in rows} == set(users), "Configured database writer account does not exist")
+        for user, host, locked in rows:
+            identifier(user, SQL_NAME)
+            identifier(host, ACCOUNT_HOST)
+            require(locked in ("Y", "N"), "Invalid database user state")
+        return rows
+
+    def drained(self, request):
+        self.writer_containers()
+        self.db_identity("fence")
+        require(all(row[2] == "Y" for row in self.fenced_accounts()), "A database writer account is unlocked")
+        sessions = self.mysql("fence", """
+SELECT COUNT(*) FROM performance_schema.threads
+WHERE TYPE='FOREGROUND' AND PROCESSLIST_ID IS NOT NULL AND PROCESSLIST_ID<>CONNECTION_ID()
+AND PROCESSLIST_COMMAND<>'Daemon';
+SELECT COUNT(*) FROM RECOMMEND_REQUEST WHERE status='RESERVED';
+SELECT COUNT(*) FROM SUBMISSION_IMAGE_APPROVAL_JOB WHERE state='PROCESSING';
+SELECT COUNT(*) FROM CATALOG_IMAGE_JOB WHERE state='RUNNING';
+SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+AND table_name='MEMBER_WITHDRAWAL';
+SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+AND table_name='SUBMISSION_IMAGE_EDIT';
+""").splitlines()
+        require(sessions[:4] == [b"0"] * 4, "Database sessions, reservations or image workers are still active")
+        if sessions[4] == b"1":
+            require(self.mysql("fence", "SELECT COUNT(*) FROM MEMBER_WITHDRAWAL WHERE cleanup_status='RUNNING'").strip()
+                    == b"0", "Member withdrawal worker is still active")
+        if sessions[5] == b"1":
+            require(self.mysql("fence", "SELECT COUNT(*) FROM SUBMISSION_IMAGE_EDIT WHERE NOT ready AND "
+                               "lease_until > UTC_TIMESTAMP(6)").strip() == b"0", "Image edit lease is still active")
+        self.baseline(request)
+
+    def quiesce(self, request):
+        self.migration_journal(request, "maintenance")
+        self.writer_containers()
+        self.db_identity("fence")
+        runtime = self.accounts["runtime"]
+        accounts = self.fenced_accounts()
+        require([locked for user, host, locked in accounts if (user, host) == (runtime["user"], runtime["host"])] ==
+                ["N"], "Runtime writer must be unlocked before cutover")
+        # 비정상 종료 후에도 기존 앱의 DB 재접속을 막기 위해 계정 잠금을 DB에 남긴다.
+        self.write_bundle(self.evidence_file(request["plan"], "writers"), {"accounts": accounts})
+        self.mysql("fence", "ALTER USER " + ",".join(f"'{user}'@'{host}'" for user, host, _ in accounts) +
+                   " ACCOUNT LOCK")
+        self.drained(request)
+        return {"writes": "blocked", "workers": "drained"}
+
+    def final_backup(self, request):
+        self.migration_journal(request, "final-backup")
+        rehearsal = request["evidence"]
+        exact(rehearsal, "backup restore rehearsal reconciliation readiness")
+        record = read_json(self.verify(self.storage / f"{identifier(rehearsal['backup'], HEX256)}-rehearsal.json"))
+        require(record["evidence"] == rehearsal and record["baseline"] == request["baseline"] and
+                record["release"] == request["release"], "Rehearsal evidence does not match approval")
+        rehearsal_meta = self.from_evidence(self.storage / f"{identifier(record['backup'])}.json", rehearsal["backup"])
+        require(sha_file(self.verify(self.storage / f"{rehearsal_meta['name']}.sql")) == rehearsal_meta["sha256"],
+                "Approved rehearsal backup changed")
+        self.drained(request)
+        query = lambda q, **options: self.mysql("inspect", q, **options)
+        self.invariant(query)
+        version = len(request["baseline"]["history"])
+        before = self.snapshot(query, version)
+        _, metadata, digest = self.backup("final", before)
+        self.drained(request)
+        self.write_bundle(self.evidence_file(request["plan"], "final"),
+                          {"name": metadata["name"], "digest": digest, "reconciliation": fingerprint(before)})
+        return {"backup": digest, "reconciliation": fingerprint(before)}
+
+    def migrate(self, request, sql, expected):
+        self.migration_journal(request, "ddl-possibly-applied")
+        self.drained(request)
+        final = read_json(self.verify(self.evidence_file(request["plan"], "final")))
+        require(request["final"] == {"backup": final["digest"], "reconciliation": final["reconciliation"]},
+                "Final backup does not match the journal")
+        metadata = self.from_evidence(self.storage / f"{identifier(final['name'])}.json", final["digest"])
+        dump = self.verify(self.storage / f"{metadata['name']}.sql")
+        require(dump.stat().st_size == metadata["bytes"] and sha_file(dump) == metadata["sha256"],
+                "Final backup bytes differ")
+        before = metadata["snapshot"]
+        query = lambda q, **options: self.mysql("inspect", q, **options)
+        version = len(request["baseline"]["history"])
+        require(self.snapshot(query, version, before["columns"]) == before, "Protected data changed after final backup")
+        self.drained(request)
+        # 실제 DDL 직전에 승인된 SQL tree와 기존 이력을 다시 확인한다.
+        self.migration_inputs(request)
+        self.flyway(self.config["network"], sql, "migrate")
+        self.flyway(self.config["network"], sql, "validate")
+        require(self.db_identity("inspect") == metadata["database"] and self.history(query) == expected and
+                self.snapshot(query, len(expected), before["columns"]) == before, "Operating migration changed data or history")
+        self.migration_defaults(query, version, len(expected))
+        self.invariant(query)
+        self.write_bundle(self.evidence_file(request["plan"], "applied"),
+                          {"target": request["release"], "final": request["final"], "history": expected})
+        return {"validated": True, "reconciled": True}
+
+    def deployment(self):
+        return Deployment(self.root)
+
+    def probe_candidate(self, request):
+        self.candidate_config()
+        require(request["baseline"]["preconditions"] == self.preconditions(),
+                "Protected TLS configuration changed")
+        release = request["release"]
+        deployment = self.deployment()
+        require(deployment.request({key: value for key, value in release.items() if key != "slot"},
+                                   release["slot"]) == release and release["slot"] in ("blue", "green"),
+                "Invalid TLS probe release")
+        require(deployment.image(release, "backend") == self.candidate_image(release),
+                "Compose backend differs from the approved candidate image")
+        deployment.candidate_tls(release, self.db["uuid"], self.verify)
+        self.baseline(request)
+        require(request["baseline"]["preconditions"] == self.preconditions(),
+                "Protected TLS configuration changed during candidate probe")
+        return {"tls": "verified"}
+
+    def candidate_config(self, info=None):
+        config = read_json(self.verify(self.root / "config.json"))
+        require(self.deployment().trust_store(self.verify) == self.trust,
+                "Candidate must mount the approved driver trust store")
+        path = self.verify(Path(config["backend_env"]))
+        values = {}
+        for line in path.read_text().splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            key, sep, value = stripped.partition("=")
+            require(sep and SQL_NAME.fullmatch(key) and key not in values and
+                    not any(c in value for c in ("$", "'", '"', "\\", "#")),
+                    "Candidate requires unambiguous literal Compose environment")
+            values[key] = value
+        if info:
+            values = dict(item.split("=", 1) for item in info["Config"]["Env"])
+        dangerous = ("SPRING_APPLICATION_JSON", "SPRING_CONFIG", "SPRING_PROFILES", "SPRING_FLYWAY",
+                     "SPRING_DATASOURCE", "SPRING_JPA", "LOADER_", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH")
+        allowed_overrides = {"SPRING_DATASOURCE_URL": values.get("SPRING_DATASOURCE_URL"),
+                             "SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE": "10",
+                             "SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT": "3000",
+                             "SPRING_FLYWAY_ENABLED": "true",
+                             "JDK_JAVA_OPTIONS": "-XX:MaxRAMPercentage=60",
+                             "SPRING_FLYWAY_CONNECT_RETRIES": "0"}
+        require(all(not key.startswith(dangerous) or allowed_overrides.get(key) == value
+                    for key, value in values.items()), "Candidate contains unapproved configuration overrides")
+        jdbc = values.get("SPRING_DATASOURCE_URL", "")
+        require(jdbc.startswith("jdbc:mysql://"), "Candidate must use an approved TLS JDBC URL")
+        url = urlsplit(jdbc[5:])
+        query = parse_qs(url.query)
+        require(url.username is None and url.password is None and not url.fragment and
+                url.hostname == self.db["host"] and (url.port or 3306) == self.db["port"] and
+                url.path == "/" + self.db["schema"] and query.get("sslMode") == ["VERIFY_IDENTITY"] and
+                query.get("trustCertificateKeyStoreUrl") == ["file:/run/mysql-trust.p12"] and
+                query.get("trustCertificateKeyStoreType") == ["PKCS12"] and
+                query.get("fallbackToSystemTrustStore") == ["false"] and
+                query.keys() <= {"sslMode", "trustCertificateKeyStoreUrl", "trustCertificateKeyStoreType",
+                                 "trustCertificateKeyStorePassword", "fallbackToSystemTrustStore",
+                                 "serverTimezone", "connectionTimeZone", "characterEncoding"} and all(len(value) == 1 for value in query.values()),
+                "Candidate JDBC target or TLS policy differs")
+        require(values.get("AUTH_SIGNUP_MODE") == "CLOSED" and
+                all(values.get(key, "false") == "false" for key in DISABLED) and
+                values.get("MYSQL_DATABASE") == self.db["schema"] and
+                values.get("MYSQL_USER") == self.accounts["runtime"]["user"] and
+                hmac.compare_digest(values.get("MYSQL_PASSWORD", ""), self.accounts["runtime"]["password"]),
+                "Candidate runtime roles or feature flags differ")
+        return config
+
+    def candidate(self, request, expected, *, running):
+        self.migration_journal(request, "staging")
+        evidence = read_json(self.verify(self.evidence_file(request["plan"], "applied")))
+        require(evidence == {"target": request["release"], "final": request["final"], "history": expected},
+                "Candidate has no successful applied receipt")
+        require(self.history(lambda q: self.mysql("inspect", q)) == expected, "Candidate history changed")
+        self.check_runtime_grants()
+        config = self.candidate_config()
+        if not running:
+            self.writer_containers()
+            require(all(locked == "Y" for _, _, locked in self.fenced_accounts()), "Writer fence has changed")
+            # 새 스키마 대사와 슬롯 설정 검증 후, 후보에 필요한 런타임 계정만 재활성화한다.
+            self.mysql("fence", f"ALTER USER {self.account_sql('runtime')} ACCOUNT UNLOCK")
+            return {"policy": "approved"}
+        slot = request["release"]["slot"]
+        candidate, = self.docker("ps", "-q", "--filter",
+                                 f"label=com.docker.compose.project={config['project_prefix']}-{slot}",
+                                 "--filter", "label=com.docker.compose.service=slot-backend").decode().split()
+        info, = json.loads(self.docker("container", "inspect", candidate))
+        require(info["Config"]["Image"] == self.candidate_image(request["release"]),
+                "Unexpected running candidate")
+        self.candidate_config(info)
+        mounts = [mount for mount in info["Mounts"] if mount["Destination"] == "/run/mysql-trust.p12"]
+        require(len(mounts) == 1 and mounts[0]["Source"] == str(self.trust) and
+                mounts[0]["Type"] == "bind" and not mounts[0]["RW"],
+                "Running candidate trust store mount differs")
+        self.db_identity("runtime")
+        self.smoke(candidate)
+        self.invariant(lambda q: self.mysql("inspect", q))
+        return {"compatible": True, "policy": "approved"}
+
+    def execute(self, phase, request):
+        require(phase in PHASES, "Unknown migration driver phase")
+        with (self.storage / "driver.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            require(not self.docker("ps", "-aq", "--filter", f"label={self.label}").strip(),
+                    "A schema driver container from an interrupted run still exists")
+            with tempfile.TemporaryDirectory(prefix="driver-", dir=self.storage) as tmp:
+                self.work = Path(tmp)
+                try:
+                    if phase == "inspect":
+                        exact(request, "")
+                        return self.inspect()
+                    if phase == "probe-candidate":
+                        exact(request, "release baseline")
+                        return self.probe_candidate(request)
+                    keys = "sql baseline release pending" if phase == "rehearse" else (
+                        "sql baseline release pending plan active evidence" +
+                        (" final" if phase in ("migrate", "preflight-candidate", "check-candidate") else ""))
+                    exact(request, keys)
+                    sql, expected = self.migration_inputs(request)
+                    if phase == "rehearse":
+                        return self.rehearse(request, sql, expected)
+                    if phase == "quiesce":
+                        return self.quiesce(request)
+                    if phase == "final-backup":
+                        return self.final_backup(request)
+                    if phase == "migrate":
+                        return self.migrate(request, sql, expected)
+                    return self.candidate(request, expected, running=phase == "check-candidate")
+                finally:
+                    for container in reversed(self.containers.copy()):
+                        self.remove_container(container)
+
+
+def main():
+    os.umask(0o077)
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, stop_on_signal)
+    phase = sys.argv[1] if len(sys.argv) == 2 and sys.argv[1] in PHASES else ""
+    try:
+        require(phase, "Expected a supported migration phase")
+        driver = Driver(read_json(protected(CONFIG)))
+        print(encoded(driver.execute(phase, bounded_json(sys.stdin.buffer))).decode())
+    except (DeployError, OSError, ValueError, TypeError, KeyError, IndexError, subprocess.SubprocessError) as error:
+        # 하위 명령의 stderr·환경·응답 본문은 정상 출력이나 Jenkins로 전달하지 않는다.
+        print(f"Protected schema driver failed at {phase or 'request'} ({type(error).__name__})", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

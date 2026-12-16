@@ -68,6 +68,7 @@ jobs:
           python3 scripts/test_install_impeccable.py
           python3 -B deploy/blue-green/test_release.py
           python3 -B deploy/blue-green/test_hybrid_release.py
+          python3 -B deploy/blue-green/test_migration.py
       - name: 분리 MySQL·전체 백엔드·Chromium 검증
         run: python3 scripts/test_auth_integration.py --e2e
       - name: 격리 UGC 운영 전환과 복구 스모크
@@ -84,6 +85,8 @@ jobs:
           (cd backend && bash ./gradlew --no-daemon bootJar authE2eClasspath)
           python3 -B deploy/blue-green/test_nginx_slots.py
           python3 -B deploy/blue-green/test_auth_slots.py
+          docker pull mysql:8.4.13
+          python3 -B deploy/blue-green/test_v18_cutover.py --v25-backup-restore
       - name: 실패한 테스트의 안전한 보고서 보관
         if: failure()
         uses: actions/upload-artifact@v4
@@ -95,6 +98,25 @@ jobs:
             tools/build/reports/tests
             frontend/test-results
           retention-days: 3
+
+  migration-driver:
+    name: 운영 DB 실행기 격리 검증
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: 승인 경계와 실제 격리 MySQL 전환
+        run: |
+          python3 -B deploy/blue-green/test_migration_driver.py
+          docker pull mysql:8.4.13
+          docker pull flyway/flyway:12.4.0
+          docker pull curlimages/curl:8.14.1
+          docker build --label org.opencontainers.image.revision="$(git rev-parse HEAD)" -t sakezuki-ops-qa-backend:local backend
+          python3 -B deploy/blue-green/test_migration_driver_mysql.py
 
   arm64-smoke:
     name: ARM64 이미지 기동 검증
@@ -118,7 +140,7 @@ jobs:
 
   publish-arm64:
     name: ARM64 이미지 발행
-    needs: [verify, r2-preflight-offline]
+    needs: [verify, r2-preflight-offline, migration-driver]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'ki-sd/SakeZuki' && vars.SAKEZUKI_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25

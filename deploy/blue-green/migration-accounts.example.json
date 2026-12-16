@@ -1,0 +1,7 @@
+{
+  "inspect": {"user": "sakezuki_schema_inspect", "host": "%", "password": "REPLACE_ME"},
+  "backup": {"user": "sakezuki_schema_backup", "host": "%", "password": "REPLACE_ME"},
+  "fence": {"user": "sakezuki_schema_fence", "host": "%", "password": "REPLACE_ME"},
+  "migrator": {"user": "sakezuki_schema_migrator", "host": "%", "password": "REPLACE_ME"},
+  "runtime": {"user": "sakezuki_runtime", "host": "%", "password": "REPLACE_ME"}
+}
