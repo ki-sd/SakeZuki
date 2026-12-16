@@ -1,6 +1,7 @@
 """Run the schema driver against disposable MySQL containers and a real backend JAR."""
 import contextlib
 import hashlib
+from http.cookies import SimpleCookie
 import json
 import os
 from pathlib import Path
@@ -77,6 +78,45 @@ class FixtureDriver(Driver):
 
     def start_isolated_candidate(self, database, image, env_file):
         return self.start_backend(f"container:{database}", env_file)
+
+
+def check_authenticated_history(driver, candidate):
+    cookies = SimpleCookie()
+
+    def request(path, *, headers=None, payload=None):
+        args = ["--noproxy", "*", "--silent", "--show-error", "--max-time", "8", "--dump-header", "-"]
+        for name, value in (headers or {}).items():
+            args.extend(("--header", f"{name}: {value}"))
+        if cookies:
+            args.extend(("--cookie", "; ".join(f"{key}={item.coded_value}" for key, item in cookies.items())))
+        data = None
+        if payload is not None:
+            args.extend(("--header", "Content-Type: application/json", "--data-binary", "@-"))
+            data = encoded(payload)
+        args.append(f"http://127.0.0.1:8080{path}")
+        response = driver.container(f"container:{candidate}", driver.config["http_image"], args,
+                                    entrypoint="/usr/bin/curl", timeout=15, data=data)
+        raw_headers, body = response.split(b"\r\n\r\n", 1)
+        status = int(raw_headers.splitlines()[0].split()[1])
+        assert status == 200, (path, status)
+        for line in raw_headers.splitlines()[1:]:
+            if line.lower().startswith(b"set-cookie:"):
+                cookies.load(line.split(b":", 1)[1].decode().strip())
+        return json.loads(body)
+
+    def csrf_headers():
+        csrf = request("/api/auth/csrf")
+        return {csrf["headerName"]: csrf["token"]}
+
+    credentials = {"email": "legacy-history@example.test", "password": "FixturePassword123!"}
+    login = request("/api/auth/login", headers=csrf_headers(), payload=credentials)
+    refreshed = request("/api/auth/refresh", headers=csrf_headers(), payload={})
+    assert login["accessToken"] and refreshed["accessToken"]
+    auth = {"Authorization": "Bearer " + refreshed["accessToken"]}
+    assert request("/api/user/account", headers=auth)["balance"] == 7
+    assert request("/api/user/recommendations/00000000-0000-0000-0000-000000000053", headers=auth) == {"legacy": True}
+    assert request("/api/user/account", headers=auth)["balance"] == 7
+
 
 
 def tls(root):
@@ -203,6 +243,13 @@ def test(root):
         driver.work = root
         driver.flyway(network, previous, "migrate")
         root_query(SEED)
+        # 기존 완료 기록의 소유자를 V18에서 만든 뒤 실제 로그인·세션·크레딧·재열람을 검증한다.
+        root_query("""
+UPDATE MEMBER SET password='$2a$10$YEwjcldnddmzc1Wx5zFT6OGvRJ.5fMfIFH0GpRn1I5SiodrQVFOBi' WHERE no=99002;
+INSERT INTO CREDIT_ACCOUNT(member_no,balance) VALUES(99002,7);
+INSERT INTO CREDIT_LEDGER(member_no,reference_id,kind,delta,balance_after,created_at_epoch)
+VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
+""")
         driver.flyway(network, v25, "migrate")
         root_query(V25_SEED)
         root_query((Path(__file__).with_name("shared-schema.sql")).read_text())
@@ -271,7 +318,8 @@ def test(root):
                 time.sleep(2)
         else:
             raise AssertionError("Protected candidate smoke did not succeed")
-        print("PASS: writer drain and tampered final backup blocked DDL; authorized migrate and candidate smoke succeeded")
+        check_authenticated_history(driver, candidate)
+        print("PASS: writer and backup gates, migration, login, session refresh, unchanged credit and recommendation replay")
 
 
 if __name__ == "__main__":
