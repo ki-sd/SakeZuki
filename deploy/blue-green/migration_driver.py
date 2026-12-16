@@ -451,7 +451,11 @@ class Driver:
                  "SELECT NOT EXISTS(SELECT 1 FROM MEMBER WHERE initial_benefit_limited OR "
                  "lifecycle_id<>SHA2(CONCAT('member-v27:',no,':',COALESCE(created_at,'')),256))",
                  "SELECT NOT EXISTS(SELECT 1 FROM MEMBER_WITHDRAWAL w LEFT JOIN MEMBER m ON w.member_no=m.no "
-                 "WHERE m.no IS NULL OR w.lifecycle_id<>m.lifecycle_id OR w.stage<>'SCRUB')",
+                 "WHERE m.no IS NULL OR w.lifecycle_id<>m.lifecycle_id OR w.stage<>'SCRUB' "
+                 "OR w.generation<>0 OR w.attempts<>0 OR w.due_epoch<>0 OR w.policy_version IS NOT NULL "
+                 "OR w.lease_owner IS NOT NULL OR w.lease_until IS NOT NULL OR w.failure_code IS NOT NULL "
+                 "OR w.completed_epoch IS NOT NULL OR w.evidence_until IS NOT NULL OR w.benefit_until IS NOT NULL "
+                 "OR w.restore_until IS NOT NULL)",
                  "SELECT NOT EXISTS(SELECT 1 FROM IMAGE_ASSET WHERE erasure_sealed)",
                  "SELECT NOT EXISTS(SELECT 1 FROM MEMBER_BENEFIT_KEY UNION ALL SELECT 1 FROM SOCIAL_INITIAL_BENEFIT "
                  "UNION ALL SELECT 1 FROM MEMBER_WITHDRAWAL_EVIDENCE UNION ALL SELECT 1 FROM MEMBER_OBJECT_ERASURE)"],
@@ -776,14 +780,15 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         self.candidate_config()
         require(request["baseline"]["preconditions"] == self.preconditions(),
                 "Protected TLS configuration changed")
-        self.baseline(request)
         release = request["release"]
         deployment = self.deployment()
         require(deployment.request({key: value for key, value in release.items() if key != "slot"},
                                    release["slot"]) == release and release["slot"] in ("blue", "green"),
                 "Invalid TLS probe release")
-        self.candidate_image(release)
+        require(deployment.image(release, "backend") == self.candidate_image(release),
+                "Compose backend differs from the approved candidate image")
         deployment.candidate_tls(release, self.db["uuid"], self.verify)
+        self.baseline(request)
         require(request["baseline"]["preconditions"] == self.preconditions(),
                 "Protected TLS configuration changed during candidate probe")
         return {"tls": "verified"}
