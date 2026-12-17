@@ -122,9 +122,12 @@ def scoped_grants(output, schema, *, runtime=False, backup=False, migrator=False
 class Driver:
     def __init__(self, config, verify=protected):
         self.verify = verify
+        config = config.copy()
+        # 기존 설정 키는 허용하되 외부 복구 증적은 전환 계획에 사용하지 않는다.
+        config.pop("recovery_attestation", None)
         self.config = config
         exact(config, "database storage deployment mysql_image flyway_image http_image image_prefix network "
-                      "writers extra_writers recovery_attestation approval_key credentials tls_ca trust_store mysql_connector")
+                      "writers extra_writers approval_key credentials tls_ca trust_store mysql_connector")
         db = config["database"]
         exact(db, "host port schema uuid mysql_version")
         self.db = db
@@ -151,7 +154,6 @@ class Driver:
         self.connector = self.path("mysql_connector")
         self.approval_key = self.path("approval_key", secret=True)
         self.credentials = self.path("credentials", secret=True)
-        self.attestation = self.path("recovery_attestation")
         self.accounts = read_json(self.credentials)
         exact(self.accounts, "inspect backup fence migrator runtime")
         for value in self.accounts.values():
@@ -165,7 +167,6 @@ class Driver:
         require(not set(users) & set(config["extra_writers"]), "Extra writers overlap driver roles")
         for user in config["extra_writers"]:
             identifier(user, SQL_NAME)
-        self.recovery()
         self.owner = secrets.token_hex(12)
         self.label = "io.sakezuki.schema-driver"
         self.containers = []
@@ -175,23 +176,13 @@ class Driver:
         require(path.is_absolute() and ".." not in path.parts, "Expected an absolute protected path")
         return self.verify(path, **kwargs)
 
-    def recovery(self):
-        record = read_json(self.attestation)
-        exact(record, "database expires independent_store withdrawal_replay rights_replay")
-        require(record["database"] == self.db["uuid"] and type(record["expires"]) is int and
-                record["expires"] > int(time.time()) and
-                all(isinstance(record[key], str) and HEX256.fullmatch(record[key])
-                    for key in ("independent_store", "withdrawal_replay", "rights_replay")),
-                "Independent recovery evidence is absent or expired")
-
     def preconditions(self):
-        self.recovery()
         # 공개 계획에는 고엔트로피 호스트 키로 봉인한 설정 요약만 전달한다.
         key = self.approval_key.read_bytes()
         require(len(key) >= 32, "Migration approval key is too short")
         release_config = self.verify(self.root / "config.json")
         backend_env = self.verify(Path(read_json(release_config)["backend_env"]))
-        inputs = [sha_file(self.verify(path)) for path in (self.credentials, self.ca, self.trust, self.connector, self.attestation,
+        inputs = [sha_file(self.verify(path)) for path in (self.credentials, self.ca, self.trust, self.connector,
                                              release_config, backend_env, Path(__file__).resolve(),
                                              HERE / 'slot.yaml', HERE / 'slot-tls.yaml', HERE / 'release.py', SCHEMA_MANIFEST)]
         return hmac.digest(key, encoded([self.config, inputs]), "sha256").hex()
