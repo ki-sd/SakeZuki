@@ -58,6 +58,16 @@ DECIMAL과 정수는 정확한 문자 표현을 사용한다. FLOAT를 DOUBLE로
 - 전용 백업 경로는 A1-2 내부의 기존 `/var/lib/sakezuki-schema-backup`을 사용할 수 있다. 리허설과 최종 백업은 같은 호스트에서도 서로 다른 ID와 SHA-256으로 검증한다. 기존 `driver.json`에 `recovery_attestation`이 남아 있어도 무시한다. 외부 증적 파일, 증적 만료 시각, 독립 저장소 복원 증적은 계획과 적용의 필수 조건에서 제외한다.
 - 활성화 전에 보호된 호스트에서 `printf '{}' | sudo /etc/sakezuki/migration/driver inspect`를 운영 관리자 전용으로 실행해 대상과 이력을 점검한다. Jenkins sudoers에는 기존 release 명령만 남긴다. 운영 계획·적용을 읽기 권한자나 PR SCM 코드가 제어할 수 없도록 Job/Agent의 변경 권한과 Secret 파일 범위를 검증한다. HMAC은 신뢰된 Jenkins 승인 흐름이 생성한 값을 확인하며 Jenkins 사용자 신원을 독립적으로 증명하지 않는다.
 
+## OPS-NEXT-04 Git HTTPS 인증과 후보 환경
+
+A1-2에서 같은 PAT로 Git HTTPS Bearer 요청은 종료 코드 128, Basic 요청은 성공했다. 호스트의 Git fetch는 기존 `github-token`을 읽어 `x-access-token:<PAT>`를 Base64로 인코딩하고 GitHub HTTPS 전용 Basic 헤더로 전달한다. GitHub REST API는 기존 Bearer 인증을 쓴다. 인코딩 값도 자격증명이므로 명령행, 로그, Git 디버그 출력에 남기지 않는다.
+
+기존 계획 테스트는 `verify()`를 모의 처리했고 SQL 검사는 로컬 Git 저장소를 사용했다. 회귀 테스트는 실제 계획 검증 경로에서 Git 실행 직전의 환경과 인자를 확인하고 종료 코드 128에서 계획 생성이 중단되는지 검사한다.
+
+`backend.env`에는 중복 없는 `KEY=값` 리터럴을 사용한다. 값에 달러 기호, 작은따옴표, 큰따옴표, 역슬래시, `#`을 넣을 수 없다. 주석은 별도 줄에 둔다. 승인형 전환 후보는 체험 로그인이 꺼져 있어야 하므로 `DEMO_LOGIN_ENABLED=false`를 사용한다. 기존 `AUTH_SIGNUP_MODE=CLOSED`도 유지한다.
+
+PR #71 설치와 양쪽 승인 설정을 마친 A1-2에서는 아래 OPS-NEXT-03 교체 명령의 파일명 두 곳을 모두 `migration.py`로 변경해 병합된 main의 `/opt/sakezuki-release/migration.py`만 교체한다. 기존 PAT와 권한을 재사용한다. main의 검증과 발행을 확인한 뒤 기존 Jenkins Job에서 **Build Now**로 계획 생성을 다시 시도한다.
+
 ## 기존 A1-2와 Jenkins에서 OPS-NEXT-03 적용
 
 병합 후 관리용 Git 체크아웃에서 검토한 main SHA와 그 SHA의 발행을 확인한다. GitHub Actions의 main push 실행이 통과하고 ARM64 릴리스 아티팩트가 발행되어야 한다.

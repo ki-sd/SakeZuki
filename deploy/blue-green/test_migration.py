@@ -1,8 +1,10 @@
 """Exercise the approval boundary and durable schema cutover with an isolated host fixture."""
+import base64
 import hashlib
 import hmac
 import io
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -175,6 +177,42 @@ class SchemaMigrationTests(unittest.TestCase):
                 pending_migrations(self.old_files, self.new_files, invalid)
         with self.assertRaisesRegex(DeployError, "strictly additive"):
             pending_migrations(self.old_files, self.new_files | {1: ("V1__seed.sql", "c" * 40, 11, b"changed")}, self.old_history)
+
+    def test_git_authentication_failure_blocks_plan_without_exposing_credentials(self):
+        # 실제 verify 경로를 거치고 Git 실행 경계에서 인증 실패를 재현한다.
+        del self.host.verify
+        self.host.repo = self.root
+        self.host.token = self.root / "github-token"
+        token = "fixture_only_pat"
+        self.host.token.write_text(token)
+        failure = subprocess.CalledProcessError(128, ["git", "fetch"])
+        with patch("migration.subprocess.check_output", side_effect=failure) as fetch, \
+                patch("github_gate.fetch_release") as rest:
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.host.prepare(self.release)
+        rest.assert_not_called()
+        self.assertFalse(self.host.plan_file.exists())
+        self.assertEqual([], self.steps)
+        args, = fetch.call_args.args
+        env = fetch.call_args.kwargs["env"]
+        self.assertIn("fetch", args)
+        self.assertEqual("http.https://github.com/.extraHeader", env["GIT_CONFIG_KEY_0"])
+        header = env["GIT_CONFIG_VALUE_0"]
+        self.assertTrue(header.startswith("Authorization: Basic "))
+        auth = header.removeprefix("Authorization: Basic ")
+        self.assertTrue(base64.b64decode(auth, validate=True) == f"x-access-token:{token}".encode())
+        self.assertFalse(any(token in arg or auth in arg for arg in args))
+        self.assertEqual("0", env["GIT_TERMINAL_PROMPT"])
+        self.assertEqual(("http.followRedirects", "false"), (env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_VALUE_1"]))
+        self.assertIs(subprocess.DEVNULL, fetch.call_args.kwargs["stderr"])
+
+    def test_github_rest_keeps_bearer_authentication(self):
+        token = "fixture_only_pat"
+        with patch.dict(os.environ, GITHUB_VERIFY_TOKEN=token), \
+                patch("github_gate.urllib.request.build_opener") as opener:
+            github_gate.github_open("/actions/runs")
+        request, = opener.return_value.open.call_args.args
+        self.assertTrue(request.get_header("Authorization") == "Bearer " + token)
 
     def test_git_tree_checkout_is_not_executed(self):
         def git(*args, binary=False):
