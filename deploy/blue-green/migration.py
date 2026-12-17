@@ -1,4 +1,5 @@
 """Admission and durable state for explicitly approved schema releases."""
+import base64
 import hashlib
 import hmac
 import io
@@ -107,8 +108,10 @@ class HostMigration:
         env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "GIT_CONFIG_NOSYSTEM": "1",
                "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0"}
         if token:
+            # Git HTTPS에만 Basic 인증을 쓰고 자격증명은 자식 프로세스 환경으로 전달한다.
+            auth = base64.b64encode(("x-access-token:" + token).encode()).decode("ascii")
             env.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="http.https://github.com/.extraHeader",
-                       GIT_CONFIG_VALUE_0="Authorization: Bearer " + token,
+                       GIT_CONFIG_VALUE_0="Authorization: Basic " + auth,
                        GIT_CONFIG_KEY_1="http.followRedirects", GIT_CONFIG_VALUE_1="false")
         output = subprocess.check_output(["git", "-C", str(self.repo), *args], env=env, timeout=180,
                                          stderr=subprocess.DEVNULL)
