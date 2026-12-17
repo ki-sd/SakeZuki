@@ -52,6 +52,23 @@ test("phone input accepts only digits and inserts 3-4-4 hyphens", async ({ page 
     await expect(phone).toHaveAttribute("inputmode", "numeric");
 });
 
+test("Google beta hides email registration and explains the onboarding grant", async ({ page }) => {
+    await page.route("**/api/auth/signup-policy", route => route.fulfill({ json: {
+        socialEnabled: true, emailEnabled: false, naverSignupEnabled: false, initialCreditOnSignup: false,
+        termsVersion: "beta", privacyVersion: "beta", termsUrl: "/terms", privacyUrl: "/privacy",
+    } }));
+    await page.route("**/api/auth/social/signup-info", route => route.fulfill({
+        json: { provider: "GOOGLE", email: null, name: "테스트" },
+    }));
+    await page.goto("/login");
+    await expect(page.getByText("처음이라면 Google로 가입할 수 있습니다.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "일반 회원가입" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "이메일로 로그인" })).toBeVisible();
+    await page.goto("/signup/social");
+    await expect(page.getByText(/0크레딧으로 시작.*최초 10크레딧/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "가입 완료" })).toBeDisabled();
+});
+
 test("mobile Google signup requires both consents and can omit phone and address", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 720 });
     await page.route("**/api/auth/social/signup-info", route => route.fulfill({

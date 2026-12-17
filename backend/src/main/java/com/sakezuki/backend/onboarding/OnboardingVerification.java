@@ -67,6 +67,9 @@ public class OnboardingVerification {
                            IdentityProperties terms, OnboardingRateLimit limits, AuthProperties auth) {
         if (config.isGrantEnabled() && "LEGACY".equals(auth.getSignupMode()))
             throw new IllegalArgumentException("신규 온보딩 지급은 LEGACY 가입 모드에서 사용할 수 없습니다.");
+        // 가입 후 검증과 최초 지급이 막히는 설정은 기동 단계에서 거부한다.
+        if ("GOOGLE_BETA".equals(auth.getSignupMode()) && (!config.isGrantEnabled() || auth.isDemoLoginEnabled()))
+            throw new IllegalArgumentException("Google 베타는 Turnstile 지급을 켜고 데모 로그인을 꺼야 합니다.");
         this.db = db;
         this.transaction = new TransactionTemplate(manager);
         this.clock = clock;

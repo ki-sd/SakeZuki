@@ -51,6 +51,10 @@ export default function SocialSignup() {
                     <div className="mt-8"><p className="break-keep" role="alert">현재 신규 가입을 받지 않습니다. 기존 계정으로 로그인하거나 사케를 둘러볼 수 있습니다.</p><Link href="/login" className="mt-5 inline-block underline">로그인으로 돌아가기</Link></div> :
                 <form method="post" onSubmit={submit} className="mt-8 flex flex-col gap-5">
                     {!naver && policy.data?.initialCreditOnSignup && <p className="text-sm text-stone-600">가입하면 첫 추천에 쓸 수 있는 무료 크레딧을 받습니다.</p>}
+                    {!naver && policy.data?.initialCreditOnSignup === false && !policy.data.naverSignupEnabled &&
+                        <p className="break-keep text-sm leading-6 text-stone-600">
+                            Google 공개 베타는 0크레딧으로 시작합니다. 프로필과 취향을 설정하고 추천 예시 체험과 보안 검증을 마치면 최초 10크레딧을 받습니다. 이전 가입 혜택이 있으면 지급이 제한될 수 있습니다.
+                        </p>}
                     {info.data.email ? <label className="flex flex-col gap-2 text-sm">이메일<input className="ui-input" value={info.data.email} readOnly autoComplete="email" /></label> :
                         <p className="break-keep text-sm text-stone-600">이메일 없이 가입할 수 있습니다.</p>}
                     <label className="flex flex-col gap-2 text-sm">이름<input className="ui-input" name="name" defaultValue={info.data.name ?? ""} required maxLength={50} autoComplete="name" disabled={busy || !!error} /></label>
