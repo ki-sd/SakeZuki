@@ -284,11 +284,9 @@ def test(root):
                 replace(previous / name, contents)
             if version <= 25:
                 replace(v25 / name, contents)
-        creds, approval, recovery, env = (root / name for name in ("roles.json", "key", "recovery.json", "back.env"))
+        creds, approval, env = (root / name for name in ("roles.json", "key", "back.env"))
         replace(creds, encoded(accounts))
         replace(approval, secrets.token_bytes(32))
-        replace(recovery, encoded({"database": uuid, "expires": int(time.time()) + 1800,
-                                   **{name: "0" * 64 for name in ("independent_store", "withdrawal_replay", "rights_replay")}}))
         jdbc = (f"jdbc:mysql://driver-source:3306/{SCHEMA}?sslMode=VERIFY_IDENTITY"
                 "&trustCertificateKeyStoreUrl=file:/run/mysql-trust.p12&trustCertificateKeyStoreType=PKCS12"
                 "&trustCertificateKeyStorePassword=changeit&fallbackToSystemTrustStore=false")
@@ -310,7 +308,7 @@ def test(root):
                                   "port": 3306, "schema": SCHEMA},
                         storage=str(backup), deployment=str(state), **image_ids, network=network,
                         image_prefix="ghcr.io/ki-sd/sakezuki", writers=[], extra_writers=[],
-                        recovery_attestation=str(recovery), approval_key=str(approval),
+                        approval_key=str(approval),
                         credentials=str(creds), tls_ca=str(ca), trust_store=str(store), mysql_connector=str(connector))
         driver = FixtureDriver(settings, verify=fixture_path)
         driver.work = root
@@ -327,6 +325,9 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
         root_query(V25_SEED)
         root_query((Path(__file__).with_name("shared-schema.sql")).read_text())
         baseline = driver.execute("inspect", {})
+        old_settings = settings | {"recovery_attestation": str(root / "missing-recovery.json")}
+        old_config_driver = FixtureDriver(old_settings, verify=fixture_path)
+        assert old_config_driver.preconditions() == baseline["preconditions"]
         assert len(baseline["history"]) == 25
         assert len(Driver.schema_columns(root_query, 25)) == 48
         root_query("CREATE TABLE QA_EXTRA(id INT PRIMARY KEY)")
@@ -357,7 +358,8 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
         replace(alter, original)
         evidence = driver.execute("rehearse", request)
         assert len(evidence) == 5
-        print("PASS: live driver TLS inspection, isolated backup/restore, V25–V29 data and backend readiness", flush=True)
+        print("PASS: no external recovery file, legacy config compatibility, local backup/restore, V25–V29 and readiness",
+              flush=True)
 
         plan = hashlib.sha256(b"isolated-cutover-plan").hexdigest()
         scope = request | {"plan": plan, "active": {"slot": "blue"}, "evidence": evidence}

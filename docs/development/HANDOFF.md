@@ -25,7 +25,7 @@
 
 [RECOMMEND-QUALITY-02C 추천 조회 일관성](../qa/RECOMMEND-QUALITY-02C_CANDIDATE_SNAPSHOT.md)은 AUTH-NEXT-11의 P3 수정과 검증을 기록한다. 다음 우선순위는 OPS-NEXT-01 DB 마이그레이션 자동화다. 운영 V25는 문서 기준선이며 현재 상태 재확인과 별도 실행 승인이 필요하다.
 
-[OPS-NEXT-01 승인 기반 스키마 전환](../operations/OPS-NEXT-01_SCHEMA_CUTOVER.md)은 동일 tree 배포, 승인 계획과 실행 경계, 합성 V25–V29 백업·복원 검증을 정리한다. PR #70의 독립 QA 후속 변경은 실제 Compose 후보 TLS 사전점검, 타입별 무손실 행 해시와 V25 업무·공용 테이블 48개 대사를 포함한다. 첫 운영 실행은 드라이버 설치, 실제 Jenkins 승인 권한과 OCI 유지보수·복구 경계 검증 이후 별도 승인이 필요하다. 공개 가입과 신규 기능 활성화는 계속 별도 작업으로 둔다.
+[OPS-NEXT-01 승인 기반 스키마 전환](../operations/OPS-NEXT-01_SCHEMA_CUTOVER.md)은 실제 Compose 후보 TLS 사전점검, 타입별 행 해시와 V25 업무·공용 테이블 48개 대사를 정리한다. 다음 우선순위는 OPS-NEXT-03 병합 후 최신 main의 A1-2 배포다. 사용자 제공 기준은 Green generation 92, MySQL 8.4.13, Flyway V25다. 기존에 설치된 드라이버 모듈을 갱신한 뒤 같은 호스트의 보호된 백업·격리 복원·V29 리허설로 기존 Jenkins 승인을 진행한다. 외부 복구 증적은 일반 스키마 전환의 필수 조건에서 제외하고, 실제 데이터 복원 시 탈퇴·권리 철회 재적용을 유지한다. 운영 적용은 별도 승인 창에서 진행하며 공개 가입과 신규 기능 활성화는 별도 작업으로 둔다.
 
 ## 중단 시 체크포인트
 

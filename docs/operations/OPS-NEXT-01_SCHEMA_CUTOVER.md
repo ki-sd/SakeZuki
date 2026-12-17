@@ -1,6 +1,6 @@
 # OPS-NEXT-01 승인 기반 스키마 전환
 
-기준 main은 `f0215f4862bf029b45a1fff32f7f6995e17951b5`이며 [PR #69](https://github.com/ki-sd/SakeZuki/pull/69)가 병합됐다. 문서상 OCI 기준선은 A1-2 2 OCPU / 12 GiB, OPS-03 Blue, MySQL 8.4.13 및 Flyway V25다. V25 tree는 `710210edf8a6b6644c9186ddcf3966ed7b68631d`, 저장소는 V29다. 실제 OCI 상태와 복구 설정은 읽기 전용 사전점검에서 확인한다. [운영 기준선](OCI_CICD_RUNTIME.md)
+OPS-NEXT-03의 기준 main은 [PR #70](https://github.com/ki-sd/SakeZuki/pull/70)이 병합된 `f496261d2642770558ec28f2a77641621854ebcc`다. 사용자 제공 운영 기준선은 A1-2 ARM64 2 OCPU / 12 GiB, Green generation 92, MySQL 8.4.13, Flyway V25다. V25 tree는 `710210edf8a6b6644c9186ddcf3966ed7b68631d`이며, 저장소의 전환 목표는 V29다. 실제 기준선은 승인된 운영 창의 읽기 전용 사전점검에서 대조한다. [운영 기준선](OCI_CICD_RUNTIME.md)
 
 ## 배포 분기
 
@@ -8,7 +8,7 @@
 - 다른 tree는 기존 `deploy`에서 계속 거부한다. 별도 분기를 Jenkins와 OCI 양쪽에서 명시적으로 켜고 운영 사이트의 전환 실행기를 설치한 경우에만 계획 명령을 사용할 수 있다.
 - 계획 생성은 배포 잠금 안에서 끝난다. 승인 대기 중 OCI 프로세스와 DB 잠금은 해제된다. Jenkins 단일 배포 Agent 할당은 유지된다. Job 전체 제한은 70분이며 승인 단계는 최대 25분, 호스트 계획은 30분간 유효하다.
 - 운영자는 활성·대상 SHA, 순번, DB 식별자와 이력 해시, 적용 버전과 파일 해시, 이미지 digest, 발행 워크플로 회차와 Artifact 해시, 백업·복원·대사·readiness 증적, 유지보수와 복구 조건을 확인한다. 표준 Jenkins Input Step의 submitter allowlist를 사용한다. Jenkins 관리자는 플러그인 권한상 승인 가능하므로 Job과 자격증명 접근을 제한한다.
-- 서명 키는 승인 완료 후 별도 단계에만 바인딩한다. 호스트는 계획 ID와 승인자에 대한 HMAC-SHA256을 확인한다. 강제 SSH 키만으로는 승인 서명을 만들 수 없다. 승인 후 정확한 원격 main과 현재 발행 회차, 서버·이력·복구 전제, 순번과 이미지를 재확인한다. 적용 직전에도 main 발행과 DB 이력을 재확인한다. 승인 취소·만료·기준선 변경 시 새 계획부터 시작한다.
+- 서명 키는 승인 완료 후 별도 단계에만 바인딩한다. 호스트는 계획 ID와 승인자에 대한 HMAC-SHA256을 확인한다. 강제 SSH 키만으로는 승인 서명을 만들 수 없다. 승인 후 정확한 원격 main과 현재 발행 회차, 서버·이력·보호된 설정, 순번과 이미지를 재확인한다. 적용 직전에도 main 발행과 DB 이력을 재확인한다. 승인 취소·만료·기준선 변경 시 새 계획부터 시작한다.
 
 ## SQL 출처와 권한
 
@@ -22,7 +22,7 @@ OCI 호스트는 고정된 GitHub 저장소에서 main을 내려받고 자체 �
 
 | 단계 | 동작 |
 | --- | --- |
-| `inspect` | MySQL 8.4.x의 승인된 패치 버전·UUID·스키마, TLS 서버 신원과 접속 계정, Flyway 이력을 확인한다. 계정 역할과 후보 Compose 설정을 검사하고 보호된 설정과 복구 증적의 HMAC 요약을 반환한다. |
+| `inspect` | MySQL 8.4.x의 승인된 패치 버전·UUID·스키마, TLS 서버 신원과 접속 계정, Flyway 이력을 확인한다. 계정 역할과 후보 Compose 설정을 검사하고 보호된 설정·TLS 파일·대사 기준의 HMAC 요약을 반환한다. |
 | `probe-candidate` | 계획 생성과 승인 재검증에서 실제 슬롯 Compose 설정과 후보 digest로 JDBC 전용 프로세스를 실행한다. 운영 DB에 읽기 전용 세션을 열고 VERIFY_IDENTITY, TLS cipher와 서버 UUID를 검증한다. |
 | `rehearse` | InnoDB 덤프와 해시를 보관한다. `--network none`인 빈 MySQL에 복원하고 루프백을 공유하는 Flyway 12.4.0으로 이전 이력 validate, apply, 새 이력 validate를 수행한다. 같은 루프백에서 합성 자격증명으로 후보 백엔드를 시작해 readiness·카탈로그·보호된 엔드포인트를 확인한다. |
 | `quiesce` | 유지보수 표식과 호스트 journal, 두 슬롯·별도 writer 정지를 확인한다. DB 런타임 및 구성된 추가 writer 계정을 잠그고 다른 foreground 연결, 예약 및 활성 Worker 작업을 검사한다. |
@@ -41,7 +41,7 @@ DECIMAL과 정수는 정확한 문자 표현을 사용한다. FLOAT를 DOUBLE로
 2. 검토된 릴리스 SHA의 설치 파일 목록과 `sha256sum`을 비교한다. `release.py`, `receive.sh`, `slot.yaml`, `slot-tls.yaml`, `reconciliation-schema.json`, `migration.py`, `migration_driver.py`, `github_gate.py` 및 생성한 Nginx 템플릿을 root 소유로 설치하고 다시 확인한다. `prepare_proxy.py`로 사용자 지정 TLS 설정과 호환되는 템플릿을 만든다. 기존 마운트를 보존하고 별도 승인된 검증에서 `nginx -t`와 HTTPS 유지보수 응답을 확인한다. 옛 receiver는 두 신규 명령을 거부한다.
 3. 기존 두 sudoers 항목에 정확한 `/opt/sakezuki-release/release.py plan-migration`과 `/opt/sakezuki-release/release.py apply-migration`만 추가한다. 관리자는 `visudo -c`와 forced command의 거부 동작을 확인한다. SSH 키에 `restrict`와 root 관리 receiver를 유지한다. Docker 그룹 및 임의 명령 권한을 추가하지 않는다.
 4. root가 `/var/lib/sakezuki-release/migration`과 `/etc/sakezuki/migration`을 0700으로 설치한다. 보호된 bare 저장소 `git`, 읽기 전용 `github-token`, 32바이트 이상의 무작위 `approval-key`를 설치한다. 비밀 파일은 0600으로 보관한다. Jenkins에서는 동일 키의 Secret file을 `sakezuki-schema-approval-key`로 배포 Job에서만 접근 가능하게 설정한다. 기존 pinned known_hosts와 verify 토큰을 유지한다.
-5. Pipeline Input Step과 Credentials Binding을 확인하고, 운영 실행기와 독립 복구 기록·DB 계정 분리·Nginx 유지보수 검증을 마친 후 승인된 설치에서만 `approved_schema_cutover` 및 `SAKEZUKI_SCHEMA_APPROVAL_ENABLED`를 켠다. `SAKEZUKI_SCHEMA_APPROVERS`에 허용 사용자 또는 그룹을 지정한다.
+5. Pipeline Input Step과 Credentials Binding을 확인하고, 운영 실행기·DB 계정 분리·Nginx 유지보수 검증을 마친 후 승인된 설치에서만 `approved_schema_cutover` 및 `SAKEZUKI_SCHEMA_APPROVAL_ENABLED`를 켠다. `SAKEZUKI_SCHEMA_APPROVERS`에 허용 사용자 또는 그룹을 지정한다.
 6. 마이그레이션이 포함된 정확한 main 발행을 기다린다. 운영자는 Job이 보여주는 계획 및 내부 리허설 증적을 확인하고 유지보수 창을 승인한다. 별도 빈 restore의 백업 무결성·정합성·readiness를 확인한 다음 승인한다. 권한 또는 설정이 빠졌거나 리허설에 실패하면 정상 배포 gate는 계속 tree 차이를 차단한다.
 7. OCI에서는 journal을 먼저 저장하고 Nginx의 503 유지보수 표식을 영속화한다. 기존 Nginx worker를 배수하고 별도 writer를 차단한다. 기존 앱 정지, 최종 백업, DDL 적용·validate·대사 후 후보 슬롯 readiness를 확인한다. 새 라우팅 worker를 준비하고 유지보수를 해제한다. HTTPS/API/프런트와 릴리스 표식 확인 후 새 tree와 순번을 확정한다. 이전 릴리스는 비호환이므로 이전 슬롯 포인터를 비운다. 다음 동일 tree 배포가 정상 확정되어야 새 호환 롤백 대상을 갖는다.
 
@@ -55,8 +55,48 @@ DECIMAL과 정수는 정확한 문자 표현을 사용한다. FLOAT를 DOUBLE로
 - 배포 `config.json`의 `backend_trust_store`에 `{"path":"/etc/sakezuki/migration/mysql-trust.p12","sha256":"<검토한 SHA-256>"}`를 지정한다. 드라이버 `trust_store`와 동일한 root 소유 파일을 사용한다. 이 설정을 사용하는 슬롯은 `slot-tls.yaml`로 `/run/mysql-trust.p12`를 읽기 전용으로 마운트한다. JDBC URL은 이 경로, PKCS12 타입, `fallbackToSystemTrustStore=false`를 명시한다. 마운트 설정과 파일 해시는 승인 증적에 포함된다. 계획 및 승인 후 JDBC 점검과 DDL 직전 해시 재검증 사이에 파일을 갱신하면 새 계획이 필요하다. TLS 설정을 사용하지 않는 기존 일반 배포는 기본 슬롯 파일로 실행한다.
 - 점검 계정에 대상 스키마 SELECT, 백업 계정에 대상 SELECT·SHOW VIEW, migrator에 대상 스키마용 Flyway DDL/DML, 런타임에는 대상 DML만 부여한다. 상속 역할·전역 런타임 권한은 지원하지 않는다. 별도 fence 계정에는 전용 MySQL 인스턴스에서만 `CREATE USER`, `PROCESS`, `mysql.*`과 `performance_schema.*`·대상 스키마 SELECT를 부여한다. 이 계정은 계정 잠금 권한을 가지므로 Jenkins에 전달하지 않는다. DB는 앱 전용 인스턴스를 전제로 하며 관리자·다른 배치의 동시 접속을 차단한다. 각 계정에 TLS를 요구한다.
 - 승인된 기존 슬롯은 Compose 프로젝트 라벨로 찾는다. 별도 Worker·배치 컨테이너는 `writers`에 실제 이름을 등록하고 관련 DB 사용자 이름은 `extra_writers`에 등록한다. 창 시작 전에 운영자가 이들을 정지한다. 추가 writer 잠금은 자동 복구하지 않으므로 성공 후 별도 승인으로 재개한다.
-- `recovery.json`은 `database` UUID, 정수 `expires`(UTC epoch seconds), `independent_store`·`withdrawal_replay`·`rights_replay`(각 검토된 독립 복구 증적의 SHA-256)를 담는다. 탈퇴·권리 중단 재적용을 실제 운영 복구 검증에서 수행한 이후 증적을 작성한다. 드라이버는 실제 운영 복구 저장소로 데이터를 전송하지 않는다.
+- 전용 백업 경로는 A1-2 내부의 기존 `/var/lib/sakezuki-schema-backup`을 사용할 수 있다. 리허설과 최종 백업은 같은 호스트에서도 서로 다른 ID와 SHA-256으로 검증한다. 기존 `driver.json`에 `recovery_attestation`이 남아 있어도 무시한다. 외부 증적 파일, 증적 만료 시각, 독립 저장소 복원 증적은 계획과 적용의 필수 조건에서 제외한다.
 - 활성화 전에 보호된 호스트에서 `printf '{}' | sudo /etc/sakezuki/migration/driver inspect`를 운영 관리자 전용으로 실행해 대상과 이력을 점검한다. Jenkins sudoers에는 기존 release 명령만 남긴다. 운영 계획·적용을 읽기 권한자나 PR SCM 코드가 제어할 수 없도록 Job/Agent의 변경 권한과 Secret 파일 범위를 검증한다. HMAC은 신뢰된 Jenkins 승인 흐름이 생성한 값을 확인하며 Jenkins 사용자 신원을 독립적으로 증명하지 않는다.
+
+## 기존 A1-2와 Jenkins에서 OPS-NEXT-03 적용
+
+병합 후 관리용 Git 체크아웃에서 검토한 main SHA와 그 SHA의 발행을 확인한다. GitHub Actions의 main push 실행이 통과하고 ARM64 릴리스 아티팩트가 발행되어야 한다.
+
+```bash
+git fetch origin main
+merged_sha="$(git rev-parse origin/main)"
+gh run list --repo ki-sd/SakeZuki --workflow verify.yml --branch main --event push --commit "$merged_sha"
+```
+
+기존 승인형 전환 설치가 완료된 A1-2에서는 아래 명령으로 운영 드라이버 모듈만 교체한다. 명령은 기존 운영 관리자 권한으로 실행한다. `approved_main`에 앞에서 확인한 SHA를 넣고, `status`에서 전환이 진행 중이면 중단해 복구 절차를 먼저 따른다.
+
+```bash
+sudo /opt/sakezuki-release/release.py status
+```
+
+```bash
+set -eu
+approved_main='<검토한 병합 후 main SHA>'
+repo=/etc/sakezuki/migration/git
+target=/opt/sakezuki-release/migration_driver.py
+sudo git --git-dir="$repo" fetch --no-tags https://github.com/ki-sd/SakeZuki.git refs/heads/main
+test "$(sudo git --git-dir="$repo" rev-parse FETCH_HEAD)" = "$approved_main"
+stage="$(mktemp)"
+trap 'rm -f -- "$stage"' EXIT
+sudo git --git-dir="$repo" show "$approved_main:deploy/blue-green/migration_driver.py" > "$stage"
+python3 -B -c 'import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_text())' "$stage"
+sudo install -o root -g root -m 0644 "$stage" "$target.ops-next-03"
+sudo mv -Tf "$target.ops-next-03" "$target"
+sudo cmp "$stage" "$target"
+printf '{}\n' | sudo /etc/sakezuki/migration/driver inspect
+```
+
+`inspect`의 UUID, TLS와 Flyway V25를 대조한다. 기존 `driver.json`, 백업 경로, DB 계정, TLS 파일, Jenkins 서명 키와 SSH 정책을 재사용한다. 이전 드라이버로 만든 계획이 있으면 새 드라이버에서 다시 만든다.
+
+1. 승인된 운영 창에 `sudoedit /var/lib/sakezuki-release/config.json`을 실행해 `"approved_schema_cutover": true`로 설정한다.
+2. 기존 Jenkins main 배포 Job에서 `SAKEZUKI_DEPLOY_ENABLED=true`, `SAKEZUKI_SCHEMA_APPROVAL_ENABLED=true`, `SAKEZUKI_SCHEMA_APPROVERS=redringo3`을 확인하고 **Build Now**를 실행한다.
+3. **Approve the rehearsed schema release** 단계에서 운영자는 대상 SHA, 이미지 digest, 백업 해시, 격리 리허설 및 대사 성공을 확인한 뒤 **Approve schema cutover**를 선택한다. Jenkins가 유지보수, writer 차단, 최종 백업, DDL 적용, Flyway validate와 후보 전환을 순서대로 처리한다.
+4. 성공 후 `sudo /opt/sakezuki-release/release.py status`와 `printf '{}\n' | sudo /etc/sakezuki/migration/driver inspect`로 새 활성 슬롯·릴리스 및 Flyway V29를 확인한다. 전환이 중단되면 journal과 유지보수 상태를 보존하고 아래 실패 절차를 따른다.
 
 ## 실패와 복구
 
@@ -67,7 +107,7 @@ DECIMAL과 정수는 정확한 문자 표현을 사용한다. FLOAT를 DOUBLE로
 | `ddl-possibly-applied`, `staging`, `switching`, `traffic-ready` | 부분 적용 또는 적용 여부 불명으로 취급한다. 503, 접근 차단과 실제 DB 이력·객체·백업을 확인한다. 검증된 전진 복구를 우선한다. 복원은 별도 데이터 복구 승인, 독립 탈퇴/권리 중단 기록 재적용 및 재노출 검증을 거친다. |
 | 프로세스 강제 종료·HTTPS 확인 실패 | `state.json`에 계획 ID·승인자·단계·최종 백업 증적이 남는다. 일반 배포·recover·rollback 모두 거부된다. 후보 슬롯 개방 이후 중단됐다면 활성 route와 스키마를 함께 확인한다. journal과 유지보수 표식은 검증 및 승인 후에만 정리한다. `traffic-ready`에는 새 기준선이 이미 저장돼 있다. 드라이버 label이 붙은 고아 컨테이너가 남으면 DB 서버에서 실행 여부를 확인하고 완료 또는 종료를 확인한 뒤 해당 컨테이너만 정리한다. |
 
-`Flyway repair`, DB 역마이그레이션, 운영 백업 자동 덮어쓰기, 비호환 슬롯 자동 기동은 복구 절차에 포함하지 않는다. 이전부터 보존한 독립 탈퇴와 이미지 중단 기록의 watermark를 확인한다. 운영 공용 추천 캐시의 개인정보 감사는 별도 승인 조건이다. 동호스트 백업은 호스트 장애 복구를 보장하지 않는다. [백업·복구 런북](UGC_BACKUP_RECOVERY_RUNBOOK.md)
+`Flyway repair`, DB 역마이그레이션, 운영 백업 자동 덮어쓰기, 비호환 슬롯 자동 기동은 복구 절차에 포함하지 않는다. 실제 운영 데이터를 과거 백업에서 복원할 때는 서비스 전환 전에 신뢰할 수 있는 watermark를 기준으로 탈퇴·이미지 권리 중단 기록을 재적용하고 재노출 여부를 검증한다. 운영 공용 추천 캐시의 개인정보 감사도 별도 복구 승인에서 확인한다. 이 복구 정책은 일반 스키마 마이그레이션의 사전 차단 조건에서 제외한다. 동호스트 백업은 인스턴스나 스토리지 전체 유실에 대응할 수 없다. 독립 백업 저장소는 이 위험에 대비하는 선택적 개선 사항이다. [탈퇴 복구 계약](../development/AUTH-NEXT-10_WITHDRAWAL_CLEANUP.md) · [백업·복구 런북](UGC_BACKUP_RECOVERY_RUNBOOK.md)
 
 ## 격리 검증과 자원
 
@@ -81,5 +121,7 @@ python3 -B deploy/blue-green/test_v18_cutover.py --v25-backup-restore
 ```
 
 합성 리허설은 소스 MySQL과 빈 복원 MySQL을 별도 tmpfs에 생성한다. 각각 1 CPU와 800 MiB로 제한하고 V25 덤프의 SHA-256을 확인한다. 버전·체크섬과 회원·소셜·세션·크레딧 지급/예약·추천 스냅샷·기존 공용 캐시·카탈로그·제보·이미지 권리 연결을 대조한다. V29 런타임 부팅과 validate, CREATE TABLE 거부, 합성 부분 DDL 잔존과 실패 이력을 확인한다. 탈퇴·권리 중단 복구를 합성 데이터로 재적용한다. 운영 복원에서는 MySQL 격리 네트워크, 실제 provider 자격증명 없는 앱, 외부 통신 및 백그라운드 작업 차단, 두 DB와 덤프를 동시에 수용하는 디스크·메모리 여유를 별도로 입증한다. 전역 Docker prune은 사용하지 않는다.
+
+운영 드라이버 통합 테스트는 외부 증적 키와 파일이 없는 설정으로 진행한다. 누락된 파일을 가리키는 기존 설정에서도 승인 결합 해시가 동일한지 검사한다.
 
 Antigravity는 `test_migration_driver.py`와 `test_migration_driver_mysql.py`를 실행한다. 변경 HEAD와 Actions의 SHA 일치, 동일 tree 자동 경로, 위조·만료·DB 변경·재발행 승인 거부, 부분 DDL 이후 journal과 롤백 차단, Nginx 503 지속, 격리 복원 자료를 검증한다. 운영 실행기의 권한·격리·증적과 실제 Jenkins 승인 ACL은 별도 검증 항목이다. 이 항목이 충족될 때까지 운영 실행은 BLOCKED다.

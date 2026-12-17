@@ -15,7 +15,6 @@
   "network": "sakezuki_default",
   "writers": [],
   "extra_writers": [],
-  "recovery_attestation": "/etc/sakezuki/migration/recovery.json",
   "approval_key": "/etc/sakezuki/migration/approval-key",
   "credentials": "/etc/sakezuki/migration/accounts.json",
   "tls_ca": "/etc/sakezuki/migration/mysql-ca.pem",

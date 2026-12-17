@@ -126,6 +126,14 @@ class SchemaMigrationTests(unittest.TestCase):
         self.assertEqual(["probe-candidate", "rehearse"] * 6, self.steps)
         self.assertNotIn("schema_change", self.deployment.state)
 
+    def test_failed_rehearsal_never_creates_an_approval_plan(self):
+        self.error_phase = "rehearse"
+        with self.assertRaisesRegex(DeployError, "protected driver failure"):
+            self.host.prepare(self.release)
+        self.assertEqual(["probe-candidate", "rehearse"], self.steps)
+        self.assertFalse(self.host.plan_file.exists())
+        self.assertNotIn("schema_change", self.deployment.state)
+
     def test_candidate_tls_failure_after_approval_never_enters_maintenance(self):
         approval = self.approve(self.host.prepare(self.release))
         self.error_phase = "probe-candidate"
