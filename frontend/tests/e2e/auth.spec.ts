@@ -202,12 +202,16 @@ test("public legal drafts are available while signup policy is disabled", async 
     await page.goto("/login");
     await page.getByRole("link", { name: "이용약관" }).click();
     await expect(page.getByRole("heading", { name: "이용약관", exact: true })).toBeVisible();
+    await expect(page.getByText(/beta-terms-v1.*공개 베타 개시일/)).toBeVisible();
+    await expect(page.getByText(/365일/)).toBeVisible();
     await expect(page.getByText(/개인이 운영하는 공개 베타 서비스/)).toBeVisible();
     await expect(page.getByText(/14일 동안 한국 날짜 기준 하루 최대 3회/)).toBeVisible();
     await expect(page.getByRole("link", { name: "sakezuki.contact@gmail.com" })).toHaveAttribute("href", "mailto:sakezuki.contact@gmail.com");
     expect(await page.locator("body").evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(320);
     await page.getByRole("link", { name: "개인정보 처리방침", exact: true }).click();
     await expect(page.getByRole("heading", { name: "개인정보 처리방침", exact: true })).toBeVisible();
+    await expect(page.getByText(/beta-privacy-v1.*공개 베타 개시일/)).toBeVisible();
+    await expect(page.getByText(/365일/)).toBeVisible();
     await expect(page.getByText(/개인이 운영하는 SakeZuki/)).toBeVisible();
     await expect(page.getByText(/개인 기록 삭제만으로/)).toBeVisible();
     await expect(page.getByRole("link", { name: "sakezuki.contact@gmail.com" })).toHaveAttribute("href", "mailto:sakezuki.contact@gmail.com");

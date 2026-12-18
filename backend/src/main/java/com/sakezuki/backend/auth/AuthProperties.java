@@ -10,6 +10,8 @@ public class AuthProperties implements org.springframework.beans.factory.Initial
     private String frontendUrl = "http://localhost:3000";
     private boolean secureCookies = false;
     private boolean demoLoginEnabled;
+    @lombok.ToString.Exclude
+    private String operatorAccountHash = "";
     private String signupMode = "CLOSED";
 
     public boolean allowsDemo(Long expires) {
@@ -18,6 +20,8 @@ public class AuthProperties implements org.springframework.beans.factory.Initial
     private Duration refreshExpiration = Duration.ofDays(30);
     private Duration socialExpiration = Duration.ofMinutes(10);
     @Override public void afterPropertiesSet() {
+        if (!operatorAccountHash.isEmpty() && !operatorAccountHash.matches("[0-9a-f]{64}"))
+            throw new IllegalArgumentException("운영자 계정 설정 형식을 확인해 주세요.");
         var uri=java.net.URI.create(frontendUrl);
         if (uri.getHost()==null || uri.getUserInfo()!=null || uri.getQuery()!=null || uri.getFragment()!=null
                 || !("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))

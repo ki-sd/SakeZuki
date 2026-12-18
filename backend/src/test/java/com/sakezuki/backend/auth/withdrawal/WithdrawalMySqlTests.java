@@ -60,6 +60,7 @@ class WithdrawalMySqlTests {
     @Autowired WithdrawalWorker worker;
     @Autowired CreditTransactions credits;
     @Autowired InitialBenefit benefit;
+    @Autowired WithdrawalPolicy policy;
     @Autowired MemoryErase storage;
     @Autowired PlatformTransactionManager manager;
     @Autowired TurnstileProperties turnstile;
@@ -106,6 +107,11 @@ class WithdrawalMySqlTests {
                     AND e.facts->>'$.balance'='0'
                 """, member));
         long rejoined = member(subject);
+        long confirmed = db.queryForObject("SELECT confirmed_epoch FROM MEMBER_WITHDRAWAL WHERE member_no=?", Long.class, member);
+        var cutoff = java.time.Instant.ofEpochSecond(confirmed).plus(365, java.time.temporal.ChronoUnit.DAYS);
+        // 만료 행이 아직 파기되지 않아도 경계 시각부터는 제한에 사용하지 않는다.
+        assertFalse(checkClaim(rejoined, new InitialBenefit(db, policy, Clock.fixed(cutoff.minusSeconds(1), java.time.ZoneOffset.UTC))));
+        assertTrue(checkClaim(rejoined, new InitialBenefit(db, policy, Clock.fixed(cutoff, java.time.ZoneOffset.UTC))));
         var attempt = prepareOnboarding(rejoined);
         var summary = credits.completeOnboarding(rejoined, 5, attempt);
         assertTrue(summary.initialBenefitLimited());

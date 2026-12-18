@@ -69,6 +69,8 @@ public class SignupPolicy {
                 List.of(terms.getTermsVersion(), terms.getPrivacyVersion(), terms.getTermsUrl(), terms.getPrivacyUrl());
         var canonicalTerms = termsContract.stream().map(value -> value.length() + ":" + value)
                 .collect(java.util.stream.Collectors.joining());
+        // 운영자 지정이 다르면 기존 슬롯 정책 비교에서 전환을 차단한다.
+        if (!auth.getOperatorAccountHash().isEmpty()) canonicalTerms += "|operator=" + auth.getOperatorAccountHash();
         return "auth-next-02:" + effective + ":" + auth.isDemoLoginEnabled() + ":" +
                 UUID.nameUUIDFromBytes(canonicalTerms.getBytes(StandardCharsets.UTF_8));
     }
