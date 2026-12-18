@@ -43,6 +43,7 @@ public class AccountController {
         return privateResult(Map.ofEntries(
                 Map.entry("name", details.getName()),
                 Map.entry("demo", demo),
+                Map.entry("creditExempt", transactions.operatorAccount(member)),
                 Map.entry("recommendationEnabled", demo || summary.accountPresent() && !summary.grantPending()),
                 Map.entry("credits", summary),
                 Map.entry("verified", profile != null && profile.verifiedAtEpoch() != null && profile.adult()),

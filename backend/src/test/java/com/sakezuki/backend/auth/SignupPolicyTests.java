@@ -5,6 +5,21 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SignupPolicyTests {
+    @Test void operatorBindingChangesSlotContractWithoutOpeningSignup() {
+        var auth = new AuthProperties();
+        var policy = new SignupPolicy(auth, new IdentityProperties());
+        String original = policy.contract();
+        auth.setOperatorAccountHash("a".repeat(64));
+        auth.afterPropertiesSet();
+        assertNotEquals(original, policy.contract());
+        assertFalse(policy.contract().contains(auth.getOperatorAccountHash()));
+        assertFalse(policy.emailEnabled());
+        assertFalse(policy.socialEnabled("GOOGLE"));
+        assertFalse(auth.isDemoLoginEnabled());
+        auth.setOperatorAccountHash("invalid");
+        assertThrows(IllegalArgumentException.class, auth::afterPropertiesSet);
+    }
+
     @Test void onlyExplicitLegacyOpensEmailRegistrationWhenTermsAreReady() {
         var auth = new AuthProperties();
         var terms = new IdentityProperties();

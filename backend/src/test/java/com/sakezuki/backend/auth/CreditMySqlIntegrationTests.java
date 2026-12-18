@@ -388,6 +388,54 @@ class CreditMySqlIntegrationTests {
         assertEquals(1, mapper.entries(member, 0).size());
     }
 
+    @Test void operatorExemptionUsesAuthenticatedLifecycleAndKeepsGenerationBudget() throws Exception {
+        Long other = member();
+        verify(other, UUID.randomUUID().toString());
+        String food = "operator-" + UUID.randomUUID();
+        for (Long sake : db.queryForList("SELECT no FROM SAKE ORDER BY no LIMIT 3", Long.class))
+            db.update("INSERT INTO RECOMMEND_SAKE(food,sake_no,reason) VALUES(?,?,?)", food, sake, "fixture");
+        String body = "{\"food\":\"" + food + "\"}";
+        String binding = db.queryForObject("SELECT SHA2(lifecycle_id,256) FROM MEMBER WHERE no=?", String.class, member);
+        String previous = authPolicy.getOperatorAccountHash();
+        int limit = creditPolicy.getDailyGenerationLimit();
+        try {
+            authPolicy.setOperatorAccountHash(binding);
+            UUID attempt = eligibleOnboarding();
+            assertThrows(ResponseStatusException.class, () -> reserve(null));
+            transactions.completeOnboarding(member, 4, attempt);
+            assertTrue(json.readTree(http("/api/user/account", member, null, null).body()).get("creditExempt").asBoolean());
+            assertEquals(401, http("/api/recommend/sake", null, UUID.randomUUID().toString(), body).statusCode());
+            String key = UUID.randomUUID().toString();
+            assertEquals(200, http("/api/recommend/sake?creditExempt=true", other, key, body).statusCode());
+            assertEquals(9, mapper.balance(other));
+            for (int i = 0; i < 4; i++)
+                assertEquals(200, http("/api/recommend/sake", member, UUID.randomUUID().toString(), body).statusCode());
+            assertEquals(10, mapper.balance(member));
+            assertEquals(0, transactions.summary(member).freeUsedToday());
+            assertEquals(1, mapper.entries(member, 0).size());
+
+            creditPolicy.setDailyGenerationLimit(0);
+            String missing = "{\"food\":\"uncached-" + UUID.randomUUID() + "\"}";
+            assertEquals(429, http("/api/recommend/sake", member, key, missing).statusCode());
+            assertEquals("FAILED", mapper.byKey(member, key).status());
+            verifyNoInteractions(gemini);
+
+            // 설정 교체 직전의 무료 예약과 교체 직후의 유료 예약을 각각 원래 조건대로 복구한다.
+            var free = reserve(null);
+            authPolicy.setOperatorAccountHash("");
+            transactions.refund(member, free.id(), false);
+            var charged = reserve(FREE);
+            assertEquals(9, mapper.balance(member));
+            authPolicy.setOperatorAccountHash(binding);
+            transactions.refund(member, charged.id(), false);
+            assertEquals(10, mapper.balance(member));
+            assertEquals(0, transactions.summary(member).freeUsedToday());
+        } finally {
+            authPolicy.setOperatorAccountHash(previous);
+            creditPolicy.setDailyGenerationLimit(limit);
+        }
+    }
+
     @Test void demoRecommendationReplaysWithoutCreditsAndCannotBeReadByAnotherDemo() throws Exception {
         long other = member();
         db.update("UPDATE MEMBER SET demo_expires_at_epoch=? WHERE no IN (?,?)",

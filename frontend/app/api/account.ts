@@ -8,7 +8,7 @@ export type CreditSummary = {
     grantPending: boolean; hasExpiredGrant: boolean; recommendationCost: number; initialBenefitLimited?: boolean;
 };
 export type Account = {
-    name?: string; demo?: boolean; recommendationEnabled?: boolean; verified: boolean; balance: number; verificationAvailable: boolean;
+    name?: string; demo?: boolean; creditExempt?: boolean; recommendationEnabled?: boolean; verified: boolean; balance: number; verificationAvailable: boolean;
     termsVersion: string; privacyVersion: string; termsUrl: string; privacyUrl: string;
     historyDays: number; initialGrant: number; credits?: CreditSummary;
 };

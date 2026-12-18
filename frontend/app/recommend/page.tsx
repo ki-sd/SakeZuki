@@ -53,7 +53,7 @@ function RecommendContent() {
     const current = selected ?? initialSake;
     const selectedDetail = useQuery({ queryKey: ["sakeDetail", current?.no], queryFn: () => getSakeDetail(current!.no), enabled: mode === "FOOD" && !!current, retry: false, staleTime: 60000 });
     const searchQuery = useQuery({ queryKey: ["sakeSearch", search], queryFn: () => searchSake(search.trim()), enabled: mode === "FOOD" && search.trim().length >= 2 && !selected && !validNo, staleTime: 30000, retry: false });
-    const demo = account.data?.demo === true;
+    const free = account.data?.demo === true || account.data?.creditExempt === true;
     const allowed = auth.status === "authenticated" && !!(account.data?.recommendationEnabled ?? account.data?.verified);
     const currentDuplicate = duplicate?.owner === auth.member?.memberNo ? duplicate : null;
     const result = completed?.owner === auth.member?.memberNo ? completed?.result : null;
@@ -71,7 +71,7 @@ function RecommendContent() {
                 const result = await requestNewRecommendation(input, approval);
                 if (valid()) setCompleted({ owner, result });
             } else {
-                const decision = await prepareRecommendation(input, !demo && !!account.data?.credits);
+                const decision = await prepareRecommendation(input, !free && !!account.data?.credits);
                 if (valid()) {
                     if (decision.type === "duplicate") setDuplicate({ ...decision, owner });
                     else if (decision.type === "approval" && account.data?.credits)
@@ -108,7 +108,7 @@ function RecommendContent() {
         <aside className="ui-panel p-5 text-sm leading-7" aria-label="추천 이용 상태">
             {auth.status === "loading" || (auth.status === "authenticated" && account.isPending) ? <p role="status">이용 가능 여부를 확인하는 중…</p> :
                 account.isError && auth.status === "authenticated" ? <p role="alert">회원 정보를 확인하지 못했습니다. {errorMessage(account.error)}</p> :
-                demo && allowed ? <p className="font-semibold">무료 체험 계정</p> : account.data?.credits && (allowed || account.data.credits.grantPending) ? <CreditBalances credits={account.data.credits} /> : allowed ? <><p className="font-semibold">잔여 크레딧 {account.data?.balance}개</p>{account.data?.balance === 0 && <p>크레딧이 부족합니다. 이전 추천은 무료로 볼 수 있습니다.</p>}</> :
+                free && allowed ? <p className="font-semibold">{account.data?.demo ? "무료 체험 계정" : "크레딧 차감 없이 추천을 이용할 수 있습니다."}</p> : account.data?.credits && (allowed || account.data.credits.grantPending) ? <CreditBalances credits={account.data.credits} /> : allowed ? <><p className="font-semibold">잔여 크레딧 {account.data?.balance}개</p>{account.data?.balance === 0 && <p>크레딧이 부족합니다. 이전 추천은 무료로 볼 수 있습니다.</p>}</> :
                     auth.status === "anonymous" ? <p>추천을 받으려면 <Link href={loginHref} className="underline underline-offset-4">로그인</Link>해 주세요.</p> :
                     <p>이 계정은 아직 추천을 이용할 수 없습니다.</p>}
             <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2"><Link className="underline underline-offset-4" href="/examples">추천 예시</Link><Link className="underline underline-offset-4" href="/account">마이페이지</Link></div>
@@ -119,8 +119,8 @@ function RecommendContent() {
                     className={mode === value ? "ui-button" : "ui-button-secondary"}>{label}</button>)}
             </div>
             <form onSubmit={submit} className="space-y-5">
-                {mode === "SAKE" ? <label className="flex flex-col gap-2 text-sm font-medium">음식<input className="ui-input" value={food} maxLength={200} disabled={busy} placeholder="예: 삼겹살, 스키야키, 회"
-                    onChange={e => { clearResult(); setFood(e.target.value); }} required /></label> :
+                {mode === "SAKE" ? <label className="flex flex-col gap-2 text-sm font-medium">음식<input aria-label="음식" aria-describedby="food-notice" className="ui-input" value={food} maxLength={200} disabled={busy} placeholder="예: 삼겹살, 스키야키, 회"
+                    onChange={e => { clearResult(); setFood(e.target.value); }} required /><span id="food-notice" className="text-sm font-normal text-stone-600">음식 문구가 AI로 전송될 수 있습니다. 이름이나 연락처는 입력하지 마세요.</span></label> :
                     <div className="space-y-3"><label className="flex flex-col gap-2 text-sm font-medium">사케 이름<input className="ui-input" value={selected ? selected.nameKo || selected.nameJa : validNo ? initialSake?.nameKo || initialSake?.nameJa || "" : search}
                         onChange={e => { clearResult(); setSelected(null); setSearch(e.target.value); }} disabled={busy || validNo} placeholder="두 글자 이상 입력해 주세요" /></label>
                         {validNo && initial.isPending && <p role="status" className="text-sm">선택한 제품을 확인하고 있습니다…</p>}
@@ -134,7 +134,7 @@ function RecommendContent() {
                             {selectedDetail.data && <ProductFacts product={selectedDetail.data} />}</div></div>}
                     </div>}
                 <button ref={submitButton} className="ui-button" disabled={!allowed || busy || (mode === "SAKE" ? !food.trim() : !current)}>{busy ? "추천받는 중…" : "추천받기"}</button>
-                {allowed && !demo && <p className="text-sm text-stone-600">새 추천은 1크레딧이 필요합니다.</p>}
+                {allowed && !free && <p className="text-sm text-stone-600">새 추천은 1크레딧이 필요합니다.</p>}
             </form>
         </section>
         {busy && <p role="status" className="ui-state">추천을 불러오는 중…</p>}
@@ -144,13 +144,13 @@ function RecommendContent() {
             <p className="mt-3 text-sm leading-7 text-stone-600">추천일 {new Date(currentDuplicate.previous.completedAtEpoch * 1000).toLocaleString("ko-KR")} · 열람 만료 {new Date(currentDuplicate.previous.expiresAtEpoch * 1000).toLocaleString("ko-KR")}</p>
             <p className="mt-2 text-sm leading-7">새로 추천받아도 이전과 같은 결과가 나올 수 있습니다.</p>
             <div className="mt-5 flex flex-wrap gap-3"><Link className="ui-button" href={`/account/recommendations/${currentDuplicate.previous.id}`}>이전 결과 보기 (무료)</Link>
-                <button type="button" className="ui-button-secondary" disabled={busy || (!demo && !(account.data?.credits?.availableBalance ?? account.data?.balance))} onClick={event => {
+                <button type="button" className="ui-button-secondary" disabled={busy || (!free && !(account.data?.credits?.availableBalance ?? account.data?.balance))} onClick={event => {
                         confirmationTrigger.current = event.currentTarget;
-                        if (!demo && account.data?.credits) setConfirmation({ input: currentDuplicate.condition, credits: account.data.credits });
+                        if (!free && account.data?.credits) setConfirmation({ input: currentDuplicate.condition, credits: account.data.credits });
                         else void execute(currentDuplicate.condition, true);
-                    }}>{demo ? "새로 추천받기 (무료)" : "새로 추천받기 (1크레딧)"}</button>
+                    }}>{free ? "새로 추천받기 (무료)" : "새로 추천받기 (1크레딧)"}</button>
                 <button type="button" className="min-h-11 px-3 text-sm underline" onClick={() => setDuplicate(null)}>취소</button></div>
-            {!demo && !(account.data?.credits?.availableBalance ?? account.data?.balance) && <p className="mt-3 text-sm">크레딧이 부족합니다.</p>}
+            {!free && !(account.data?.credits?.availableBalance ?? account.data?.balance) && <p className="mt-3 text-sm">크레딧이 부족합니다.</p>}
         </section>}
         {confirmation && <CreditApprovalDialog credits={confirmation.credits} message={confirmation.message} restoreFocus={restoreFocus}
             close={() => setConfirmation(null)} confirm={approval => void execute(confirmation.input, true, approval)} />}

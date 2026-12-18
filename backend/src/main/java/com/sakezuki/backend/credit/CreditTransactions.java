@@ -42,6 +42,19 @@ public class CreditTransactions {
     private final InitialBenefit initialBenefit;
     private final com.sakezuki.backend.recommend.CandidateRecommendationPolicy candidatePolicy;
 
+    // 인증된 회원을 DB의 수명주기 키로 대조한다. 재가입하면 키가 달라진다.
+    boolean operatorAccount(Long member) {
+        String hash = auth.getOperatorAccountHash();
+        return !hash.isEmpty() && mapper.operatorAccount(member, hash);
+    }
+
+    // 설정 교체 후에도 예약 시점의 차감 여부로 정산한다. 유료 예약의 지급분 누락은 오류로 남긴다.
+    private boolean uncharged(CreditMapper.Request request) {
+        return request.creditGrantId() == null && request.creditServiceDate() == null
+                && request.debitCategory() == null && request.debitCost() == null
+                && !mapper.hasDebit(request.memberNo(), request.id());
+    }
+
     public record Reservation(CreditMapper.Request request, boolean owner, OnboardingService.Taste taste) {}
     public record Approval(String category, Integer cost) {
         public Approval {
@@ -97,7 +110,8 @@ public class CreditTransactions {
         var options = demo ? List.<CreditGrantMapper.Grant>of() : reconciled(member, balance);
         CreditGrantMapper.Grant selected = null;
         LocalDate usedOn = null;
-        if (!demo) {
+        boolean charge = !demo && !operatorAccount(member);
+        if (charge) {
             var usage = grants.usage(member, date);
             String category = approval == null ? LEGACY : approval.category();
             var summary = summarize(balance, options, usage, date, now, false, mapper.initialBenefitLimited(member));
@@ -117,14 +131,14 @@ public class CreditTransactions {
             }
             change(member, selected.id(), -COST);
         } else if (approval != null) {
-            throw error(HttpStatus.BAD_REQUEST, "체험 추천에는 차감 조건을 지정할 수 없습니다.");
+            throw error(HttpStatus.BAD_REQUEST, "무료 추천에는 차감 조건을 지정할 수 없습니다.");
         }
 
         var request = new CreditMapper.Request(UUID.randomUUID().toString(), member, key, hash, kind, input,
                 "RESERVED", null, now, null, null, selected == null ? null : selected.id(), usedOn,
                 approval == null ? null : approval.category(), approval == null ? null : approval.cost());
         mapper.reserve(request);
-        if (!demo) ledger(request, "RESERVE", -COST, balance - COST, now);
+        if (charge) ledger(request, "RESERVE", -COST, balance - COST, now);
         var taste = !demo && "SAKE".equals(kind) ? onboarding.recommendationTaste(member) : null;
         return new Reservation(request, true, taste);
     }
@@ -137,11 +151,12 @@ public class CreditTransactions {
         var request = mapper.lockRequest(member, id);
         if (request == null || !"RESERVED".equals(request.status()))
             throw error(HttpStatus.CONFLICT, "처리가 종료된 요청입니다. 기록을 확인해 주세요.");
-        if (!demo) attributed(request, reconciled(member, balance));
+        boolean charge = !demo && !uncharged(request);
+        if (charge) attributed(request, reconciled(member, balance));
         long now = clock.instant().getEpochSecond();
         requireChange(mapper.complete(id, "WITHDRAWN".equals(status) ? null : snapshot,
                 now, now + properties.getHistoryRetention().getSeconds()), "complete");
-        if (!demo) ledger(request, "COMMIT", 0, balance, now);
+        if (charge) ledger(request, "COMMIT", 0, balance, now);
         return snapshot;
     }
 
@@ -155,7 +170,7 @@ public class CreditTransactions {
         long now = clock.instant().getEpochSecond();
         if (timeout && request.createdAtEpoch() >= now - properties.getReservationTimeout().getSeconds()) return;
         requireChange(mapper.fail(id, timeout ? "TIMED_OUT" : "FAILED"), "refund");
-        if (demo) return;
+        if (demo || uncharged(request)) return;
 
         var grant = attributed(request, reconciled(member, balance));
         int cost = request.debitCost() == null ? COST : request.debitCost();

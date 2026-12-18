@@ -21,6 +21,15 @@ public interface CreditMapper {
 
     @Select("SELECT status FROM MEMBER WHERE no=#{member} FOR UPDATE")
     String lockMember(Long member);
+    @Select("""
+            SELECT EXISTS(SELECT 1 FROM MEMBER WHERE no=#{member} AND status='ACTIVE'
+                AND demo_expires_at_epoch IS NULL AND SHA2(lifecycle_id,256)=#{hash})
+            """)
+    boolean operatorAccount(@Param("member") Long member, @Param("hash") String hash);
+
+    @Select("SELECT EXISTS(SELECT 1 FROM CREDIT_LEDGER WHERE member_no=#{member} AND reference_id=#{id} AND kind='RESERVE')")
+    boolean hasDebit(@Param("member") Long member, @Param("id") String id);
+
     @Select("SELECT onboarding_signup FROM MEMBER WHERE no=#{member}")
     boolean onboardingSignup(Long member);
     @Select("""
