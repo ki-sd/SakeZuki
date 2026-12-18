@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class DashboardMySqlTests {
     @Autowired JdbcTemplate db;
     @Autowired DashboardMapper mapper;
+    @Autowired org.mybatis.spring.SqlSessionTemplate session;
     @Autowired AdminReviewAccess access;
 
     @Test
@@ -69,6 +70,8 @@ class DashboardMySqlTests {
         ledger(user,failed,"REFUND",1,9);
         ledger(user,"expired","EXPIRE",-2,7);
 
+        // JDBC로 추가한 픽스처는 같은 트랜잭션의 MyBatis 1차 캐시를 무효화하지 않는다.
+        session.clearCache();
         var report = service.read(admin);
         assertEquals(new DashboardService.Period(1,3,5), report.signups());
         assertEquals(new DashboardService.Period(1,3,4), report.requests());
@@ -82,6 +85,7 @@ class DashboardMySqlTests {
         var r = before.reviews();
         assertEquals(new DashboardMapper.Reviews(r.pending()+1,r.revision()+1,r.approved()+1,r.rejected()+1), report.reviews());
         assertEquals(report.catalog().total(), report.catalog().withImage()+report.catalog().withoutImage());
+        session.clearCache();
         assertEquals(report, service.read(admin));
         assertEquals(7L, db.queryForObject("SELECT balance FROM CREDIT_ACCOUNT WHERE member_no=?", Long.class,user));
     }
