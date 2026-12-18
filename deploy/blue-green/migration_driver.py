@@ -210,7 +210,10 @@ class Driver:
         self.containers.remove(container)
 
     def container(self, network, image, args, *, mounts=(), entrypoint=None, timeout=90, **streams):
+        # SQL 덤프와 조회 결과가 임시 DB 클라이언트의 Docker 로그에 복제되지 않도록 한다.
         hardened = ("--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt", "no-new-privileges", "--memory", "512m", "--cpus", "1")
+        if image == self.config["mysql_image"]:
+            hardened += ("--log-driver", "none")
         container = self.create(network, image, args, mounts=mounts, options=hardened, entrypoint=entrypoint)
         try:
             attach = "-ai" if streams.get("data") is not None or streams.get("stdin") is not None else "-a"
@@ -478,7 +481,8 @@ WHERE s.current_revision_no IS NOT NULL AND r.revision_no IS NULL;
 """)
         require(result.splitlines() == [b"0"] * 5, "Database domain invariant failed")
 
-    def backup(self, label, snapshot=None):
+    def backup(self, label, snapshot=None, *, directory=None):
+        directory = directory or self.storage
         self.db_identity("backup")
         existing = self.mysql("fence", """
 SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
@@ -493,7 +497,7 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
         require(shutil.disk_usage(self.storage).free >= max(512 * 1024**2, 3 * allocated),
                 "Insufficient protected backup workspace")
         name = f"{label}-{secrets.token_hex(12)}"
-        dump = self.storage / f"{name}.sql"
+        dump = directory / f"{name}.sql"
         try:
             with dump.open("xb") as output:
                 os.fchmod(output.fileno(), 0o600)
@@ -506,7 +510,7 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
                 require(b"-- Dump completed" in stream.read(), "Database backup is incomplete")
             meta = {"name": name, "database": self.db["uuid"], "sha256": sha_file(dump),
                     "bytes": size, "snapshot": snapshot, "captured": int(time.time())}
-            return dump, meta, self.write_bundle(self.storage / f"{name}.json", meta)
+            return dump, meta, self.write_bundle(directory / f"{name}.json", meta)
         except BaseException:
             dump.unlink(missing_ok=True)
             raise

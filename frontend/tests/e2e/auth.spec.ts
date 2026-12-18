@@ -214,6 +214,9 @@ test("public legal pages are available while signup policy is disabled", async (
     await expect(page.getByText(/365일/)).toBeVisible();
     await expect(page.getByText(/개인이 운영하는 SakeZuki/)).toBeVisible();
     await expect(page.getByText(/개인 기록 삭제만으로/)).toBeVisible();
+    await expect(page.getByText(/55일간.*유료 Gemini API.*제품 개선에 사용하지 않습니다/)).toBeVisible();
+    await expect(page.getByText(/서비스 로그의 보관 기준은 최대 30일/)).toBeVisible();
+    await expect(page.getByText(/정기 백업은 14일.*구조 변경을 위한 백업은 30일/)).toBeVisible();
     await expect(page.getByRole("link", { name: "sakezuki.contact@gmail.com" })).toHaveAttribute("href", "mailto:sakezuki.contact@gmail.com");
     expect(await page.locator("body").evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(320);
 });

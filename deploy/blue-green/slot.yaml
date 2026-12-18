@@ -1,5 +1,10 @@
 services:
   slot-backend:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     image: ${BACKEND_IMAGE:?}
     restart: unless-stopped
     env_file: ${SAKEZUKI_BACKEND_ENV:?}
@@ -21,6 +26,11 @@ services:
       shared:
         aliases: ["sakezuki-backend-${SAKEZUKI_SLOT:?}"]
   slot-frontend:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     image: ${FRONTEND_IMAGE:?}
     restart: unless-stopped
     mem_limit: 384m

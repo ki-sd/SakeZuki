@@ -112,6 +112,7 @@ jobs:
       - name: 승인 경계와 실제 격리 MySQL 전환
         run: |
           python3 -B deploy/blue-green/test_migration_driver.py
+          python3 -B deploy/blue-green/test_retention.py
           docker pull mysql:8.4.13
           docker pull flyway/flyway:12.4.0
           docker pull curlimages/curl:8.14.1
