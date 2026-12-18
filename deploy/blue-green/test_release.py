@@ -142,6 +142,19 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(1, self.d.state["active"]["generation"])
             self.assertEqual("green", self.d.stopped[-1])
 
+    def test_google_beta_requires_matching_terms_and_signup_mode(self):
+        beta = "auth-next-02:GOOGLE_BETA:false:00000000-0000-0000-0000-000000000000"
+        self.d.policies[2] = beta
+        with self.assertRaisesRegex(DeployError, "contracts differ"):
+            self.deploy(2)
+        self.d.policies[1] = beta
+        self.d.policies[3] = beta[:-1] + "1"
+        with self.assertRaisesRegex(DeployError, "contracts differ"):
+            self.deploy(3)
+        self.d.policies[4] = beta
+        self.deploy(4)
+        self.assertEqual(4, self.d.state["active"]["generation"])
+
     def test_mismatched_policy_preserves_routes_and_blocks_rollback(self):
         self.deploy(2)
         self.d.policies[1] = "auth-next-02:LEGACY:false:00000000-0000-0000-0000-000000000000"

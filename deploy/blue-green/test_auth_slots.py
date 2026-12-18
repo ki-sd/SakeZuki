@@ -576,14 +576,45 @@ def schema_checks(mysql, limited):
     print("PASS: missing schema, insufficient CREATE, partial recovery, repeat, index/type/FK drift and data preservation")
 
 
-def verification_checks(blue, green, mysql, secret, fixture):
+def google_beta_signup(slot, codes):
+    browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), Redirects())
+
+    def post(path, document):
+        csrf = json.loads(request(browser, slot, "/api/auth/csrf")[2])
+        return request(browser, slot, "/api/auth/" + path, headers={
+            csrf["headerName"]: csrf["token"], "Content-Type": "application/json",
+        }, data=json.dumps(document).encode())
+
+    policy = json.loads(request(browser, slot, "/api/auth/signup-policy")[2])
+    assert policy["socialEnabled"] and not policy["emailEnabled"] and not policy["naverSignupEnabled"]
+    assert not policy["initialCreditOnSignup"] and not policy["demoEnabled"]
+    assert post("signup", {})[0] == 403
+    _, headers, _ = request(browser, slot, "/oauth2/authorization/google")
+    params = urllib.parse.parse_qs(urllib.parse.urlsplit(headers["Location"]).query)
+    codes["beta"] = {"nonce": params["nonce"][0], "claims": {"sub": "beta-google", "email": "beta@example.test"}}
+    query = urllib.parse.urlencode({"state": params["state"][0], "code": "beta"})
+    assert request(browser, slot, "/login/oauth2/code/google?" + query)[1]["Location"].endswith("/signup/social")
+    status, _, body = post("social/signup", {"name": "Beta", "termsAccepted": True, "privacyAccepted": True,
+                                            "termsVersion": policy["termsVersion"], "privacyVersion": policy["privacyVersion"]})
+    assert status == 200
+    return json.loads(body)["accessToken"]
+
+
+def verification_checks(blue, green, mysql, secret, fixture, codes):
     base = "/api/user/onboarding"
     families = {}
 
     def sql(statement):
         return run(*mysql, input=statement, capture_output=True).strip()
 
+    beta_token = google_beta_signup(blue, codes)
+    beta_member = int(sql("SELECT no FROM MEMBER WHERE email='beta@example.test' AND onboarding_signup=TRUE"))
+    assert sql(f"SELECT balance FROM CREDIT_ACCOUNT WHERE member_no={beta_member}") == "0"
+    assert sql(f"SELECT COUNT(*) FROM CREDIT_LEDGER WHERE member_no={beta_member}") == "0"
+
     def authorize(member):
+        if member == beta_member:
+            return {"Authorization": "Bearer " + beta_token, "Content-Type": "application/json"}
         now = int(time.time())
         claims = {"sub": str(member), "iss": "sakezuki", "iat": now, "exp": now + 900, "roles": ["ROLE_USER"],
                   "refresh_family": families[member]}
@@ -609,6 +640,9 @@ def verification_checks(blue, green, mysql, secret, fixture):
             INSERT INTO MEMBER_VERIFICATION(member_no,terms_version,privacy_version,consented_at_epoch)
             VALUES ({member},'test-v1','test-v1',UNIX_TIMESTAMP());
             """)
+        tutorial(member)
+
+    def tutorial(member):
         call(blue, member, "/profile", {"version": 0, "displayName": "합성 검증"}, method="PUT")
         call(green, member, "/preferences", {"version": 1, "taste": "DRY", "purpose": "PAIRING",
                                               "personalization": False}, method="PUT")
@@ -628,8 +662,8 @@ def verification_checks(blue, green, mysql, secret, fixture):
     def complete(slot, member, attempt, expected=200):
         return call(slot, member, "/complete", {"version": 4, "attemptId": attempt}, expected=expected)[0]
 
-    member, other = 98101, 98102
-    prepare(member)
+    member, other = beta_member, 98102
+    tutorial(member)
     prepare(other)
     policy, _ = call(blue, member, "/verification/policy")
     assert policy == {"enabled": True, "grantEnabled": True, "siteKey": "isolated-site-key",
@@ -1041,14 +1075,15 @@ def main():
                                          temp / "backend-closed-naver.log", shared=True, fixture_classpath=fixture_classpath)
             cleanup.callback(stop, closed_naver)
             until_ready(slots[1], closed_naver)
-            # Both NAVER fixtures are CLOSED for symmetric eligibility checks.
+            # 두 슬롯 모두 NAVER 가입을 거부한다. Blue의 실제 Google 가입부터 지급까지 검증한다.
             stop(processes[0])
-            second_closed = start_backend(jar, slots[0], closed_turnstile,
-                                          temp / "backend-blue-closed-naver.log", shared=True, fixture_classpath=fixture_classpath)
-            cleanup.callback(stop, second_closed)
-            until_ready(slots[0], second_closed)
+            beta_env = {**closed_turnstile, "AUTH_SIGNUP_MODE": "GOOGLE_BETA", "DEMO_LOGIN_ENABLED": "false"}
+            beta = start_backend(jar, slots[0], beta_env, temp / "backend-beta.log",
+                                 shared=True, fixture_classpath=fixture_classpath)
+            cleanup.callback(stop, beta)
+            until_ready(slots[0], beta)
             naver_checks(*slots, issuer, naver_codes, naver_requests, mysql)
-            verification_checks(*slots, mysql, env["JWT_SECRET"], verification)
+            verification_checks(*slots, mysql, env["JWT_SECRET"], verification, codes)
             account_security_checks(*slots, mysql, issuer, codes, naver_codes)
         except Exception:
             for log in temp.glob("*.log"):

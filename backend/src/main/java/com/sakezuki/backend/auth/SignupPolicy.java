@@ -12,7 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Component
 public class SignupPolicy {
-    public enum Mode { CLOSED, LEGACY, SOCIAL_PREVIEW }
+    public enum Mode { CLOSED, LEGACY, GOOGLE_BETA, SOCIAL_PREVIEW }
 
     private final AuthProperties auth;
     private final IdentityProperties terms;
@@ -29,6 +29,8 @@ public class SignupPolicy {
         this.terms = terms;
         this.mode = switch (java.util.Objects.requireNonNullElse(auth.getSignupMode(), "")) {
             case "LEGACY" -> Mode.LEGACY;
+            // 운영 베타는 Google만 허용하고 격리용 NAVER 가입 경로와 분리한다.
+            case "GOOGLE_BETA" -> Mode.GOOGLE_BETA;
             case "SOCIAL_PREVIEW" -> isolatedPreview ? Mode.SOCIAL_PREVIEW : Mode.CLOSED;
             default -> Mode.CLOSED;
         };
@@ -43,7 +45,7 @@ public class SignupPolicy {
     }
 
     public boolean onboardingSignup() {
-        return mode == Mode.SOCIAL_PREVIEW;
+        return mode == Mode.GOOGLE_BETA || mode == Mode.SOCIAL_PREVIEW;
     }
 
     public void requireEmail() {
@@ -62,7 +64,7 @@ public class SignupPolicy {
     }
 
     public String contract() {
-        var effective = emailEnabled() ? Mode.LEGACY : socialEnabled("GOOGLE") ? Mode.SOCIAL_PREVIEW : Mode.CLOSED;
+        var effective = socialEnabled("GOOGLE") ? mode : Mode.CLOSED;
         List<String> termsContract = effective == Mode.CLOSED ? List.of() :
                 List.of(terms.getTermsVersion(), terms.getPrivacyVersion(), terms.getTermsUrl(), terms.getPrivacyUrl());
         var canonicalTerms = termsContract.stream().map(value -> value.length() + ":" + value)

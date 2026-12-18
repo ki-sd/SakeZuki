@@ -243,7 +243,7 @@ class Deployment:
         ready = json.loads(self.slot_probe(release, "backend", 8080, "/api/health/ready"))
         policy = ready.get("signupPolicy")
         require(ready.get("status") == "UP" and isinstance(policy, str)
-                and re.fullmatch(r"auth-next-02:(?:CLOSED|LEGACY):(?:true|false):[0-9a-f-]{36}", policy),
+                and re.fullmatch(r"auth-next-02:(?:(?:CLOSED|LEGACY):(?:true|false)|GOOGLE_BETA:false):[0-9a-f-]{36}", policy),
                 "Slot signup policy is incompatible")
         oauth = ready.get("oauthProviderContract")
         require(isinstance(oauth, str) and re.fullmatch(r"auth-next-03:(?:off|[0-9a-f-]{36})", oauth),

@@ -93,7 +93,7 @@ function OnboardingForm({ memberNo }: { memberNo: number }) {
     </div>;
     if (state.stage === "COMPLETE" && state.displayName && !editing) return <section className="ui-panel mt-5 space-y-4 p-4 sm:p-8">
         <h2 className="text-2xl font-semibold">온보딩 완료</h2>
-        <p role="status">최초 크레딧 지급을 마쳤습니다. 마이페이지에서 잔액을 확인할 수 있습니다.</p>
+        <p role="status">마이페이지에서 최초 혜택 적용 여부와 크레딧 잔액을 확인할 수 있습니다.</p>
         <div className="flex flex-wrap gap-3">
             <button className="ui-button-secondary" onClick={() => setEditing("PROFILE")}>프로필 수정</button>
             <button className="ui-button-secondary" onClick={() => setEditing("PREFERENCES")}>취향 수정</button>
@@ -190,7 +190,7 @@ function OnboardingForm({ memberNo }: { memberNo: number }) {
         </div>}
         {step === "VERIFICATION_PENDING" && <div className="space-y-4">
             <p className="break-keep">프로필, 취향과 추천 예시 체험을 저장했습니다.</p>
-            <p className="text-sm text-stone-600">현재 잔액은 0크레딧입니다. 최초 크레딧을 받은 뒤 실제 추천과 제보를 이용할 수 있습니다.</p>
+            <p className="text-sm text-stone-600">현재 잔액은 0크레딧입니다. Cloudflare Turnstile 보안 검증 후 온보딩을 완료하세요. 최초 무료 크레딧은 지급일부터 14일간 한국 시간 기준 하루 최대 3회 사용할 수 있습니다.</p>
             <VerificationStep key={state.version} memberNo={memberNo} version={state.version} />
             <button className="ui-button-secondary" onClick={() => chooseStep("PREFERENCES")}>취향 수정</button>
         </div>}

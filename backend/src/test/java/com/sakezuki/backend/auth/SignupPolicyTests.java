@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SignupPolicyTests {
-    @Test void onlyExplicitLegacyOpensProductionRegistrationWhenTermsAreReady() {
+    @Test void onlyExplicitLegacyOpensEmailRegistrationWhenTermsAreReady() {
         var auth = new AuthProperties();
         var terms = new IdentityProperties();
         terms.setTermsVersion("approved");
@@ -31,6 +31,16 @@ class SignupPolicyTests {
         assertFalse(preview.emailEnabled());
         assertFalse(preview.socialEnabled("naver"));
 
+        auth.setSignupMode("GOOGLE_BETA");
+        var beta = new SignupPolicy(auth, terms);
+        assertTrue(beta.onboardingSignup());
+        assertTrue(beta.socialEnabled("GOOGLE"));
+        assertFalse(beta.emailEnabled());
+        assertFalse(beta.socialEnabled("NAVER"));
+        assertTrue(beta.contract().startsWith("auth-next-02:GOOGLE_BETA:false:"));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, beta::requireEmail);
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> beta.requireSocial("NAVER"));
+
         auth.setSignupMode("LEGACY");
         var legacy = new SignupPolicy(auth, terms);
         assertTrue(legacy.emailEnabled());
@@ -41,6 +51,8 @@ class SignupPolicyTests {
         assertNotEquals(previous, legacy.contract());
         for (String invalidUrl : new String[] {"", "//invalid.example", "javascript:void(0)"}) {
             terms.setPrivacyUrl(invalidUrl);
+            assertFalse(beta.socialEnabled("GOOGLE"));
+            assertEquals(closed.contract(), beta.contract());
             assertFalse(legacy.emailEnabled());
             assertFalse(legacy.socialEnabled("GOOGLE"));
         }
