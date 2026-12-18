@@ -5,7 +5,7 @@ export const metadata: Metadata = { title: "이용약관 | SakeZuki" };
 export default function TermsPage() {
     return <>
         <h1 className="text-3xl font-semibold">이용약관</h1>
-        <p>공개 베타 약관 · 버전 beta-terms-v1<br />시행일은 SakeZuki 공개 베타 개시일입니다.</p>
+        <p>공개 베타 약관 · 버전 beta-terms-v1<br />시행일 <time dateTime="2026-12-18">2026년 12월 18일</time></p>
         <section><h2 className="text-lg font-semibold">서비스 범위</h2>
             <p>SakeZuki는 개인이 운영하는 공개 베타 서비스입니다. 사케 정보를 찾아보고 음식과 사케의 조합을 AI로 추천받을 수 있습니다. 주류를 판매하거나 배송하지 않으며 유료 결제와 크레딧 판매도 제공하지 않습니다.</p>
             <p>주류 정보는 해당 지역의 음주 가능 연령과 관련 법령을 지켜 이용해 주세요. AI 추천은 참고용이며 제품의 맛이나 품질을 보장하지 않습니다. 제품 설명과 사진이 실제 상품과 다를 수 있으니 라벨과 제조사 안내도 확인해 주세요.</p></section>
