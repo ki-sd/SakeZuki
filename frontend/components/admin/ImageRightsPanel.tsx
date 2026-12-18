@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import {useEffect,useRef,useState,type FormEvent} from "react";
 import {useQuery} from "@tanstack/react-query";
 import {readMaterialPolicy,readRightsTargets,stopImageRights,type RightsTarget,type StopReason} from "@/app/api/ugc-review";
@@ -16,11 +15,6 @@ export function useAdminImagePolicy(){
         try {return await readMaterialPolicy(signal,true);}
         catch(error){if (!signal.aborted) deny(error); throw error;}
     }});
-}
-
-export function ImageRightsLink(){
-    const policy=useAdminImagePolicy();
-    return policy.data?.enabled ? <Link className="ui-button-secondary" href="/admin/image-rights">이미지 공개 권리</Link> : null;
 }
 
 export default function ImageRightsPanel({initialSakeNo,pendingTarget,onStopped}:

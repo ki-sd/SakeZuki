@@ -104,7 +104,11 @@ test("admin authorization, immutable edits, member revision and text-only approv
         page.on("request", outgoing => { if (new URL(outgoing.url()).pathname === api + "/" + id) detailRequests++; });
         await page.goto(url);
         await expect(page.getByText("관리자 화면은 로그인이 필요합니다.")).toBeVisible();
+        const menu = page.getByRole("navigation", { name: "관리자 메뉴" });
+        await expect(menu).toHaveCount(0);
+        await expect(page.getByRole("link", { name: "관리자 페이지" })).toHaveCount(0);
         await login(page, "LOGIN", url);
+        await expect(menu).toHaveCount(0);
         await expect(page.getByRole("alert").filter({ hasText: "관리자 권한이 필요합니다." })).toBeVisible();
         expect(detailRequests).toBe(0);
 
@@ -118,6 +122,7 @@ test("admin authorization, immutable edits, member revision and text-only approv
         await page.screenshot({ path: info.outputPath("admin-queue.png"), fullPage: true });
         await page.getByRole("link", { name: "관리자 텍스트 승인", exact: true }).click();
         await expect(heading(page, "리비전 1 검토")).toBeVisible();
+        await expect(menu.locator('a[aria-current="page"]')).toHaveText("검수 관리");
         for (const width of [320, 390, 768, 1280, 1440]) await assertViewport(page, width);
 
         await button(page, "관리자 리비전 수정").click();
@@ -144,6 +149,7 @@ test("admin authorization, immutable edits, member revision and text-only approv
         await revised;
         await page.reload();
         await expect(heading(page, "리비전 3 검토")).toBeVisible();
+        await expect(menu.locator('a[aria-current="page"]')).toHaveText("검수 관리");
         await prepareApproval(page, false);
         await assertViewport(page, 320);
         await page.screenshot({ path: info.outputPath("admin-confirmation-mobile.png"), fullPage: true });

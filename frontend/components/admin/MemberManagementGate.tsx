@@ -5,13 +5,12 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { getMemberFeatures, memberFeaturesKey } from "@/app/api/memberFeatures";
 
-export function MemberManagementLink() {
-    const features = useQuery({ queryKey: memberFeaturesKey, queryFn: getMemberFeatures, retry: false });
-    return features.data?.adminMembers ? <Link className="ui-button-secondary" href="/admin/members">회원 관리</Link> : null;
+export function useMemberFeatures() {
+    return useQuery({ queryKey: memberFeaturesKey, queryFn: getMemberFeatures, retry: false });
 }
 
 export default function MemberManagementGate({ children }: { children: ReactNode }) {
-    const features = useQuery({ queryKey: memberFeaturesKey, queryFn: getMemberFeatures, retry: false });
+    const features = useMemberFeatures();
     if (features.isPending) return <p className="ui-state" role="status">회원 관리 기능을 확인하고 있습니다…</p>;
     if (features.isError) return <div className="ui-state" role="alert">
         <p>회원 관리 기능을 확인할 수 없습니다.</p>
