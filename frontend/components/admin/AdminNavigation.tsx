@@ -6,7 +6,7 @@ import { useAdminImagePolicy } from "./ImageRightsPanel";
 import { useMemberFeatures } from "./MemberManagementGate";
 
 const home = {
-    href: "/admin", label: "관리자 홈",
+    href: "/admin", label: "대시보드",
     icon: "M3 10 12 3l9 7v11h-7v-7h-4v7H3z",
 };
 
@@ -16,19 +16,16 @@ export function useAdminSections() {
     return [
         {
             href: "/admin/submissions", label: "검수 관리", title: "사케 제보 검수",
-            description: "제보 내용과 첨부 이미지를 확인하고 승인, 보완 요청 또는 반려를 진행합니다.",
             icon: "M8 5H5v16h14V5h-3M8 3h8v4H8zM8 14l3 3 5-6",
             enabled: true,
         },
         {
             href: "/admin/members", label: "회원 관리", title: "회원 관리",
-            description: "회원 상태와 로그인 수단을 확인하고 이용 정지와 세션을 관리합니다.",
             icon: "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 6 0 0 1 16 0",
             enabled: members.data?.adminMembers,
         },
         {
             href: "/admin/image-rights", label: "이미지 공개 권리", title: "이미지 공개 권리",
-            description: "상품별 공개 이미지를 확인하고 공개 중단이나 원천 이미지 권리 철회를 처리합니다.",
             icon: "M3 4h18v16H3zM3 17l5-5 4 4 4-5 5 6M16 8h.01",
             enabled: images.data?.enabled,
         },

@@ -4,14 +4,14 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 @Component
-class AdminReviewAccess {
+public class AdminReviewAccess {
     private final JdbcClient sql;
 
     AdminReviewAccess(JdbcClient sql) {
         this.sql = sql;
     }
 
-    void requireCurrent(long actor) {
+    public void requireCurrent(long actor) {
         var account = sql.sql("""
                 SELECT m.status, r.authority FROM MEMBER m
                 LEFT JOIN MEMBER_AUTHORITY r ON r.member_no=m.no AND r.authority='ROLE_ADMIN'

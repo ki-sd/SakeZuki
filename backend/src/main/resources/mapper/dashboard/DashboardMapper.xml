@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.sakezuki.backend.dashboard.DashboardMapper">
+    <select id="members" resultType="com.sakezuki.backend.dashboard.DashboardMapper$Members">
+        SELECT COUNT(*) total, COUNT(IF(m.status='ACTIVE',1,NULL)) active,
+               COUNT(IF(o.stage='COMPLETE',1,NULL)) onboarded
+        FROM MEMBER m LEFT JOIN MEMBER_ONBOARDING o ON o.member_no=m.no
+    </select>
+
+    <!-- 가입 DATETIME은 DB 세션의 CURRENT_TIMESTAMP로 기록된다. KST 자정부터 경과한 일수로 묶는다. -->
+    <select id="signups" resultType="com.sakezuki.backend.dashboard.DashboardMapper$Signups">
+        SELECT (UNIX_TIMESTAMP(created_at) - #{start}) DIV 86400 dayIndex, COUNT(*) amount
+        FROM MEMBER
+        WHERE created_at BETWEEN FROM_UNIXTIME(#{start}) AND FROM_UNIXTIME(#{now})
+        GROUP BY dayIndex
+    </select>
+
+    <select id="requests" resultType="com.sakezuki.backend.dashboard.DashboardMapper$Requests">
+        SELECT (created_at_epoch - #{start}) DIV 86400 dayIndex, COUNT(*) total,
+               COUNT(IF(status='COMPLETED',1,NULL)) completed,
+               COUNT(IF(status IN ('FAILED','TIMED_OUT'),1,NULL)) failed
+        FROM RECOMMEND_REQUEST
+        WHERE status IN ('RESERVED','COMPLETED','FAILED','TIMED_OUT')
+          AND created_at_epoch BETWEEN #{start} AND #{now}
+        GROUP BY dayIndex
+    </select>
+
+    <select id="catalog" resultType="com.sakezuki.backend.dashboard.DashboardMapper$Catalog">
+        SELECT total, (SELECT COUNT(*) FROM BREWERY) breweries, withImage, total - withImage withoutImage
+        FROM (
+            SELECT COUNT(*) total,
+                   COUNT(NULLIF(TRIM(<include refid="com.sakezuki.backend.image.CatalogImageMapper.catalogUrl"/>),'')) withImage
+            FROM SAKE s
+        ) totals
+    </select>
+
+    <!-- COMMIT의 delta는 0이므로 확정된 원장의 예약액만 사용량에 반영한다. -->
+    <select id="credits" resultType="com.sakezuki.backend.dashboard.DashboardMapper$Credits">
+        SELECT COALESCE(SUM(IF(l.kind='GRANT',l.delta,0)),0) issued,
+               COALESCE(SUM(IF(l.kind='COMMIT',-r.delta,0)),0) spent,
+               COALESCE(SUM(IF(l.kind IN ('EXPIRE','WITHDRAW_EXPIRE'),-l.delta,0)),0) expired,
+               (SELECT COALESCE(SUM(remaining),0) FROM CREDIT_GRANT
+                WHERE expires_at_epoch IS NULL OR expires_at_epoch > #{now}) valid
+        FROM CREDIT_LEDGER l
+        LEFT JOIN CREDIT_LEDGER r ON l.kind='COMMIT' AND r.kind='RESERVE'
+            AND r.member_no=l.member_no AND r.reference_id=l.reference_id
+    </select>
+
+    <select id="reviews" resultType="com.sakezuki.backend.dashboard.DashboardMapper$Reviews">
+        SELECT COUNT(IF(status='PENDING',1,NULL)) pending, COUNT(IF(status='NEEDS_REVISION',1,NULL)) revision,
+               COUNT(IF(status='APPROVED',1,NULL)) approved, COUNT(IF(status='REJECTED',1,NULL)) rejected
+        FROM CATALOG_SUBMISSION
+    </select>
+</mapper>

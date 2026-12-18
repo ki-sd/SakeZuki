@@ -22,7 +22,7 @@ export default function MemberDirectory() {
     function update(next: MemberFilter) { setFilter(next); setCursors([0]); }
 
     return <section className="ui-panel min-w-0 space-y-5 p-5 sm:p-8">
-        <Link href="/admin" className="inline-block text-sm underline underline-offset-4">관리자 홈</Link>
+        <Link href="/admin" className="inline-block text-sm underline underline-offset-4">대시보드</Link>
         <h1 className="text-2xl font-semibold">회원 관리</h1>
         <form className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,0.85fr)_auto]"
             onSubmit={event => {
