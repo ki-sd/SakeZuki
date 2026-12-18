@@ -15,6 +15,7 @@ import zipfile
 from migration import MIGRATIONS, encoded, pending_migrations, sql_files
 from migration_driver import Driver, DeployError, run
 from release import Deployment, replace
+import retention
 from test_v18_cutover import ROOT, SCHEMA, SEED, V25_SEED
 
 MYSQL = "mysql:8.4.13"
@@ -415,6 +416,23 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
         else:
             raise AssertionError("Protected candidate smoke did not succeed")
         check_authenticated_history(driver, candidate)
+
+        # 실제 V29에서 만든 정기 백업을 네트워크가 없는 다른 MySQL에 복원한다.
+        expect_failure(lambda: retention.execute(driver, "run"), "Transition or recovery")
+        replace(state / "state.json", encoded({"active": target}))
+        (state / "proxy" / "maintenance.flag").unlink()
+        retention.execute(driver, "run")
+        daily, = backup.glob("daily-*")
+        meta, paths = retention.bundle(daily, daily.name, uuid, int(time.time()))
+        driver.work = root
+        try:
+            _, query, _, _ = driver.restore_mysql(paths[0], meta)
+            assert len(driver.history(query)) == 29
+            assert query("SELECT balance FROM CREDIT_ACCOUNT WHERE member_no=99002").strip() == b"7"
+        finally:
+            for container in driver.containers.copy():
+                driver.remove_container(container)
+        print("PASS: V29 scheduled backup and offline MySQL restore", flush=True)
         print("PASS: writer and backup gates, migration, login, session refresh, unchanged credit and recommendation replay")
 
 

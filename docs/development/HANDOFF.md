@@ -4,7 +4,7 @@
 
 ## 이어서 할 일
 
-1. 운영자 보고 기준 #75 A1-2 Green 110·V29·UP, 가입 CLOSED, Jenkins 일시 정지. 후보 추천·탈퇴·정리·365일 제한 ON, 개인화·데모 OFF. [AUTH-NEXT-16 시행일과 HMAC 복구](AUTH-NEXT-16_BETA_RELEASE_FINALIZATION.md)에 따라 기존 JSON 키를 유지한다. 실제 개시일·처리 조건 확인과 CLOSED 배포 후 별도 승인으로 전환한다. Google 가입과 Turnstile 실검증은 미실행이다.
+1. 운영자 보고 기준 #76 A1-2 Blue 111·V29·UP, 가입 CLOSED, Jenkins 일반 배포 정상, 유료 Gemini·후보 추천·탈퇴 정리 ON, 개인화·데모 OFF. [OPS-NEXT-05 로그·백업 적용 순서](../operations/OPS-NEXT-05_LOG_BACKUP_RETENTION.md)로 실제 설치, 최초 백업·파기 미리보기, 타이머 및 로그 기간을 검증한다. [AUTH-NEXT-16](AUTH-NEXT-16_BETA_RELEASE_FINALIZATION.md)의 기존 HMAC JSON을 유지하고 개시일 변경 시 두 페이지와 표시 테스트를 함께 갱신한다. 운영 적용과 가입 전환은 별도 작업이다.
 2. OPS-03의 GHCR 발행·Artifact 수신, 운영 DB 격리 복원, V18 → V25 적용, 최초 Blue 슬롯 전환 및 Jenkins CD 활성화가 완료됐다. 실제 후속 자동 전환과 호환 슬롯 롤백은 남아 있다. [운영 현황](../operations/OCI_CICD_RUNTIME.md) · [최초 전환 런북](../operations/OCI_FIRST_CUTOVER.md)
 3. 10B는 PR #58로 병합됐다. 10C는 [탈퇴 정리와 최초 혜택](AUTH-NEXT-10_WITHDRAWAL_CLEANUP.md)을 구현한다. [10D 회원 탈퇴·관리자 UI](AUTH-NEXT-10_MEMBER_LIFECYCLE_UI.md) 이후 UGC-NEXT-01, RECOMMEND-NEXT-01, AUTH-NEXT-11 순서로 진행한다. 운영 활성화 전 보존·R2·복원 계약을 확인한다.
 4. [Cloud 설정](CLOUD_SETUP.md)에 따라 공유 도구를 재사용하고 전체 회귀 및 이미지 검증은 GitHub Actions에서 확인한다. UGC 운영 전환은 [격리 리허설](UGC-04B_OPERATIONAL_READINESS.md#최종-독립-qa와-병합)과 [복구 런북](../operations/UGC_BACKUP_RECOVERY_RUNBOOK.md)을 참조한다.

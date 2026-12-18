@@ -1,6 +1,17 @@
 services:
   nginx:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     depends_on: !reset {}
     volumes:
       - ${SAKEZUKI_PROXY_DIR:?}:/etc/nginx/blue-green:ro
       - ${SAKEZUKI_PROXY_TEMPLATE:?}:/etc/nginx/templates/default.conf.template:ro
+  mysql:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
