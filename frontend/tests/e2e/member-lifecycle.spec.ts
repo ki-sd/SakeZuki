@@ -165,7 +165,7 @@ test("admin filters, changes member state and handles the final administrator gu
         return route.fulfill({ json: { status: target.status, sessionsRevoked } });
     });
     await page.goto("/admin");
-    await page.getByRole("link", { name: "회원 관리" }).click();
+    await page.getByRole("navigation", { name: "관리자 메뉴" }).getByRole("link", { name: "회원 관리" }).click();
     await page.getByRole("button", { name: "다음 페이지" }).click();
     await expect(page.getByRole("link", { name: "회원 #24" })).toBeVisible();
     await page.getByLabel("회원 상태").selectOption("ACTIVE");

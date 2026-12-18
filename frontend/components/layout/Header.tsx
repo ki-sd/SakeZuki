@@ -20,7 +20,7 @@ export default function Header (){
     const {status, member, logoutUnconfirmed, sessionRevoked}=useAuth();
     const isAdmin = member?.roles.includes("ROLE_ADMIN");
     const accountActive = pathname === "/account" || pathname.startsWith("/account/");
-    const reviewActive = pathname === "/admin" || pathname.startsWith("/admin/");
+    const adminActive = pathname === "/admin" || pathname.startsWith("/admin/");
     return (
         <header className={"border-b border-stone-200 bg-white"}>
             <div className={"page-shell flex min-h-16 flex-wrap items-center justify-between gap-3 py-2"}>
@@ -32,10 +32,8 @@ export default function Header (){
                     <Link href="/" {...menuProps(catalogActive)}>사케 목록</Link>
                     <Link href="/recommend" {...menuProps(pathname.startsWith("/recommend"))}>페어링</Link>
                     {status === "loading" ? <span className="text-xs text-stone-500" role="status">확인 중…</span> : member ? <>
-                        {isAdmin ? <>
-                            <Link href="/account" {...menuProps(accountActive, "text-stone-600")}>관리자 페이지</Link>
-                            <Link href="/admin" {...menuProps(reviewActive, "text-stone-600")}>관리자 검수</Link>
-                        </> : <Link href="/account" className="text-stone-600 hover:text-stone-900">마이페이지</Link>}
+                        <Link href="/account" {...menuProps(accountActive, "text-stone-600")}>마이페이지</Link>
+                        {isAdmin && <Link href="/admin" {...menuProps(adminActive, "text-stone-600")}>관리자 페이지</Link>}
                         <button type="button" className="cursor-pointer text-stone-500" onClick={() => { void logout().catch(() => undefined); }}>로그아웃</button>
                     </> : <Link href={`/login?returnTo=${encodeURIComponent(pathname)}`} className="text-stone-600 hover:text-stone-900">로그인</Link>}
                 </nav>
