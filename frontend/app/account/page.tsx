@@ -81,11 +81,11 @@ export default function AccountPage() {
                         </div>
                         {!restricted && <><p className="font-medium">{account.data.verified ? "본인확인·성인확인 완료" : "본인확인·성인확인 미완료"}</p>
                         {!account.data.verified && (account.data.verificationAvailable ? <div className="mt-4 space-y-3">
-                            <p className="text-sm text-stone-600">본인확인은 선택 사항입니다. 가입 시 받은 최초 크레딧은 다시 지급되지 않습니다.</p>
+                            <p className="text-sm text-stone-600">본인확인은 선택 사항입니다. 이미 받은 최초 무료 크레딧은 다시 지급되지 않습니다.</p>
                             <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} />
                                 <span><a href={account.data.termsUrl} target="_blank" rel="noopener noreferrer" className="underline">이용약관</a> 및 <a href={account.data.privacyUrl} target="_blank" rel="noopener noreferrer" className="underline">개인정보 처리방침</a>에 동의합니다.</span></label>
                             <button className="ui-button" disabled={!consent || busy} onClick={verify}>본인확인 시작</button>
-                        </div> : !account.data.credits?.initialBenefitLimited && <p className="mt-2 text-sm text-stone-600">가입 크레딧은 본인확인 없이 쓸 수 있습니다.</p>)}</>}
+                        </div> : !account.data.credits?.initialBenefitLimited && <p className="mt-2 text-sm text-stone-600">지급받은 무료 크레딧은 본인확인 없이 쓸 수 있습니다.</p>)}</>}
                     </>)}
                 <div className="mt-6 flex flex-wrap gap-3">
                     {!restricted && <Link href="/account/submissions" className="ui-button-secondary">내 사케 제보</Link>}
