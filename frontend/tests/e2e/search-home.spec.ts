@@ -87,13 +87,24 @@ for (const role of ["LOGIN", "ADMIN"] as const) {
         await expect(page.getByRole("heading", { name: "사케 찾기", exact: true })).toBeVisible();
         const nav = page.getByRole("navigation", { name: "주 메뉴" });
         const admin = nav.getByRole("link", { name: "관리자 검수", exact: true });
+        const account = nav.getByRole("link", { name: "관리자 페이지", exact: true });
+        const current = nav.locator('a[aria-current="page"]');
+        await expect(current).toHaveText("사케 목록");
         if (role === "ADMIN") {
+            await account.click();
+            await expect(page).toHaveURL("/account");
+            await expect(current).toHaveText("관리자 페이지");
             await admin.click();
             await expect(page).toHaveURL(/\/admin(?:\/submissions)?$/);
+            await expect(current).toHaveText("관리자 검수");
+            await page.getByRole("link", { name: "사케 제보 검수", exact: true }).click();
+            await expect(page).toHaveURL("/admin/submissions");
+            await expect(current).toHaveText("관리자 검수");
             await page.getByRole("link", { name: "SakeZuki", exact: true }).click();
             await expect(page).toHaveURL("/");
         } else {
             await expect(admin).toHaveCount(0);
+            await expect(account).toHaveCount(0);
             await nav.getByRole("link", { name: "마이페이지", exact: true }).click();
             await expect(page).toHaveURL("/account");
             await nav.getByRole("link", { name: "사케 목록", exact: true }).click();
@@ -101,7 +112,9 @@ for (const role of ["LOGIN", "ADMIN"] as const) {
         }
         await page.getByRole("link", { name: "사케 제보하기", exact: true }).click();
         await expect(page).toHaveURL("/account/submissions/new");
+        if (role === "ADMIN") await expect(current).toHaveText("관리자 페이지");
         await nav.getByRole("link", { name: "페어링", exact: true }).click();
         await expect(page).toHaveURL("/recommend");
+        await expect(current).toHaveText("페어링");
     });
 }
