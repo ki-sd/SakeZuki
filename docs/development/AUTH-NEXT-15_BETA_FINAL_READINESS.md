@@ -2,6 +2,8 @@
 
 PR #74 병합 main `a322a24490d0514ff0cd8235a01c5e0ff818a5ad`, [선행 CI 성공](https://github.com/ki-sd/SakeZuki/actions/runs/50275599612). 운영자 확인 기준은 A1-2 Blue 109, 이전 Green 108, V29, tree `ee169eaffcbd4ae7aa95cabf3c51ec303b5a2d15`, HTTPS 정상, CLOSED, 데모 OFF다. 새 OAuth 프로젝트 게시 및 Turnstile 키 발급은 운영자 확인, 신규 키·문서 버전은 서버 미적용이다. 운영 DB·회원·비밀값·실효 설정을 조회하지 않았다.
 
+> **#75 이후 현행 절차** — [AUTH-NEXT-16](AUTH-NEXT-16_BETA_RELEASE_FINALIZATION.md)을 먼저 확인한다. Green 110에 이미 적용된 자격증명·키·기능은 다시 설정하지 않는다. 아래 최초 구성 절차는 미구성 환경에만 해당한다.
+
 ## 테스트 계정의 경계
 
 - AuthController의 POST /api/auth/demo는 AuthServiceImpl.demoLogin에서 플래그가 꺼지면 404다. 켜면 요청마다 demo_expires_at_epoch가 24시간 뒤인 임시 회원과 DEMO 세션을 발급한다. 별도 고정 계정 로그인 수단이 없고 allowsDemo가 만료·비활성도 검사한다. CreditTransactions.reserve에서만 이 회원이 기존 차감 예외다. 과거 사용한 운영 계정의 종류는 미확인이다. 임시 계정이나 세션을 영구 계정으로 전환하지 않는다.
@@ -20,7 +22,7 @@ V27의 고유 lifecycle_id는 탈퇴 후 재가입하면 바뀐다. 구성값은
 
 ## 확정 설정과 필요한 확인
 
-[13의 Google 설정과 전환 함수](AUTH-NEXT-13_GOOGLE_BETA.md), [14의 개인정보 검토](AUTH-NEXT-14_BETA_LEGAL_READINESS.md)를 계승한다. 문서 버전과 365일 정책은 이제 확정이다. 두 정적 페이지의 시행일은 공개 베타 개시일이다. 실제 날짜 확정 시 두 페이지에 동일 날짜를 표기해 CLOSED로 배포하고 공지·원본과 대조한다. 날짜 전용 환경변수는 없다. 가입 동의와 온보딩 완료가 버전을 재검사하므로 내용 변경 시 진행 중 회원과 재동의도 검토한다.
+[13의 Google 설정과 전환 함수](AUTH-NEXT-13_GOOGLE_BETA.md), [14의 개인정보 검토](AUTH-NEXT-14_BETA_LEGAL_READINESS.md)를 계승한다. 문서 버전과 365일 정책은 이제 확정이다. 두 정적 페이지는 2026년 12월 18일을 시행일로 표시한다. 개시일 변경 시 가입 전에 두 페이지와 표시 테스트를 함께 수정해 CLOSED로 배포하고 공지·원본과 대조한다. 날짜 전용 환경변수는 없다. 가입 동의와 온보딩 완료가 버전을 재검사하므로 내용 변경 시 진행 중 회원과 재동의도 검토한다.
 
 ```dotenv
 AUTH_SIGNUP_MODE=GOOGLE_BETA
@@ -48,7 +50,7 @@ MEMBER_INITIAL_BENEFIT_DAYS=365
 ```
 
 - application.yaml의 세 회원 플래그와 세 Turnstile 플래그는 boolean 기본 false다. 혜택 기간은 양의 정수 기본 365다. 지급량·유효기간·일일 한도는 위 기본값이다. 데모 OFF 및 Turnstile 지급 검증이 필요하다. Google 전용 탈퇴에는 AccountSecurity.beginWithdrawal이 요구하는 재인증 플래그(기본 false)도 켠다. 로그인 URI 외에 https://sakezuki.duckdns.org/api/auth/account-security/oauth/callback/google 등록과 서명된 auth_time 반환을 확인한다. 단순 계정 선택은 증명이 아니다. 일반 계정 연결·해제 및 관리자 플래그는 변경하지 않는다.
-- InitialBenefit은 JWT·본인확인과 분리한 HMAC-SHA256 전용 키를 쓴다. 사용 중인 전용 키가 있다면 해당 버전과 값을 그대로 유지한다. MEMBER_INITIAL_BENEFIT_CURRENT_KEY에 소문자 영숫자 버전(1~24자), member-cleanup.keys.<버전>에 32바이트 이상 난수의 Base64를 설정한다. 예를 들어 beta1이면 MEMBER_CLEANUP_KEYS_BETA1이다. 신규 키가 없을 때만 아래 최초 등록 예시를 사용한다. 등록된 옛 키가 유실됐다면 생성으로 대체하지 말고 보호본에서 복구한다. 현재·이전 키를 함께 배포하고 마지막 활성·미만료 근거가 없어질 때까지 이전 키를 유지한다. 같은 버전을 다른 값으로 덮어쓰지 않는다. readiness가 검증값과 필요 버전을 확인한다.
+- InitialBenefit은 JWT·본인확인과 분리한 HMAC-SHA256 전용 키를 쓴다. 사용 중인 전용 키가 있다면 해당 버전과 값을 그대로 유지한다. MEMBER_INITIAL_BENEFIT_CURRENT_KEY에 소문자 영숫자 버전(1~24자), member-cleanup.keys.<버전>에 32바이트 이상 난수의 Base64를 설정한다. 직접 바인딩은 MEMBERCLEANUP_KEYS_BETA1이다. MEMBER_CLEANUP_KEYS_BETA1만으로는 실패한다. 현재 운영에서는 기존 SPRING_APPLICATION_JSON의 member-cleanup.keys.beta1과 이전 키를 유지한다. 신규 키가 없을 때만 아래 최초 등록 예시를 사용한다. 등록된 옛 키가 유실됐다면 생성으로 대체하지 말고 보호본에서 복구한다. 현재·이전 키를 함께 배포하고 마지막 활성·미만료 근거가 없어질 때까지 이전 키를 유지한다. 같은 버전을 다른 값으로 덮어쓰지 않는다. readiness가 검증값과 필요 버전을 확인한다.
 - 최초 지급 회원의 Google·NAVER 연결 이력을 제공자별로 보호한다. 해제만으로 근거가 사라지지 않는다. 기존 지급 원장과 현재 연결은 활용하지만 과거에 수집하지 않은 연결은 복구하지 못한다. 탈퇴 확정부터 365×86400초가 되면 그 회원의 근거는 판정에서 제외하고 주기적으로 파기한다. 다른 활성·미만료 근거는 유지한다. 제한 회원도 온보딩을 마친다. 다른 소셜 계정의 동일인 여부는 판정하지 않는다.
 
 ## 운영자 실행 순서
@@ -80,10 +82,10 @@ from pathlib import Path
 p = Path(sys.argv[1])
 if p.is_symlink() or p.stat().st_uid != 0 or p.stat().st_mode & 0o077:
     raise SystemExit("보호 파일 소유권과 권한 확인 필요")
-if any(k in p.read_text() for k in ("MEMBER_INITIAL_BENEFIT_CURRENT_KEY=", "MEMBER_CLEANUP_KEYS_")):
+if any(k in p.read_text() for k in ("MEMBER_INITIAL_BENEFIT_CURRENT_KEY=", "MEMBER_CLEANUP_KEYS_", "MEMBERCLEANUP_KEYS_", "SPRING_APPLICATION_JSON=")):
     raise SystemExit("기존 키 설정 확인 필요")
 with p.open("a") as f:
-    f.write("\nMEMBER_INITIAL_BENEFIT_CURRENT_KEY=beta1\nMEMBER_CLEANUP_KEYS_BETA1=" +
+    f.write("\nMEMBER_INITIAL_BENEFIT_CURRENT_KEY=beta1\nMEMBERCLEANUP_KEYS_BETA1=" +
             base64.b64encode(secrets.token_bytes(32)).decode() + "\n")
     f.flush()
     os.fsync(f.fileno())
@@ -128,7 +130,7 @@ Worker는 기본 5초 간격, SKIP LOCKED·120초 lease·소유자와 세대 검
 
 ## 추천과 외부 처리
 
-[14의 공급자별 공식 링크](AUTH-NEXT-14_BETA_LEGAL_READINESS.md)와 [기존 2026-12-13 Gemini 조사](../qa/RECOMMEND-QUALITY-01A_PREPARATION.md)를 참고한다. 2026-12-18 Cloud의 공식 문서 재확인 시도는 HTTP 403으로 최신 내용 미검증이다. Google OAuth는 로그인·식별자·확인된 이메일과 이름, Turnstile은 브라우저 신호·검증 토큰, R2는 이미지와 객체 키, OCI는 앱·DB·운영 기록을 처리한다. 계약별 국가·위탁·국외 이전·보존·공급자 개선 활용, 미성년 접근과 주류 정보 관련 조건, 운영자 표시 및 권리 행사 절차는 공개 전 확인한다. 법적 적합성은 미확정이다.
+[14의 공급자별 공식 링크](AUTH-NEXT-14_BETA_LEGAL_READINESS.md)와 [기존 2026-12-13 Gemini 조사](../qa/RECOMMEND-QUALITY-01A_PREPARATION.md)를 참고한다. 당시 직접 접속은 제한됐으며 후속 16 문서에 공식 자료 확인 결과를 기록했다. Google OAuth는 로그인·식별자·확인된 이메일과 이름, Turnstile은 브라우저 신호·검증 토큰, R2는 이미지와 객체 키, OCI는 앱·DB·운영 기록을 처리한다. 계약별 국가·위탁·국외 이전·보존·공급자 개선 활용, 미성년 접근과 주류 정보 관련 조건, 운영자 표시 및 권리 행사 절차는 공개 전 확인한다. 법적 적합성은 미확정이다.
 
 RECOMMEND_CANDIDATES_ENABLED와 RECOMMEND_PERSONALIZATION_ENABLED는 기본 false다. 실제 운영값은 미확인이다. 기존 음식 자유 입력은 Gemini와 공용 캐시에 남을 수 있어 입력란에 개인정보 경고를 추가했다. 경고만으로 차단되지 않는다. 신규 방식은 정제 음식과 후보 번호·분류·수치를 전송한다. 사케→음식은 선택 상품 정보를 사용한다. 실제 활성 경로·입력 통제와 기존 캐시 대응을 검토하기 전 공개 추천을 승인된 상태로 간주하지 않는다.
 

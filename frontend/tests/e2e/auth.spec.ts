@@ -187,7 +187,7 @@ test("account and header support an authenticated member without email", async (
     await expect(page.getByRole("region", { name: "회원 정보" }).getByText(email)).toBeVisible();
 });
 
-test("public legal drafts are available while signup policy is disabled", async ({ page }) => {
+test("public legal pages are available while signup policy is disabled", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 720 });
     await page.route("**/api/auth/social/signup-info", route => route.fulfill({
         json: { provider: "GOOGLE", email: "form@example.invalid", name: "Google 이름" },
@@ -202,7 +202,7 @@ test("public legal drafts are available while signup policy is disabled", async 
     await page.goto("/login");
     await page.getByRole("link", { name: "이용약관" }).click();
     await expect(page.getByRole("heading", { name: "이용약관", exact: true })).toBeVisible();
-    await expect(page.getByText(/beta-terms-v1.*공개 베타 개시일/)).toBeVisible();
+    await expect(page.getByText(/beta-terms-v1.*시행일 2026년 12월 18일/)).toBeVisible();
     await expect(page.getByText(/365일/)).toBeVisible();
     await expect(page.getByText(/개인이 운영하는 공개 베타 서비스/)).toBeVisible();
     await expect(page.getByText(/14일 동안 한국 날짜 기준 하루 최대 3회/)).toBeVisible();
@@ -210,7 +210,7 @@ test("public legal drafts are available while signup policy is disabled", async 
     expect(await page.locator("body").evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(320);
     await page.getByRole("link", { name: "개인정보 처리방침", exact: true }).click();
     await expect(page.getByRole("heading", { name: "개인정보 처리방침", exact: true })).toBeVisible();
-    await expect(page.getByText(/beta-privacy-v1.*공개 베타 개시일/)).toBeVisible();
+    await expect(page.getByText(/beta-privacy-v1.*시행일 2026년 12월 18일/)).toBeVisible();
     await expect(page.getByText(/365일/)).toBeVisible();
     await expect(page.getByText(/개인이 운영하는 SakeZuki/)).toBeVisible();
     await expect(page.getByText(/개인 기록 삭제만으로/)).toBeVisible();
