@@ -311,7 +311,7 @@ test("catalog filters survive detail, conflict and reviewed patch", async ({ pag
     for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         await main.getByRole("link", { name: "정보 수정" }).click();
-        const acidity = main.getByRole("textbox", { name: "산도", exact: true });
+        const acidity = main.getByRole("textbox", { name: /^산도/ });
         await expect(acidity).toHaveValue("1.3");
         await expect(main.locator('nav a[aria-current="page"]')).toHaveText("사케 관리");
         await acidity.fill("1.2345");
