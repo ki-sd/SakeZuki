@@ -1,0 +1,57 @@
+---
+title: "SZ-01 · SakeZuki system architecture"
+---
+flowchart LR
+    accTitle: SakeZuki system architecture
+    accDescr: Browser requests enter through Nginx. Nginx selects the active frontend and backend slot. The backend uses shared MySQL and calls external services when configured. The release pipeline publishes images and deploys through Jenkins.
+
+    Browser["Browser<br/>Public, member and admin UI"]
+
+    subgraph OCI["OCI · Application host"]
+        Edge["Nginx<br/>TLS and active upstreams"]
+        subgraph Slot["Selected Blue / Green slot"]
+            Web["Next.js<br/>Frontend"]
+            API["Spring Boot<br/>REST API and workers"]
+        end
+        DB[("MySQL 8.4<br/>Shared data and sessions")]
+    end
+
+    OAuth["Google / NAVER<br/>OAuth providers"]
+    Challenge["Cloudflare Turnstile"]
+    Model["Google Gemini"]
+    Storage["Cloudflare R2"]
+
+    subgraph Delivery["Release pipeline"]
+        Actions["GitHub Actions<br/>Verify and build ARM64"]
+        Registry["GHCR<br/>Release images"]
+        Jenkins["Jenkins CD"]
+        Deploy["OCI release driver"]
+    end
+
+    Browser -->|"HTTPS · pages and API"| Edge
+    Edge -->|"Pages and assets"| Web
+    Edge -->|"API and OAuth routes"| API
+    API -->|"JDBC · catalog and sessions"| DB
+
+    Browser -.->|"OAuth redirect"| OAuth
+    Browser -.->|"Challenge widget"| Challenge
+    API -.->|"Token and identity requests"| OAuth
+    API -.->|"Siteverify"| Challenge
+    API -.->|"Recommendation generation"| Model
+    API -.->|"S3 API · image objects"| Storage
+
+    Actions -->|"Publish images"| Registry
+    Jenkins -->|"Read verified release artifact"| Actions
+    Jenkins -->|"Restricted SSH"| Deploy
+    Deploy -->|"Pull release digests"| Registry
+    Deploy -->|"Switch active upstreams"| Edge
+
+    classDef client fill:#e7f3ff,stroke:#3d6e9c,color:#122b43
+    classDef runtime fill:#eaf6f3,stroke:#3d7f73,color:#163a37
+    classDef vendor fill:#fff5e5,stroke:#a7762e,color:#4a3419
+    classDef delivery fill:#f0eef9,stroke:#73639b,color:#342755
+    Legend["Dashed arrows · integrations<br/>conditional on configuration"]
+    class Browser,Legend client
+    class Edge,Web,API,DB runtime
+    class OAuth,Challenge,Model,Storage vendor
+    class Actions,Registry,Jenkins,Deploy delivery
