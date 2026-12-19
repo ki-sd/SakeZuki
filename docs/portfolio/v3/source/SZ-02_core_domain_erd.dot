@@ -1,0 +1,99 @@
+digraph core_domain {
+    graph [
+        rankdir=TB, bgcolor="#ffffff", pad=0.26, nodesep=0.50, ranksep=0.66,
+        labelloc=t, fontname="DejaVu Sans", fontsize=24, fontcolor="#142a43",
+        label="SZ-02 · Core domain ERD\nCatalog, recommendation profile and source identities"
+    ]
+    node [shape=plain, fontname="DejaVu Sans", fontsize=13, fontcolor="#142a43"]
+    edge [
+        dir=none, color="#526881", fontcolor="#284665", fontname="DejaVu Sans",
+        fontsize=11, labelfontname="DejaVu Sans", labelfontsize=13,
+        labelfontcolor="#284665", labeldistance=2.1, labelangle=42, penwidth=1.25
+    ]
+
+    BREWERY [label=<
+        <TABLE BORDER="1" COLOR="#557295" CELLBORDER="0" CELLSPACING="0" CELLPADDING="7" BGCOLOR="#f7faff">
+            <TR><TD BGCOLOR="#dceafa"><B>BREWERY</B></TD></TR>
+            <TR><TD ALIGN="LEFT">PK no</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ source_id [nullable]</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ approval_name_key [nullable]</TD></TR>
+        </TABLE>
+    >]
+    BRAND [label=<
+        <TABLE BORDER="1" COLOR="#557295" CELLBORDER="0" CELLSPACING="0" CELLPADDING="7" BGCOLOR="#f7faff">
+            <TR><TD BGCOLOR="#dceafa"><B>BRAND</B></TD></TR>
+            <TR><TD ALIGN="LEFT">PK no</TD></TR>
+            <TR><TD ALIGN="LEFT">FK brewery_no [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ source_id [nullable]</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ (brewery_no, approval_name_key*)</TD></TR>
+        </TABLE>
+    >]
+    SAKE [label=<
+        <TABLE BORDER="1" COLOR="#557295" CELLBORDER="0" CELLSPACING="0" CELLPADDING="7" BGCOLOR="#f7faff">
+            <TR><TD BGCOLOR="#dceafa"><B>SAKE</B></TD></TR>
+            <TR><TD ALIGN="LEFT">PK no</TD></TR>
+            <TR><TD ALIGN="LEFT">FK brewery_no [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">FK brand_no [nullable]</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ source_id [nullable]</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ (brewery_no, approval_name_key*)</TD></TR>
+        </TABLE>
+    >]
+    SAKE_RECOMMEND_PROFILE [label=<
+        <TABLE BORDER="1" COLOR="#3d7f73" CELLBORDER="0" CELLSPACING="0" CELLPADDING="7" BGCOLOR="#f7fcfa">
+            <TR><TD BGCOLOR="#dcefe9"><B>SAKE_RECOMMEND_PROFILE</B></TD></TR>
+            <TR><TD ALIGN="LEFT">PK / FK sake_no [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">sake_meter_min / max</TD></TR>
+            <TR><TD ALIGN="LEFT">acidity_min / max</TD></TR>
+            <TR><TD ALIGN="LEFT">polishing_ratio_min / max</TD></TR>
+        </TABLE>
+    >]
+
+    BREWERY_SOURCE [label=<
+        <TABLE BORDER="1" COLOR="#786398" CELLBORDER="0" CELLSPACING="0" CELLPADDING="7" BGCOLOR="#faf8ff">
+            <TR><TD BGCOLOR="#ece5f7"><B>BREWERY_SOURCE</B></TD></TR>
+            <TR><TD ALIGN="LEFT">PK no</TD></TR>
+            <TR><TD ALIGN="LEFT">FK brewery_no [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">source_system [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">external_key [nullable]</TD></TR>
+            <TR><TD ALIGN="LEFT">keyless_slot [generated]</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ (source_system, external_key)</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ (brewery_no, source_system, keyless_slot)</TD></TR>
+        </TABLE>
+    >]
+    BRAND_SOURCE [label=<
+        <TABLE BORDER="1" COLOR="#786398" CELLBORDER="0" CELLSPACING="0" CELLPADDING="7" BGCOLOR="#faf8ff">
+            <TR><TD BGCOLOR="#ece5f7"><B>BRAND_SOURCE</B></TD></TR>
+            <TR><TD ALIGN="LEFT">PK no</TD></TR>
+            <TR><TD ALIGN="LEFT">FK brand_no [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">source_system [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">external_key [nullable]</TD></TR>
+            <TR><TD ALIGN="LEFT">keyless_slot [generated]</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ (source_system, external_key)</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ (brand_no, source_system, keyless_slot)</TD></TR>
+        </TABLE>
+    >]
+    SAKE_SOURCE [label=<
+        <TABLE BORDER="1" COLOR="#786398" CELLBORDER="0" CELLSPACING="0" CELLPADDING="7" BGCOLOR="#faf8ff">
+            <TR><TD BGCOLOR="#ece5f7"><B>SAKE_SOURCE</B></TD></TR>
+            <TR><TD ALIGN="LEFT">PK no</TD></TR>
+            <TR><TD ALIGN="LEFT">FK sake_no [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">source_system [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">external_key [nullable]</TD></TR>
+            <TR><TD ALIGN="LEFT">keyless_slot [generated]</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ (source_system, external_key)</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ (sake_no, source_system, keyless_slot)</TD></TR>
+        </TABLE>
+    >]
+
+    BREWERY -> BRAND [taillabel="1", headlabel="0..*", label="brewery_no"]
+    BREWERY -> SAKE [taillabel="1", headlabel="0..*", label="brewery_no"]
+    BRAND -> SAKE [taillabel="0..1", headlabel="0..*", label="brand_no"]
+    SAKE -> SAKE_RECOMMEND_PROFILE [taillabel="1", headlabel="0..1", label="sake_no"]
+    BREWERY -> BREWERY_SOURCE [taillabel="1", headlabel="0..*", label="brewery_no", minlen=3]
+    BRAND -> BRAND_SOURCE [taillabel="1", headlabel="0..*", label="brand_no", minlen=2]
+    SAKE -> SAKE_SOURCE [taillabel="1", headlabel="0..*", label="sake_no"]
+
+    { rank=same; BREWERY_SOURCE; BRAND_SOURCE; SAKE_SOURCE; SAKE_RECOMMEND_PROFILE }
+    Legend [label="PK = primary key    FK = foreign key    UQ = unique key    * = nullable\nMultiplicity at each end counts rows on that end for one row on the opposite end.", fontsize=12]
+    SAKE_SOURCE -> Legend [style=invis, minlen=1]
+}
