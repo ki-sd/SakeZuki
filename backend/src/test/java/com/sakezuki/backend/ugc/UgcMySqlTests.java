@@ -1397,6 +1397,101 @@ class UgcMySqlTests {
         return Map.of("proposed",Map.of("ja",ja,"ko",ko));
     }
 
+    private static final String SAKES = "/api/admin/sakes";
+
+    private HttpResponse<byte[]> editSake(Member actor, long id, String version, Map<String,?> changes) throws Exception {
+        String body = json.writeValueAsString(Map.of("version",version,"changes",changes));
+        return http.send(request(actor,SAKES+"/"+id).header("Content-Type","application/json")
+                .method("PATCH", HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private String sakeVersion(Member actor, long id) throws Exception {
+        var result = get(actor,SAKES+"/"+id);
+        assertEquals(200,result.statusCode(),string(result));
+        return node(result).get("sake").get("version").asString();
+    }
+
+    @Test
+    void adminEditsOnlyCurrentSakeAndRefreshesRecommendationEvidence() throws Exception {
+        var admin = member("ROLE_ADMIN");
+        var user = member("ROLE_USER");
+        long id = catalogFixture("編集"+UUID.randomUUID(),1);
+        db.update("INSERT INTO SAKE_RECOMMEND_PROFILE(sake_no) VALUES(?)",id);
+        assertEquals(401,get(null,SAKES).statusCode());
+        assertEquals(403,get(user,SAKES+"/"+id).statusCode());
+        assertEquals(404,get(admin,SAKES+"/0").statusCode());
+        var first = node(get(admin,SAKES));
+        assertEquals(20,first.get("items").size());
+        long cursor = first.get("next").asLong();
+        assertTrue(node(get(admin,SAKES+"?after="+cursor)).get("items").get(0).get("no").asLong()>cursor);
+        String version = sakeVersion(admin,id);
+        assertEquals(403,editSake(user,id,version,Map.of("rice","x")).statusCode());
+        for (var bad : List.of(Map.of("imageUrl","x"),Map.of("breweryNo","9999999999999"),
+                Map.of("brandNo","9999999999999"),Map.of("nameJa",""),Map.of("acidity","0.1234"),
+                Map.of("polishingRatio","101"),Map.of("sakeMeterValue","5 ~ -1"))) {
+            assertEquals(422,editSake(admin,id,version,bad).statusCode(),bad.toString());
+        }
+        assertEquals(204,editSake(admin,id,version,Map.of()).statusCode());
+        assertEquals(version,sakeVersion(admin,id));
+        String fingerprint = recommendations.getCandidateFacts(List.of(id)).getFirst().fingerprint();
+        String marker = "edit-"+UUID.randomUUID();
+        var renamed = editSake(admin,id,version,Map.of("nameKo",marker));
+        assertEquals(204,renamed.statusCode(),string(renamed));
+        assertEquals(fingerprint,recommendations.getCandidateSnapshots(List.of(id)).getFirst().facts().fingerprint());
+        assertEquals(marker,node(get(null,"/api/sake/"+id)).get("nameKo").asString());
+        assertEquals(1,node(get(null,"/api/sake/list?fd="+marker)).get("list").size());
+        assertEquals(1,node(get(admin,SAKES+"?image=false&q="+marker)).get("items").size());
+        assertEquals(0,node(get(admin,SAKES+"?image=true&q="+marker)).get("items").size());
+        assertEquals(409,editSake(admin,id,version,Map.of("acidity","1")).statusCode());
+        String next = sakeVersion(admin,id);
+        db.update("INSERT INTO RECOMMEND_FOOD(sake_no,name,reason) VALUES(?,'fixture','test')",id);
+        db.update("INSERT INTO RECOMMEND_SAKE(food,sake_no,reason) VALUES(?,?,'test'),(?,?,'test')",marker,id,marker,id);
+        var update = editSake(admin,id,next,Map.of("acidity","1.125 ~ 1.5","sakeMeterValue","0","capacityMl","720"));
+        assertEquals(204,update.statusCode(),string(update));
+        var snapshot = recommendations.getCandidateSnapshots(List.of(id)).getFirst();
+        assertNotEquals(fingerprint,snapshot.facts().fingerprint());
+        assertEquals("1.125~1.5",snapshot.facts().describe(com.sakezuki.backend.recommend.dto.CandidateFacts.Evidence.ACIDITY));
+        assertEquals("1.125 ~ 1.5",snapshot.acidity());
+        assertEquals(marker,snapshot.nameKo());
+        assertTrue(recommendations.getSakeRecommendList(marker).isEmpty());
+        assertTrue(recommendations.getFoodRecommendList(id).isEmpty());
+        String latest = sakeVersion(admin,id);
+        db.execute("ALTER TABLE SAKE_RECOMMEND_PROFILE ADD CONSTRAINT admin_test_rollback CHECK (sake_no!="+id+" OR acidity_min!=9)");
+        try {
+            assertEquals(500,editSake(admin,id,latest,Map.of("acidity","9","variant","rollback")).statusCode());
+            assertEquals(latest,sakeVersion(admin,id));
+        } finally { db.execute("ALTER TABLE SAKE_RECOMMEND_PROFILE DROP CHECK admin_test_rollback"); }
+        assertEquals(204,editSake(admin,id,latest,Collections.singletonMap("acidity", null)).statusCode());
+        assertNull(recommendations.getCandidateFacts(List.of(id)).getFirst().acidityMin());
+        db.update("DELETE FROM MEMBER_AUTHORITY WHERE member_no=?",admin.no());
+        assertEquals(403,editSake(admin,id,latest,Map.of("rice","x")).statusCode());
+    }
+
+    @Test
+    void concurrentRenameAndApprovalReserveOneCatalogName() throws Exception {
+        var admin = member("ROLE_ADMIN");
+        var other = member("ROLE_ADMIN");
+        var draft = catalogDraft("競合");
+        String name = ((Map<?,?>)draft.get("sake")).get("ja").toString();
+        String submission = submit(member("ROLE_USER"), draft);
+        long id = catalogFixture("変更"+UUID.randomUUID(),1);
+        String version = sakeVersion(admin,id);
+        var start = new CyclicBarrier(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var rename = pool.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return editSake(admin,id,version,Map.of("nameJa",name)).statusCode();
+            });
+            var approval = pool.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return approve(other,submission,UUID.randomUUID(),0,1).statusCode();
+            });
+            var results = List.of(rename.get(), approval.get());
+            assertTrue(results.equals(List.of(204,409)) || results.equals(List.of(409,200)),results.toString());
+            assertEquals(1,countCatalogName(name));
+        }
+    }
+
     private long catalogFixture(String name,Object brewery) {
         db.update("INSERT INTO SAKE(name_ja,brewery_no) VALUES (?,?)",name,brewery);
         return db.queryForObject("SELECT MAX(no) FROM SAKE WHERE name_ja=?",Long.class,name);

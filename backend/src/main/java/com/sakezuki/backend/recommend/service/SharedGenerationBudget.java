@@ -24,6 +24,15 @@ class SharedGenerationBudget {
         this.properties = properties;
     }
 
+    void editCatalog(Runnable edit) {
+        try (var lock = new MysqlNamedLock(source, "sakezuki-generation", 0)) {
+            if (!lock.acquired()) throw GenerationGuard.catalogBusy();
+            edit.run();
+        } catch (SQLException failure) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "추천 생성 잠금을 확인할 수 없습니다.", failure);
+        }
+    }
+
     <T> T generate(Supplier<T> cached, Supplier<T> generate) {
         try (var lock = new MysqlNamedLock(source, "sakezuki-generation", 0)) {
             if (!lock.acquired()) {

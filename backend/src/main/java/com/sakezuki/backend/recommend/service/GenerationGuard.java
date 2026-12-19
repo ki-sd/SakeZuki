@@ -27,6 +27,21 @@ public class GenerationGuard {
         this(properties, null);
     }
 
+    // 구버전 캐시가 수정 직후 옛 정보로 다시 채워지지 않도록 커밋까지 생성과 직렬화한다.
+    public void editCatalog(Runnable edit) {
+        if (shared != null) {
+            shared.editCatalog(edit);
+            return;
+        }
+        if (!lock.tryLock()) throw catalogBusy();
+        try { edit.run(); }
+        finally { lock.unlock(); }
+    }
+
+    static ResponseStatusException catalogBusy() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "추천 생성 또는 다른 수정이 진행 중입니다.");
+    }
+
     public <T> T generate(Supplier<T> cached, Supplier<T> generate) {
         if (shared != null) return shared.generate(cached, generate);
         if (!lock.tryLock()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "추천 생성이 혼잡합니다. 잠시 후 다시 시도해 주세요.");

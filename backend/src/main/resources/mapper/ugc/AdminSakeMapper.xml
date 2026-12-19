@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.sakezuki.backend.ugc.AdminSakeMapper">
+    <sql id="image"><include refid="com.sakezuki.backend.image.CatalogImageMapper.catalogUrl"/></sql>
+    <sql id="names">
+        s.no, s.name_ja, s.name_ko, b.name_ja breweryJa, b.name_ko breweryKo,
+        b.prefecture, s.sake_type, <include refid="image"/> imageUrl
+    </sql>
+    <select id="list" resultType="com.sakezuki.backend.ugc.AdminSakeMapper$Item">
+        SELECT <include refid="names"/>
+        FROM SAKE s JOIN BREWERY b ON b.no=s.brewery_no
+        WHERE s.no > #{after}
+        <if test="q != ''">
+            AND (LOCATE(#{q},s.name_ja) OR LOCATE(#{q},s.name_ko) OR LOCATE(#{q},s.name_kana)
+                OR LOCATE(#{q},b.name_ko) OR LOCATE(#{q},b.name_ja) OR LOCATE(#{q},b.name_kana))
+        </if>
+        <if test="region != ''">AND b.prefecture=#{region}</if>
+        <if test="type != ''">AND s.sake_type=#{type}</if>
+        <if test="image != null">HAVING (NULLIF(TRIM(imageUrl),'') IS NOT NULL) = #{image}</if>
+        ORDER BY s.no LIMIT 21
+    </select>
+    <select id="detail" resultType="com.sakezuki.backend.ugc.AdminSakeMapper$Detail">
+        SELECT <include refid="names"/>, s.name_kana, s.brewery_no, s.brand_no, d.name_ja brandJa, d.name_ko brandKo,
+            s.rice, s.rice_ko, s.yeast, s.yeast_ko, s.sake_meter_value, s.acidity, s.polishing_ratio,
+            s.alcohol_percentage, s.capacity_ml, s.variant, p.sake_no IS NOT NULL AS hasProfile,
+            SHA2(JSON_ARRAY(s.no,s.name_ja,s.name_ko,s.name_kana,s.brewery_no,s.brand_no,s.sake_type,
+                s.rice,s.rice_ko,s.yeast,s.yeast_ko,s.sake_meter_value,s.acidity,s.polishing_ratio,
+                s.alcohol_percentage,s.capacity_ml,s.variant,p.sake_no,p.sake_meter_min,p.sake_meter_max,
+                p.acidity_min,p.acidity_max,p.polishing_ratio_min,p.polishing_ratio_max),256) AS version
+        FROM SAKE s JOIN BREWERY b ON b.no=s.brewery_no
+        LEFT JOIN BRAND d ON d.no=s.brand_no
+        LEFT JOIN SAKE_RECOMMEND_PROFILE p ON p.sake_no=s.no
+        WHERE s.no=#{id}
+    </select>
+</mapper>
