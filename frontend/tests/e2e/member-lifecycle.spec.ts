@@ -139,6 +139,7 @@ test("withdrawal allows cancellation and reports rejected and expired proof", as
 test("admin filters, changes member state and handles the final administrator guard", async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 900 });
     await session(page, { admin: true, enabled: true });
+    await page.route("**/api/admin/dashboard", route => route.fulfill({ status: 503 }));
     const target: AdminMember = { id: 12, status: "ACTIVE", kind: "STANDARD", password: true, google: false, naver: true, sessions: 3 };
     let writes = 0;
     await page.route("**/api/admin/sake-submissions/access", route => route.fulfill({ status: 204 }));
@@ -227,4 +228,49 @@ test("onboarding completes when the initial benefit is limited", async ({ page }
     await expect(page.getByText("이전 가입 혜택이 확인되어 최초 무료 크레딧은 지급되지 않았습니다.")).toBeVisible();
     await expect(page.getByText("잔여 크레딧 0개")).toBeVisible();
     await expect(page.getByRole("link", { name: "내 사케 제보" })).toBeVisible();
+});
+
+test("dashboard separates loading, failure and empty periods on manual refresh", async ({ page }) => {
+    await session(page, { admin: true, enabled: true });
+    await page.route("**/api/admin/sake-submissions/access", route => route.fulfill({ status: 204 }));
+    let resume!: () => void;
+    const waiting = new Promise<void>(resolve => { resume = resolve; });
+    // 개발 모드의 마운트 중 취소된 요청과 사용자의 새로고침을 구분한다.
+    let recovered = false;
+    let refreshes = 0;
+    await page.route("**/api/admin/dashboard", async route => {
+        if (!recovered) {
+            await waiting;
+            return route.fulfill({ status: 503 });
+        }
+        refreshes++;
+        const period = { today: 0, last7: 0, last30: 0 };
+        return route.fulfill({ json: {
+            asOfEpoch: 1738335599, members: { total: 1, active: 1, onboarded: 0 },
+            catalog: { total: 0, breweries: 0, withImage: 0, withoutImage: 0 },
+            credits: { issued: 0, spent: 0, expired: 0, valid: 0 },
+            reviews: { pending: 0, revision: 0, approved: 0, rejected: 0 },
+            signups: period, requests: period, completed30: 0, failed30: 0,
+            days: Array.from({ length: 30 }, (_, i) => ({
+                date: "2025-01-" + String(i + 2).padStart(2, "0"), signups: 0, requests: 0,
+            })),
+        } });
+    });
+    await page.goto("/admin");
+    await expect(page.getByText("현황을 불러오는 중입니다.")).toBeVisible();
+    resume();
+    await expect(page.getByRole("alert").filter({ hasText: "현황을 불러오지 못했습니다" })).toBeVisible();
+    await expect(page.locator("main dd")).toHaveCount(0);
+    const refresh = page.getByRole("button", { name: "새로고침", exact: true });
+    recovered = true;
+    await refresh.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("해당 기간 기록이 없습니다.")).toHaveCount(2);
+    await page.getByText("일별 수치 보기").click();
+    await expect(page.locator("tbody tr")).toHaveCount(30);
+    for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+    expect(refreshes).toBe(1);
 });

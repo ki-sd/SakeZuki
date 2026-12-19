@@ -95,13 +95,19 @@ for (const role of ["LOGIN", "ADMIN"] as const) {
         await expect(current).toHaveText("마이페이지");
         await expect(page.getByRole("heading", { name: "마이페이지", exact: true })).toBeVisible();
         if (role === "ADMIN") {
+            const response = page.waitForResponse(r => new URL(r.url()).pathname === "/api/admin/dashboard");
             await admin.click();
+            const report = await response;
+            expect(report.status()).toBe(200);
+            const { members } = await report.json();
+            await expect(page.locator("dl > div").filter({ has: page.getByText("활성 회원", { exact: true }) })
+                .locator("dd")).toHaveText(members.active.toLocaleString("ko-KR"));
             await expect(page).toHaveURL("/admin");
             await expect(current).toHaveText("관리자 페이지");
-            await expect(page.getByRole("heading", { name: "관리자 콘솔" })).toBeVisible();
+            await expect(page.getByRole("heading", { name: "대시보드" })).toBeVisible();
             const menu = page.getByRole("navigation", { name: "관리자 메뉴" });
             const selected = menu.locator('a[aria-current="page"]');
-            await expect(selected).toHaveText("관리자 홈");
+            await expect(selected).toHaveText("대시보드");
             const review = menu.getByRole("link", { name: "검수 관리" });
             await review.focus();
             await expect(review).toBeFocused();
@@ -109,7 +115,7 @@ for (const role of ["LOGIN", "ADMIN"] as const) {
             await expect(page).toHaveURL("/admin/submissions");
             await expect(selected).toHaveText("검수 관리");
             await page.goBack();
-            await expect(selected).toHaveText("관리자 홈");
+            await expect(selected).toHaveText("대시보드");
             await page.getByRole("link", { name: /사케 제보 검수/ }).click();
             await expect(page).toHaveURL("/admin/submissions");
             await expect(current).toHaveText("관리자 페이지");

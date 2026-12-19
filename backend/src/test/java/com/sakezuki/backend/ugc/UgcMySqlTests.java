@@ -748,6 +748,13 @@ class UgcMySqlTests {
         assertEquals(401, get(null, ADMIN+"/access").statusCode());
         assertEquals(403, get(owner, ADMIN+"/access").statusCode());
         assertEquals(204, get(admin, ADMIN+"/access").statusCode());
+        String dashboard = "/api/admin/dashboard";
+        assertEquals(401, get(null, dashboard).statusCode());
+        assertEquals(403, get(owner, dashboard).statusCode());
+        var report = get(admin, dashboard);
+        assertEquals(200, report.statusCode(), string(report));
+        assertEquals(30, node(report).get("days").size());
+        assertFalse(string(report).contains("example.invalid"));
         assertEquals(403, get(owner, path).statusCode());
         assertEquals(404, get(admin, adminPath(UUID.randomUUID().toString())).statusCode());
         var detail = get(admin, path);
@@ -768,6 +775,7 @@ class UgcMySqlTests {
                 "actorNo",owner.no(),"expectedVersion",0,"revisionNo",1,"decision","REJECT","reason","시험")).statusCode());
         db.update("DELETE FROM MEMBER_AUTHORITY WHERE member_no=? AND authority='ROLE_ADMIN'", admin.no());
         assertEquals(403, get(admin, ADMIN+"/access").statusCode());
+        assertEquals(403, get(admin, dashboard).statusCode());
         assertEquals(403, get(admin, path).statusCode());
         assertEquals(403, postJson(admin,path+"/decisions",UUID.randomUUID(),"{",false).statusCode());
         db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES(?,'ROLE_ADMIN')",admin.no());

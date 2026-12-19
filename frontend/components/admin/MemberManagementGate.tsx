@@ -18,7 +18,7 @@ export default function MemberManagementGate({ children }: { children: ReactNode
     </div>;
     if (!features.data.adminMembers) return <div className="ui-state">
         <p>현재 회원 관리 기능을 이용할 수 없습니다.</p>
-        <Link href="/admin" className="ui-button-secondary mt-3">관리자 홈</Link>
+        <Link href="/admin" className="ui-button-secondary mt-3">대시보드</Link>
     </div>;
     return children;
 }
