@@ -70,13 +70,23 @@ class CatalogRegistration {
     }
 
     private byte[] reserveName(Entity entity, Long brewery, SubmissionInput.Names names) {
+        return reserveName(entity, brewery, names, null);
+    }
+
+    byte[] editedName(long id, long brewery, String name) {
+        return reserveName(Entity.SAKE, brewery, new SubmissionInput.Names(name, null, null), id);
+    }
+
+    private byte[] reserveName(Entity entity, Long brewery, SubmissionInput.Names names, Long exclude) {
         String ja = CatalogApprovalIdentity.name(names.ja());
         String ko = entity == Entity.SAKE ? null : CatalogApprovalIdentity.name(names.ko());
         String collatedMatch = entity == Entity.SAKE ? "name_ja=:ja" : "(name_ja=:ja OR name_ko=:ko)";
         // The V9 lock serializes this read with catalog imports and other approvals before any public insert.
         var query = sql.sql("SELECT name_ja,name_ko," + collatedMatch + " AS collated_match FROM " + entity.name()
-                + (brewery == null ? "" : " WHERE brewery_no=:brewery")).param("ja", names.ja());
+                + (brewery == null ? "" : " WHERE brewery_no=:brewery")
+                + (exclude == null ? "" : " AND no != :exclude")).param("ja", names.ja());
         if (brewery != null) query.param("brewery", brewery);
+        if (exclude != null) query.param("exclude", exclude);
         if (ko != null) query.param("ko", names.ko());
         try (var matches = query.query((rs, row) -> rs.getBoolean("collated_match")
                 || ja.equals(CatalogApprovalIdentity.name(rs.getString("name_ja")))
@@ -107,7 +117,7 @@ class CatalogRegistration {
                 """.formatted(entity.name(), entity.name())).params(no,url,evidence).update();
     }
 
-    private static String display(SubmissionInput.Measurement measurement) {
+    static String display(SubmissionInput.Measurement measurement) {
         if (measurement == null) return null;
         String min = measurement.min().toPlainString();
         return measurement.max() == null ? min : min + " ~ " + measurement.max().toPlainString();

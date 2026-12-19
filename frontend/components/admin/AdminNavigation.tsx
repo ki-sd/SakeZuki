@@ -15,6 +15,11 @@ export function useAdminSections() {
     const images = useAdminImagePolicy();
     return [
         {
+            href: "/admin/sakes", label: "사케 관리", title: "사케 관리",
+            icon: "M9 3h6v5l3 5v8H6v-8l3-5ZM6 14h12M9 7h6",
+            enabled: true,
+        },
+        {
             href: "/admin/submissions", label: "검수 관리", title: "사케 제보 검수",
             icon: "M8 5H5v16h14V5h-3M8 3h8v4H8zM8 14l3 3 5-6",
             enabled: true,

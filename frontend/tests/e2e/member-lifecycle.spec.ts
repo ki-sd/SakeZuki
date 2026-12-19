@@ -274,3 +274,65 @@ test("dashboard separates loading, failure and empty periods on manual refresh",
     }
     expect(refreshes).toBe(1);
 });
+
+test("catalog filters survive detail, conflict and reviewed patch", async ({ page }) => {
+    await session(page, { admin: true, enabled: true });
+    await page.route("**/api/admin/sake-submissions/access", route => route.fulfill({ status: 204 }));
+    const sake = { no: 47, nameJa: "試験酒", nameKo: "검증 사케", breweryNo: 1, breweryJa: "醸造",
+        prefecture: "北海道", sakeType: "純米酒", hasProfile: true, version: "one", acidity: "1.3", imageUrl: null };
+    let writes = 0;
+    await page.route("**/api/admin/sakes*", route => {
+        const after = new URL(route.request().url()).searchParams.has("after");
+        return route.fulfill({ json: { items: [sake], next: after ? null : 47, regions: ["北海道"], types: ["純米酒"] } });
+    });
+    await page.route("**/api/admin/sakes/47", route => {
+        if (route.request().method() === "GET") return route.fulfill({ json: { sake, sources: [], types: ["純米酒"] } });
+        expect(route.request().method()).toBe("PATCH");
+        expect(route.request().postDataJSON()).toEqual({ version: sake.version, changes: { acidity: "1.4" } });
+        if (++writes === 1) {
+            sake.version = "two";
+            return route.fulfill({ status: 409 });
+        }
+        sake.acidity = "1.4";
+        return route.fulfill({ status: 204 });
+    });
+    await page.goto("/admin/sakes");
+    const main = page.getByRole("main");
+    await main.getByRole("link", { name: "다음 페이지" }).click();
+    await expect(page).toHaveURL(/after=47/);
+    await page.getByLabel("상품명 또는 양조장").fill("검증");
+    await page.locator('select[name="region"]').selectOption("北海道");
+    await page.locator('select[name="image"]').selectOption("false");
+    await main.getByRole("button", { name: "검색", exact: true }).click();
+    await expect(page).toHaveURL(/image=false/);
+    expect(page.url()).not.toContain("after=");
+    await main.getByRole("link", { name: "상세", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "사케 상세" })).toBeVisible();
+    for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await main.getByRole("link", { name: "정보 수정" }).click();
+        const acidity = page.locator("#acidity");
+        await expect(acidity).toHaveValue("1.3");
+        await expect(main.locator('nav a[aria-current="page"]')).toHaveText("사케 관리");
+        await acidity.fill("1.2345");
+        const confirm = page.getByRole("button", { name: /변경 내용 확인/ });
+        await expect(confirm).toBeDisabled();
+        await acidity.fill("1.4");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await confirm.click();
+        await expect(page.getByRole("dialog")).toContainText("변경 전 · 1.3");
+        await page.getByRole("button", { name: "저장 확정" }).click();
+        if (width === 390) {
+            await expect(main.getByRole("alert")).toContainText("다시 조회");
+            page.once("dialog", d => d.accept());
+            await main.getByRole("link", { name: "다시 조회" }).click();
+        }
+    }
+    await expect(main.getByRole("status")).toHaveText("상품 정보를 저장했습니다.");
+    await main.getByRole("link", { name: "상세 보기" }).click();
+    await expect(main.getByText("1.4", { exact: true })).toBeVisible();
+    await main.getByRole("link", { name: "목록으로" }).click();
+    await expect(page.getByLabel("상품명 또는 양조장")).toHaveValue("검증");
+    await expect(page.locator('select[name="region"]')).toHaveValue("北海道");
+    expect(writes).toBe(2);
+});

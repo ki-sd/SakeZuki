@@ -79,7 +79,7 @@ record SubmissionInput(Names sake, Choice brewery, Choice brand, String designat
         }
     }
 
-    private static void measurement(Measurement value, int lower, int upper, String field) {
+    static void measurement(Measurement value, int lower, int upper, String field) {
         if (value == null) return;
         decimal(value.min(), lower, upper, field);
         if (value.max() != null) {
