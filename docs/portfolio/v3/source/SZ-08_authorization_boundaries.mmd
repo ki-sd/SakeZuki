@@ -1,0 +1,34 @@
+---
+title: SZ-08 · Who can read or change a resource?
+config:
+  flowchart:
+    useMaxWidth: false
+    rankSpacing: 42
+    nodeSpacing: 25
+---
+flowchart TB
+    subgraph Guard["Spring Security   ·   Authenticated requests"]
+        direction LR
+        A["Bearer JWT<br/>Signature and claims"] --> B["Request context<br/>Subject and roles"]
+        B --> C["Active member<br/>Live family in MySQL"]
+        C --> D["Check onboarding<br/>and route role"]
+    end
+    subgraph Owner["USER or ADMIN   ·   Member resources"]
+        direction TB
+        E["Use JWT subject as member ID"] --> F["History and credit ledger<br/>Filter by member number"]
+        E --> G["Private image<br/>Check owner and delivery"]
+    end
+    subgraph Admin["ADMIN   ·   Image approval"]
+        direction TB
+        H["Lock member<br/>Check admin role"] --> I["Review rights and<br/>verified staging"]
+    end
+    subgraph Open["Public GET   ·   No JWT"]
+        direction TB
+        J["Public image request"] --> K["Check active link<br/>and current rights"]
+    end
+    Guard --> Owner
+    Guard --> Admin
+    classDef db fill:#eaf6f3,stroke:#3d7f73,color:#163a37
+    classDef pub fill:#fff5e5,stroke:#a7762e,color:#4a3419
+    class C,F,G,H,I db
+    class J,K pub

@@ -46,3 +46,13 @@ Technical Source SHA `717f164e4ed5aeb936d743a1268698dde084e1af`
 | --- | --- | --- | --- | --- |
 | Image Processing Worker Pipeline | [Mermaid](source/SZ-07_image_processing_worker.mmd) | [SVG](rendered/svg/SZ-07_image_processing_worker.svg) | [PNG](rendered/png/SZ-07_image_processing_worker.png) | [증빙](evidence/SZ-07_image_processing_worker.md) |
 | Approval Job Recovery · 보조 | [Mermaid](source/SZ-07_image_processing_recovery.mmd) | [SVG](rendered/svg/SZ-07_image_processing_recovery.svg) | [PNG](rendered/png/SZ-07_image_processing_recovery.png) | [증빙](evidence/SZ-07_image_processing_recovery.md) |
+
+## Batch 5 · SZ-08 Authentication & Refresh Token Rotation
+
+8페이지 주도식은 로그인부터 재발급까지, 보조 도식은 같은 토큰의 경쟁과 자원별 접근 권한을 다룬다. [B05 검수표](reports/B05.md)에 적용 범위를 기록했다.
+
+| 도식 | 편집 원본 | SVG | PNG | 기술 증빙 |
+| --- | --- | --- | --- | --- |
+| Authentication & Refresh Token Rotation | [Mermaid](source/SZ-08_authentication_refresh_rotation.mmd) | [SVG](rendered/svg/SZ-08_authentication_refresh_rotation.svg) | [PNG](rendered/png/SZ-08_authentication_refresh_rotation.png) | [증빙](evidence/SZ-08_authentication_refresh_rotation.md) |
+| Concurrent Refresh & Reuse · 보조 | [Mermaid](source/SZ-08_refresh_concurrency.mmd) | [SVG](rendered/svg/SZ-08_refresh_concurrency.svg) | [PNG](rendered/png/SZ-08_refresh_concurrency.png) | [증빙](evidence/SZ-08_refresh_concurrency.md) |
+| Authorization Boundaries · 보조 | [Mermaid](source/SZ-08_authorization_boundaries.mmd) | [SVG](rendered/svg/SZ-08_authorization_boundaries.svg) | [PNG](rendered/png/SZ-08_authorization_boundaries.png) | [증빙](evidence/SZ-08_authorization_boundaries.md) |

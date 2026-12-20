@@ -1,0 +1,33 @@
+---
+title: SZ-08 · Sign-in, protected access and refresh rotation
+config:
+  flowchart:
+    useMaxWidth: false
+    rankSpacing: 40
+    nodeSpacing: 26
+---
+flowchart TB
+    subgraph Login["01   ·   Spring Boot sign-in    /    Password or linked OAuth account"]
+        direction LR
+        A["Verify password or<br/>consume social login"] --> B["Lock active member<br/>Create login family"]
+        B --> C["MySQL · Store hash<br/>of refresh token"]
+        C --> D["Return access JWT<br/>Set HttpOnly cookie"]
+    end
+    subgraph Access["02   ·   Protected API    /    Next.js client sends the access JWT"]
+        direction LR
+        E["Check /api/user/me<br/>Keep JWT in memory"] --> F["Send Bearer token<br/>on API request"]
+        F --> G["Spring Security<br/>Validate JWT and<br/>check live family"]
+        G --> H["Apply route roles<br/>and resource checks"]
+    end
+    subgraph Rotate["03   ·   Eligible Bearer 401    /    Refresh with the current cookie and CSRF header"]
+        direction LR
+        I["Browser · POST<br/>/api/auth/refresh"] --> J["MySQL transaction<br/>Lock and validate<br/>Mark old token used"]
+        J --> K["Save next hash<br/>Same family expiry<br/>Commit rotation"]
+        K --> L["New JWT and cookie<br/>Check /api/user/me<br/>Retry request once"]
+    end
+    Login --> Access
+    Access --> Rotate
+    classDef db fill:#eaf6f3,stroke:#3d7f73,color:#163a37
+    classDef client fill:#fff5e5,stroke:#a7762e,color:#4a3419
+    class B,C,J,K db
+    class E,F,I,L client

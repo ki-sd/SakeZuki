@@ -1,0 +1,28 @@
+---
+title: SZ-08 · Two requests presenting the same refresh token
+config:
+  sequence:
+    actorMargin: 125
+    width: 205
+    messageMargin: 20
+---
+sequenceDiagram
+    participant C as Browser clients
+    participant A as Refresh A
+    participant DB as MySQL
+    participant B as Refresh B
+    Note over C,B: One tab shares a pending refresh per generation. Web Locks can serialize tabs.
+    C->>A: Present original cookie
+    C->>B: Independent request with the same cookie
+    Note over A,B: Both pass CSRF and initial lookup. A acquires the member lock first.
+    A->>DB: Lock member, family and token
+    B->>DB: Wait for member lock
+    A->>DB: Mark used + insert next hash
+    DB-->>A: Commit first rotation
+    A-->>C: 200 with new JWT and cookie
+    B->>DB: Lock and reread original token
+    DB-->>B: Already used
+    B->>DB: Revoke family + write audit
+    DB-->>B: Commit despite auth error
+    B-->>C: 401 and clear refresh cookie
+    Note over C,B: Next Bearer check rejects this family, including the new JWT. Other logins remain active.
