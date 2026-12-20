@@ -1,0 +1,34 @@
+---
+title: SZ-10 · Approval before changing shared MySQL
+config:
+  flowchart:
+    useMaxWidth: false
+    rankSpacing: 42
+    nodeSpacing: 26
+---
+flowchart TB
+    subgraph Plan["01   ·   Changed migration tree only    /    An unchanged tree follows the standard slot deployment"]
+        direction LR
+        A["Verified release<br/>Compare SQL trees<br/>and Flyway history"] --> B["OCI driver<br/>Back up and restore<br/>in isolation"]
+        B --> C["Rehearse migration<br/>Check data and<br/>candidate startup"]
+        C --> D["Bind plan to release,<br/>DB and evidence"]
+    end
+    subgraph Gate["02   ·   Explicit approval    /    No cutover without a valid plan"]
+        direction LR
+        E["Jenkins approval<br/>Plan and window"] --> F["Verify signature,<br/>expiry and baseline"]
+        F --> G["Maintenance mode<br/>Drain traffic<br/>Stop both slots"]
+        G --> H["Block writers<br/>Take final backup"]
+    end
+    subgraph Apply["03   ·   Dedicated Flyway runner    /    Application slots validate only"]
+        direction LR
+        I["Journal DDL risk<br/>Run migration as<br/>schema migrator"] --> J["Validate history<br/>and reconcile data"]
+        J -->|Pass| K["Enable runtime user<br/>Start and test slot"]
+        K --> L["Switch Nginx<br/>Reopen and verify"]
+        J -->|Fail| M["Keep maintenance<br/>Operator recovery"]
+    end
+    Plan --> Gate
+    Gate --> Apply
+    classDef data fill:#eaf6f3,stroke:#3d7f73,color:#163a37
+    classDef gate fill:#fff5e5,stroke:#a7762e,color:#4a3419
+    class B,C,I,J,L data
+    class E,F,M gate

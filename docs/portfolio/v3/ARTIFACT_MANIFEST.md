@@ -56,3 +56,12 @@ Technical Source SHA `717f164e4ed5aeb936d743a1268698dde084e1af`
 | Authentication & Refresh Token Rotation | [Mermaid](source/SZ-08_authentication_refresh_rotation.mmd) | [SVG](rendered/svg/SZ-08_authentication_refresh_rotation.svg) | [PNG](rendered/png/SZ-08_authentication_refresh_rotation.png) | [증빙](evidence/SZ-08_authentication_refresh_rotation.md) |
 | Concurrent Refresh & Reuse · 보조 | [Mermaid](source/SZ-08_refresh_concurrency.mmd) | [SVG](rendered/svg/SZ-08_refresh_concurrency.svg) | [PNG](rendered/png/SZ-08_refresh_concurrency.png) | [증빙](evidence/SZ-08_refresh_concurrency.md) |
 | Authorization Boundaries · 보조 | [Mermaid](source/SZ-08_authorization_boundaries.mmd) | [SVG](rendered/svg/SZ-08_authorization_boundaries.svg) | [PNG](rendered/png/SZ-08_authorization_boundaries.png) | [증빙](evidence/SZ-08_authorization_boundaries.md) |
+
+## Batch 6 · 배포와 스키마 변경
+
+[검수 보고서](reports/B06.md) · 같은 migration tree의 일반 전환과 승인 후 점검 모드에서 진행하는 DB 변경을 구분한다.
+
+| 산출물 | 원본 | SVG | PNG | 근거와 재현 |
+| --- | --- | --- | --- | --- |
+| SZ-09 CI/CD & Blue/Green Deployment | [Mermaid](source/SZ-09_cicd_blue_green_deployment.mmd) | [SVG](rendered/svg/SZ-09_cicd_blue_green_deployment.svg) | [PNG](rendered/png/SZ-09_cicd_blue_green_deployment.png) | [증빙](evidence/SZ-09_cicd_blue_green_deployment.md) |
+| SZ-10 Approval-Gated Database Migration | [Mermaid](source/SZ-10_approval_gated_database_migration.mmd) | [SVG](rendered/svg/SZ-10_approval_gated_database_migration.svg) | [PNG](rendered/png/SZ-10_approval_gated_database_migration.png) | [증빙](evidence/SZ-10_approval_gated_database_migration.md) |
