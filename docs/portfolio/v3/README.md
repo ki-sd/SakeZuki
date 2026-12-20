@@ -60,3 +60,12 @@ PNG는 [산출물 목록](ARTIFACT_MANIFEST.md), 검수 및 기술 범위는 [Ba
 | --- | --- | --- | --- | --- |
 | SZ-09 CI/CD & Blue/Green Deployment | [Mermaid](source/SZ-09_cicd_blue_green_deployment.mmd) | [SVG](rendered/svg/SZ-09_cicd_blue_green_deployment.svg) | [PNG](rendered/png/SZ-09_cicd_blue_green_deployment.png) | [증빙](evidence/SZ-09_cicd_blue_green_deployment.md) |
 | SZ-10 Approval-Gated Database Migration | [Mermaid](source/SZ-10_approval_gated_database_migration.mmd) | [SVG](rendered/svg/SZ-10_approval_gated_database_migration.svg) | [PNG](rendered/png/SZ-10_approval_gated_database_migration.png) | [증빙](evidence/SZ-10_approval_gated_database_migration.md) |
+
+## Batch 7 · 역사적 성능과 검증 근거
+
+| 신규 핵심 산출물 | 데이터 | SVG | PNG | 증빙 |
+| --- | --- | --- | --- | --- |
+| SZ-13 Historical Cache Performance | [JSON](source/SZ-13_historical_cache_performance.json) | [SVG](rendered/svg/SZ-13_historical_cache_performance.svg) | [PNG](rendered/png/SZ-13_historical_cache_performance.png) | [증빙](evidence/SZ-13_historical_cache_performance.md) |
+| SZ-14 Test & QA Evidence Cards | [JSON](source/SZ-14_test_qa_evidence_cards.json) | [SVG](rendered/svg/SZ-14_test_qa_evidence_cards.svg) | [PNG](rendered/png/SZ-14_test_qa_evidence_cards.png) | [증빙](evidence/SZ-14_test_qa_evidence_cards.md) |
+
+[Batch 7 검수표](reports/B07.md) · [Master 및 Compact 목록](ARTIFACT_MANIFEST.md#master-artifact-목록)

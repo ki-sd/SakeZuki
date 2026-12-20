@@ -1,0 +1,17 @@
+---
+title: "SZ-03 · Credit reservation and recovery"
+config:
+  flowchart:
+    useMaxWidth: false
+---
+flowchart LR
+    A["Request with<br/>idempotency key"] --> R["TX 1 · Reserve and debit<br/>One owner per member and key"]
+    R -->|"New reservation"| B["Read shared cache<br/>Generate on guarded miss"]
+    B -->|"Success"| C["TX 2 · Save snapshot<br/>COMPLETED · No second debit"]
+    B -->|"Work fails"| F["Separate recovery TX<br/>Refund eligible reservation"]
+    R -->|"Duplicate"| D["Available · Replay snapshot<br/>Pending or failed · 409<br/>Expired snapshot · 410"]
+    R -.->|"Reservation expires"| T["Timeout sweep<br/>Refund if still RESERVED"]
+    class R,C,F,T store
+    class D boundary
+    classDef store fill:#eaf6f3,stroke:#3d7f73,color:#163a37
+    classDef boundary fill:#fff5e5,stroke:#a7762e,color:#4a3419

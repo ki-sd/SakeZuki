@@ -94,6 +94,6 @@ digraph core_domain {
     SAKE -> SAKE_SOURCE [taillabel="1", headlabel="0..*", label="sake_no"]
 
     { rank=same; BREWERY_SOURCE; BRAND_SOURCE; SAKE_SOURCE; SAKE_RECOMMEND_PROFILE }
-    Legend [label="PK = primary key    FK = foreign key    UQ = unique key    * = nullable\nMultiplicity at each end counts rows on that end for one row on the opposite end.", fontsize=12]
+    Legend [label="PK = primary key    FK = foreign key    UQ = unique key    [nullable] = NULL allowed\nMultiplicity at each end counts rows on that end for one row on the opposite end.", fontsize=12]
     SAKE_SOURCE -> Legend [style=invis, minlen=1]
 }

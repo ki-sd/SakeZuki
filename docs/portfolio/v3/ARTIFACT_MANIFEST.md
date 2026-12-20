@@ -65,3 +65,44 @@ Technical Source SHA `717f164e4ed5aeb936d743a1268698dde084e1af`
 | --- | --- | --- | --- | --- |
 | SZ-09 CI/CD & Blue/Green Deployment | [Mermaid](source/SZ-09_cicd_blue_green_deployment.mmd) | [SVG](rendered/svg/SZ-09_cicd_blue_green_deployment.svg) | [PNG](rendered/png/SZ-09_cicd_blue_green_deployment.png) | [증빙](evidence/SZ-09_cicd_blue_green_deployment.md) |
 | SZ-10 Approval-Gated Database Migration | [Mermaid](source/SZ-10_approval_gated_database_migration.mmd) | [SVG](rendered/svg/SZ-10_approval_gated_database_migration.svg) | [PNG](rendered/png/SZ-10_approval_gated_database_migration.png) | [증빙](evidence/SZ-10_approval_gated_database_migration.md) |
+
+## Batch 7 · 역사적 성능과 검증 근거
+
+| 신규 핵심 산출물 | 데이터 | SVG | PNG | 증빙 |
+| --- | --- | --- | --- | --- |
+| SZ-13 Historical Cache Performance | [JSON](source/SZ-13_historical_cache_performance.json) | [SVG](rendered/svg/SZ-13_historical_cache_performance.svg) | [PNG](rendered/png/SZ-13_historical_cache_performance.png) | [증빙](evidence/SZ-13_historical_cache_performance.md) |
+| SZ-14 Test & QA Evidence Cards | [JSON](source/SZ-14_test_qa_evidence_cards.json) | [SVG](rendered/svg/SZ-14_test_qa_evidence_cards.svg) | [PNG](rendered/png/SZ-14_test_qa_evidence_cards.png) | [증빙](evidence/SZ-14_test_qa_evidence_cards.md) |
+
+[Batch 7 검수표](reports/B07.md) · [SVG 렌더러](source/render_batch07_visuals.py) · [PNG 렌더러](source/render_batch07_png.cjs)
+
+## Master Artifact 목록
+
+| ID | 편집 원본 | SVG | 근거 |
+| --- | --- | --- | --- |
+| SZ-01 | [system_architecture](source/SZ-01_system_architecture.mmd) | [SVG](rendered/svg/SZ-01_system_architecture.svg) | [증빙](evidence/SZ-01_system_architecture.md) |
+| SZ-02 | [core_domain_erd](source/SZ-02_core_domain_erd.dot) | [SVG](rendered/svg/SZ-02_core_domain_erd.svg) | [증빙](evidence/SZ-02_core_domain_erd.md) |
+| SZ-03 | [credit_transaction_sequence](source/SZ-03_credit_transaction_sequence.mmd) | [SVG](rendered/svg/SZ-03_credit_transaction_sequence.svg) | [증빙](evidence/SZ-03_credit_transaction_sequence.md) |
+| SZ-04 | [db_candidate_recommendation](source/SZ-04_db_candidate_recommendation.mmd) | [SVG](rendered/svg/SZ-04_db_candidate_recommendation.svg) | [증빙](evidence/SZ-04_db_candidate_recommendation.md) |
+| SZ-05 | [shared_candidate_cache_personalization](source/SZ-05_shared_candidate_cache_personalization.mmd) | [SVG](rendered/svg/SZ-05_shared_candidate_cache_personalization.svg) | [증빙](evidence/SZ-05_shared_candidate_cache_personalization.md) |
+| SZ-06 | [recommendation_snapshot_consistency](source/SZ-06_recommendation_snapshot_consistency.mmd) | [SVG](rendered/svg/SZ-06_recommendation_snapshot_consistency.svg) | [증빙](evidence/SZ-06_recommendation_snapshot_consistency.md) |
+| SZ-07 | [image_processing_worker](source/SZ-07_image_processing_worker.mmd) | [SVG](rendered/svg/SZ-07_image_processing_worker.svg) | [증빙](evidence/SZ-07_image_processing_worker.md) |
+| SZ-08 | [authentication_refresh_rotation](source/SZ-08_authentication_refresh_rotation.mmd) | [SVG](rendered/svg/SZ-08_authentication_refresh_rotation.svg) | [증빙](evidence/SZ-08_authentication_refresh_rotation.md) |
+| SZ-09 | [cicd_blue_green_deployment](source/SZ-09_cicd_blue_green_deployment.mmd) | [SVG](rendered/svg/SZ-09_cicd_blue_green_deployment.svg) | [증빙](evidence/SZ-09_cicd_blue_green_deployment.md) |
+| SZ-10 | [approval_gated_database_migration](source/SZ-10_approval_gated_database_migration.mmd) | [SVG](rendered/svg/SZ-10_approval_gated_database_migration.svg) | [증빙](evidence/SZ-10_approval_gated_database_migration.md) |
+| SZ-11 | [credit_state_transition](source/SZ-11_credit_state_transition.mmd) | [SVG](rendered/svg/SZ-11_credit_state_transition.svg) | [증빙](evidence/SZ-11_credit_state_transition.md) |
+| SZ-12 | [credit_domain_erd](source/SZ-12_credit_domain_erd.dot) | [SVG](rendered/svg/SZ-12_credit_domain_erd.svg) | [증빙](evidence/SZ-12_credit_domain_erd.md) |
+| SZ-13 | [historical_cache_performance](source/SZ-13_historical_cache_performance.json) | [SVG](rendered/svg/SZ-13_historical_cache_performance.svg) | [증빙](evidence/SZ-13_historical_cache_performance.md) |
+| SZ-14 | [test_qa_evidence_cards](source/SZ-14_test_qa_evidence_cards.json) | [SVG](rendered/svg/SZ-14_test_qa_evidence_cards.svg) | [증빙](evidence/SZ-14_test_qa_evidence_cards.md) |
+
+### Compact 파생본
+
+| Master | 범위 | 원본 | SVG | PNG | 상세본 |
+| --- | --- | --- | --- | --- | --- |
+| SZ-01 | system architecture | [원본](source/SZ-01_system_architecture_compact.mmd) | [SVG](rendered/svg/SZ-01_system_architecture_compact.svg) | [PNG](rendered/png/SZ-01_system_architecture_compact.png) | [증빙](evidence/SZ-01_system_architecture.md) |
+| SZ-03 | credit transaction sequence | [원본](source/SZ-03_credit_transaction_sequence_compact.mmd) | [SVG](rendered/svg/SZ-03_credit_transaction_sequence_compact.svg) | [PNG](rendered/png/SZ-03_credit_transaction_sequence_compact.png) | [증빙](evidence/SZ-03_credit_transaction_sequence.md) |
+| SZ-07 | image processing recovery | [원본](source/SZ-07_image_processing_recovery_compact.mmd) | [SVG](rendered/svg/SZ-07_image_processing_recovery_compact.svg) | [PNG](rendered/png/SZ-07_image_processing_recovery_compact.png) | [증빙](evidence/SZ-07_image_processing_recovery.md) |
+| SZ-08 | authorization boundaries | [원본](source/SZ-08_authorization_boundaries_compact.mmd) | [SVG](rendered/svg/SZ-08_authorization_boundaries_compact.svg) | [PNG](rendered/png/SZ-08_authorization_boundaries_compact.png) | [증빙](evidence/SZ-08_authorization_boundaries.md) |
+| SZ-08 | refresh concurrency | [원본](source/SZ-08_refresh_concurrency_compact.mmd) | [SVG](rendered/svg/SZ-08_refresh_concurrency_compact.svg) | [PNG](rendered/png/SZ-08_refresh_concurrency_compact.png) | [증빙](evidence/SZ-08_refresh_concurrency.md) |
+| SZ-12 | credit domain erd | [원본](source/SZ-12_credit_domain_erd_compact.dot) | [SVG](rendered/svg/SZ-12_credit_domain_erd_compact.svg) | [PNG](rendered/png/SZ-12_credit_domain_erd_compact.png) | [증빙](evidence/SZ-12_credit_domain_erd.md) |
+
+SZ-14 Master에 8개 카드의 편집 데이터를 함께 관리한다. 기존 10페이지 구성은 유지한다.

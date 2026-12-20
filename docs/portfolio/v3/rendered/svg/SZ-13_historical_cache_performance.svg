@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Historical cache response time">
+<rect x="0" y="0" width="1200" height="630" rx="0" fill="#ffffff" stroke="none"/>
+<text x="65" y="69" font-family="DejaVu Sans, sans-serif" font-size="22" font-weight="700" fill="#425c77">HISTORICAL MEASUREMENT</text>
+<text x="65" y="128" font-family="DejaVu Sans, sans-serif" font-size="45" font-weight="700" fill="#142a43">Cache response time</text>
+<text x="65" y="173" font-family="DejaVu Sans, sans-serif" font-size="23" font-weight="400" fill="#425c77">Same request · historical observation</text>
+<rect x="270.0" y="223" width="1" height="210" rx="0" fill="#cad6e2" stroke="none"/>
+<text x="270.0" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#425c77">0</text>
+<rect x="467.1428571428571" y="223" width="1" height="210" rx="0" fill="#cad6e2" stroke="none"/>
+<text x="467.1428571428571" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#425c77">10,000</text>
+<rect x="664.2857142857142" y="223" width="1" height="210" rx="0" fill="#cad6e2" stroke="none"/>
+<text x="664.2857142857142" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#425c77">20,000</text>
+<rect x="861.4285714285714" y="223" width="1" height="210" rx="0" fill="#cad6e2" stroke="none"/>
+<text x="861.4285714285714" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#425c77">30,000</text>
+<text x="65" y="288" font-family="DejaVu Sans, sans-serif" font-size="25" font-weight="700" fill="#142a43">Cache Miss</text>
+<rect x="270" y="247" width="619.9945714285715" height="62" rx="0" fill="#46668f" stroke="none"/>
+<text x="905.9945714285715" y="288" font-family="DejaVu Sans, sans-serif" font-size="28" font-weight="700" fill="#142a43">31,449 ms</text>
+<text x="65" y="393" font-family="DejaVu Sans, sans-serif" font-size="25" font-weight="700" fill="#142a43">Cache Hit</text>
+<rect x="270" y="352" width="1.7545714285714287" height="62" rx="0" fill="#327b73" stroke="none"/>
+<text x="287.7545714285714" y="393" font-family="DejaVu Sans, sans-serif" font-size="28" font-weight="700" fill="#142a43">89 ms</text>
+<text x="1010" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#425c77">Milliseconds</text>
+<text x="65" y="533" font-family="DejaVu Sans, sans-serif" font-size="25" font-weight="700" fill="#142a43">353.4× miss-to-hit ratio  ·  99.72% lower response time</text>
+<text x="65" y="579" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#425c77">Historical comparison only. Current service performance may differ.</text>
+</svg>

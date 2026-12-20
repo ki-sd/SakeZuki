@@ -1,0 +1,146 @@
+[
+  {
+    "title": "Credit idempotency",
+    "artifacts": "SZ-03 · SZ-11 · SZ-12",
+    "risk": "Duplicate reservation or double refund",
+    "evidence": "Same-key concurrency and restart refund",
+    "result": "Static review · PASS",
+    "source": "B02 · Technical SHA",
+    "scope": "MySQL test code reviewed",
+    "tests": [
+      [
+        "backend/src/test/java/com/sakezuki/backend/auth/CreditMySqlIntegrationTests.java",
+        "concurrentSameKeyHasExactlyOneReservationOwner"
+      ],
+      [
+        "backend/src/test/java/com/sakezuki/backend/auth/CreditMySqlIntegrationTests.java",
+        "failureAndRestartRecoveryRefundOnlyOnceAndLateCompletionFails"
+      ]
+    ]
+  },
+  {
+    "title": "Candidate validation",
+    "artifacts": "SZ-04",
+    "risk": "Malformed evaluation is published",
+    "evidence": "Reject invalid candidates and refund",
+    "result": "Static review · PASS",
+    "source": "B03 · Technical SHA",
+    "scope": "Candidate and payment test code reviewed",
+    "tests": [
+      [
+        "backend/src/test/java/com/sakezuki/backend/recommend/service/CandidateRankerTests.java",
+        "malformedEvaluationsAreRejected"
+      ],
+      [
+        "backend/src/test/java/com/sakezuki/backend/auth/CreditMySqlIntegrationTests.java",
+        "invalidCandidateEvaluationRefundsAndDoesNotPublish"
+      ]
+    ]
+  },
+  {
+    "title": "Cache & personalization",
+    "artifacts": "SZ-05",
+    "risk": "Stale writes or ranking across grades",
+    "evidence": "Expired generation and grade protection",
+    "result": "Static review · PASS",
+    "source": "B03 · Technical SHA",
+    "scope": "Cache and ranker test code reviewed",
+    "tests": [
+      [
+        "backend/src/test/java/com/sakezuki/backend/recommend/service/CandidateEvaluationCacheMySqlTests.java",
+        "expiredGenerationNeverOverwritesAnotherSlotsPublishedEvaluation"
+      ],
+      [
+        "backend/src/test/java/com/sakezuki/backend/recommend/service/CandidateRankerTests.java",
+        "gradeAndUnknownTasteProtectBasePositions"
+      ]
+    ]
+  },
+  {
+    "title": "Snapshot consistency",
+    "artifacts": "SZ-06",
+    "risk": "Shared cache refresh changes paid history",
+    "evidence": "Reuse assessments and preserve snapshots",
+    "result": "Static review · PASS",
+    "source": "B03 · Technical SHA",
+    "scope": "History test code reviewed",
+    "tests": [
+      [
+        "backend/src/test/java/com/sakezuki/backend/auth/CreditMySqlIntegrationTests.java",
+        "candidateCacheSharesEvaluationAndPreservesPaidSnapshotsAcrossRefresh"
+      ]
+    ]
+  },
+  {
+    "title": "Image job recovery",
+    "artifacts": "SZ-07",
+    "risk": "Late worker creates delivery intent",
+    "evidence": "Generation fence after a new claim",
+    "result": "Independent QA · PASS",
+    "source": "PR #85 · Batch 4 approval",
+    "scope": "Docs QA + static test review",
+    "tests": [
+      [
+        "backend/src/test/java/com/sakezuki/backend/ugc/UgcMySqlTests.java",
+        "lateStagingReadCannotCreateDeliveryIntentAfterNewWorkerClaims"
+      ]
+    ]
+  },
+  {
+    "title": "Refresh & authorization",
+    "artifacts": "SZ-08",
+    "risk": "Duplicate refresh or stale client request",
+    "evidence": "401 retries once; replay revokes family",
+    "result": "Mock run · PASS + static review",
+    "source": "B05 · Technical SHA",
+    "scope": "Mocked client + DB code review",
+    "tests": [
+      [
+        "frontend/tests/auth.test.mjs",
+        "401 retries a protected request once with the original generation"
+      ],
+      [
+        "backend/src/test/java/com/sakezuki/backend/auth/AuthMySqlIntegrationTests.java",
+        "concurrentRotationCommitsReplayRevocationUnderMySqlRepeatableRead"
+      ],
+      [
+        "backend/src/test/java/com/sakezuki/backend/auth/AuthSecurityTests.java",
+        "oauthOrCookieSessionCannotAuthenticateProtectedApi"
+      ]
+    ]
+  },
+  {
+    "title": "Blue / Green cutover",
+    "artifacts": "SZ-09",
+    "risk": "Candidate or shared auth fails at switch",
+    "evidence": "Isolated Nginx and shared-auth checks",
+    "result": "CI #87 · PASS",
+    "source": "verify · run 50590834916",
+    "scope": "CI fixtures on Batch 6 head",
+    "tests": [
+      [
+        "deploy/blue-green/test_nginx_slots.py",
+        "Nginx cutover and recovery"
+      ],
+      [
+        "deploy/blue-green/test_auth_slots.py",
+        "Shared auth across slots"
+      ]
+    ]
+  },
+  {
+    "title": "Migration isolation",
+    "artifacts": "SZ-10",
+    "risk": "Runtime DDL or invalid migration inputs",
+    "evidence": "Runtime DDL denied; V25 to V29 rehearsal",
+    "result": "CI #87 · PASS",
+    "source": "Migration job · run 50590834916",
+    "scope": "Isolated MySQL on Batch 6 head",
+    "tests": [
+      [
+        "deploy/blue-green/test_migration_driver_mysql.py",
+        "Runtime DDL denial and V25 to V29 migration"
+      ]
+    ]
+  }
+]

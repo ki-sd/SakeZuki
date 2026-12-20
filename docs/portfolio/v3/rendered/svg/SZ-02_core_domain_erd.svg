@@ -163,7 +163,7 @@
 <!-- Legend -->
 <g id="node8" class="node">
 <title>Legend</title>
-<text text-anchor="middle" x="756" y="-16.4" font-family="DejaVu Sans" font-size="12.00" fill="#142a43">PK = primary key &#160;&#160;&#160;FK = foreign key &#160;&#160;&#160;UQ = unique key &#160;&#160;&#160;* = nullable</text>
+<text text-anchor="middle" x="756" y="-16.4" font-family="DejaVu Sans" font-size="12.00" fill="#142a43">PK = primary key &#160;&#160;&#160;FK = foreign key &#160;&#160;&#160;UQ = unique key &#160;&#160;&#160;[nullable] = NULL allowed</text>
 <text text-anchor="middle" x="756" y="-3.4" font-family="DejaVu Sans" font-size="12.00" fill="#142a43">Multiplicity at each end counts rows on that end for one row on the opposite end.</text>
 </g>
 <!-- SAKE_SOURCE&#45;&gt;Legend -->
