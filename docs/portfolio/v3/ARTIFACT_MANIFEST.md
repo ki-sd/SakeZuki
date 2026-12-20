@@ -37,3 +37,12 @@ Technical Source SHA `717f164e4ed5aeb936d743a1268698dde084e1af`
 | SZ-06 Recommendation Snapshot Consistency | [Mermaid](source/SZ-06_recommendation_snapshot_consistency.mmd) · [SVG](rendered/svg/SZ-06_recommendation_snapshot_consistency.svg) · [PNG](rendered/png/SZ-06_recommendation_snapshot_consistency.png) | [증빙](evidence/SZ-06_recommendation_snapshot_consistency.md) |
 
 [Batch 3 검수 및 재현 보고서](reports/B03.md)
+
+## Batch 4 · 이미지 처리와 장애 복구
+
+7페이지 주도식은 사용자 첨부가 승인 작업을 거쳐 공개되는 흐름을 보여 준다. 보조 도식은 업로드 뒤 멈춘 워커와 작업을 재선점한 워커를 비교한다. [B04 보고서](reports/B04.md)에 검증 범위를 기록했다.
+
+| SZ-07 | 원본 | 벡터 | 래스터 | 코드와 재현 |
+| --- | --- | --- | --- | --- |
+| Image Processing Worker Pipeline | [Mermaid](source/SZ-07_image_processing_worker.mmd) | [SVG](rendered/svg/SZ-07_image_processing_worker.svg) | [PNG](rendered/png/SZ-07_image_processing_worker.png) | [증빙](evidence/SZ-07_image_processing_worker.md) |
+| Approval Job Recovery · 보조 | [Mermaid](source/SZ-07_image_processing_recovery.mmd) | [SVG](rendered/svg/SZ-07_image_processing_recovery.svg) | [PNG](rendered/png/SZ-07_image_processing_recovery.png) | [증빙](evidence/SZ-07_image_processing_recovery.md) |
