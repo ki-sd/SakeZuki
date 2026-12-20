@@ -4,7 +4,7 @@
 
 | 페이지 | 확인할 주장 | 면접에서 열 자료와 증빙 |
 | --- | --- | --- |
-| 1 | 사케를 검색하고 상품 상세를 확인한 뒤, 음식에 어울리는 사케를 추천받을 수 있습니다. | UI-01의 URL 복원 및 검색 회귀를 설명한다. [UI-01_SEARCH_HOME](../../development/UI-01_SEARCH_HOME.md) · [README](../../../README.md) |
+| 1 | 사케를 검색하고 상품 상세를 확인한 뒤, 음식에 어울리는 사케를 추천받을 수 있습니다. | UI-01의 URL 복원 및 검색 회귀를 설명한다. [UI-01_SEARCH_HOME](https://github.com/ki-sd/SakeZuki/blob/717f164e4ed5aeb936d743a1268698dde084e1af/docs/development/UI-01_SEARCH_HOME.md) · [README](https://github.com/ki-sd/SakeZuki/blob/717f164e4ed5aeb936d743a1268698dde084e1af/README.md) |
 | 2 | Nginx가 활성 슬롯으로 요청을 보내고, Spring Boot가 공유 MySQL을 사용합니다. | OCI 드라이버 위치와 카탈로그 ERD를 함께 열어 설명한다. [SZ-01_system_architecture](evidence/SZ-01_system_architecture.md) · [SZ-02_core_domain_erd](evidence/SZ-02_core_domain_erd.md) |
 | 3 | 같은 요청 키에는 하나의 예약만 만들고, 실패하거나 만료된 예약은 한 번만 복구합니다. | SZ-11에서 전이 조건을, SZ-12 Compact에서 회원·원장 관계를 설명한다. [SZ-03_credit_transaction_sequence](evidence/SZ-03_credit_transaction_sequence.md) · [SZ-11_credit_state_transition](evidence/SZ-11_credit_state_transition.md) · [SZ-12_credit_domain_erd](evidence/SZ-12_credit_domain_erd.md) |
 | 4 | MySQL이 후보를 좁히고, 서버가 모델 평가를 검증한 뒤 실제 카탈로그의 사케를 반환합니다. | 후보 조건과 정미보합 검증 범위는 SZ-04 증빙을 연다. [SZ-04_db_candidate_recommendation](evidence/SZ-04_db_candidate_recommendation.md) |

@@ -16,6 +16,6 @@
 | 9 | SZ-09 | [SZ-09_cicd_blue_green_deployment.svg](rendered/svg/SZ-09_cicd_blue_green_deployment.svg) · [PNG](rendered/png/SZ-09_cicd_blue_green_deployment.png) | 주도식 · 검증부터 트래픽 전환까지 한 장에 표시 | 본문 폭 94% | Master · 흐름 또는 수치 보존 | 동일 Master의 PNG |
 | 10 | SZ-10 | [SZ-10_approval_gated_database_migration.svg](rendered/svg/SZ-10_approval_gated_database_migration.svg) · [PNG](rendered/png/SZ-10_approval_gated_database_migration.png) | 주도식 · 승인·격리·실패 경계가 세 단계로 보임 | 본문 폭 94% | Master · 흐름 또는 수치 보존 | 동일 Master의 PNG |
 
-UI-01 이미지는 기존 격리 QA의 1440px 캡처 원본을 한 번만 보관한다. 목록에는 화면 비교용 고정 응답을 사용했다. [UI-01 검증 기록](../../development/UI-01_SEARCH_HOME.md)
+UI-01 이미지는 기존 격리 QA의 1440px 캡처 원본을 한 번만 보관한다. 목록에는 화면 비교용 고정 응답을 사용했다. [UI-01 검증 기록](https://github.com/ki-sd/SakeZuki/blob/717f164e4ed5aeb936d743a1268698dde084e1af/docs/development/UI-01_SEARCH_HOME.md)
 
 페이지 2의 SZ-02, 3의 SZ-11·12, 7의 Recovery Compact, 8의 Refresh 및 Authorization Compact는 면접 또는 대체용이다. SZ-14 Master는 면접 자료로 두고 3페이지에 정적 검토 근거 한 줄을 사용한다. [면접 색인](INTERVIEW_REFERENCE_MAP.md)

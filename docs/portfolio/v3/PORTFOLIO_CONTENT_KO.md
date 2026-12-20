@@ -26,7 +26,7 @@
 - **근거** UI-01에서 기존 경로 호환과 목록·검색·상세 진입을 격리 검증했다.
 - **삽입 이미지** [UI-01_search_home_1440.png](assets/screens/UI-01_search_home_1440.png)
 - **배치** 우측 56% · 상단 검색과 첫 카드 행 중심
-- **면접** UI-01의 URL 복원 및 검색 회귀를 설명한다. [UI-01_SEARCH_HOME](../../development/UI-01_SEARCH_HOME.md) · [README](../../../README.md)
+- **면접** UI-01의 URL 복원 및 검색 회귀를 설명한다. [UI-01_SEARCH_HOME](https://github.com/ki-sd/SakeZuki/blob/717f164e4ed5aeb936d743a1268698dde084e1af/docs/development/UI-01_SEARCH_HOME.md) · [README](https://github.com/ki-sd/SakeZuki/blob/717f164e4ed5aeb936d743a1268698dde084e1af/README.md)
 - **주의** 이미지는 기존 UI-01 격리 캡처다. 현재 운영 화면·상품 이미지 보급률·회원 기능 활성의 근거로 사용하지 않는다.
 
 ## 02 · 시스템 아키텍처 | 하나의 진입점
