@@ -1,0 +1,32 @@
+---
+title: SZ-06 · Personal recommendation history
+config:
+  flowchart:
+    useMaxWidth: false
+    rankSpacing: 44
+    nodeSpacing: 30
+---
+flowchart TB
+    subgraph Initial["A  ·  New chargeable request"]
+        direction LR
+        A["Reserve 1 credit<br/>Capture eligible taste"] --> B["Rank shared evaluations<br/>Build personal top 3"]
+        B --> C["Serialize personal result<br/>Save on completion"]
+        C --> D["Return saved details<br/>with current images"]
+    end
+    subgraph Stored["MySQL  ·  RECOMMEND_REQUEST"]
+        direction LR
+        X["result_snapshot<br/>Order, details and reasons"] --- Y["Independent of later changes<br/>to taste, cache or catalog text"]
+        Y --- Z["expires_at_epoch<br/>Default window 30 days"]
+    end
+    subgraph History["B  ·  Later history detail"]
+        direction LR
+        E["Authenticate member<br/>Find owned request"] --> F["Require COMPLETED<br/>Check expiry and snapshot"]
+        F --> G["Read stored result<br/>No debit or Gemini call"]
+        G --> H["Project managed URLs<br/>Return saved details"]
+    end
+    Initial -->|Save once| Stored
+    Stored -->|Replay by request ID| History
+    classDef store fill:#eaf6f3,stroke:#3d7f73,color:#163a37
+    classDef image fill:#fff5e5,stroke:#a7762e,color:#4a3419
+    class X,Y,Z store
+    class D,H image

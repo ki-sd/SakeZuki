@@ -1,0 +1,33 @@
+---
+title: SZ-04 · Food to sake | Candidate generation on a cache miss
+config:
+  flowchart:
+    useMaxWidth: false
+    rankSpacing: 40
+    nodeSpacing: 28
+---
+flowchart TB
+    subgraph Search["Candidate mode enabled  ·  Catalog retrieval"]
+        direction LR
+        A["Normalize dish,<br/>method and seasoning"] --> B["Gemini analyzes<br/>pairing conditions"]
+        B --> C["MySQL scores profiles<br/>Style 3 · Meter 2<br/>Acidity 2 · Polishing 1"]
+        C --> D["Up to 40 IDs<br/>Score DESC · ID ASC"]
+    end
+    subgraph Assess["Gemini assessment  ·  Limited to offered IDs"]
+        direction LR
+        E["Load catalog facts<br/>for selected IDs"] --> F["Send dish, IDs, style<br/>and numeric ranges"]
+        F --> G["3–10 assessments<br/>STRONG or GOOD<br/>Rank, reason, evidence"]
+        G --> H["Validate IDs, ranks,<br/>evidence and freshness"]
+    end
+    subgraph Result["Backend selection  ·  Validated assessments only"]
+        direction LR
+        I["Publish shared<br/>evaluation"] --> J["Sort by grade and rank<br/>Optional taste adjustment"]
+        J --> K["Select top 3"]
+        K --> L["Build catalog cards<br/>and pairing reasons"]
+    end
+    Search --> Assess
+    Assess --> Result
+    classDef model fill:#fff5e5,stroke:#a7762e,color:#4a3419
+    classDef data fill:#eaf6f3,stroke:#3d7f73,color:#163a37
+    class B,F,G model
+    class C,D,E,I,K,L data
