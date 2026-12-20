@@ -1,0 +1,48 @@
+---
+title: SZ-03 · Credit transaction sequence
+---
+sequenceDiagram
+    accTitle: Credit transaction sequence
+    accDescr: A chargeable recommendation reserves credit before finding or generating a result. Completion saves the personal snapshot and finalizes the existing debit.
+    actor C as Client
+    participant API as Recommendation<br/>API
+    participant P as Paid request<br/>service
+    participant T as Credit<br/>transactions
+    participant DB as MySQL
+    participant Cache as Shared cache
+    participant G as Gemini API
+
+    C->>API: POST with Idempotency-Key
+    API->>P: Member, input and approval
+    Note over P: Validate UUID<br/>and input
+    P->>T: Reserve chargeable request
+    rect rgb(232, 241, 249)
+        Note over T,DB: TX 1 · Reserve a new chargeable request
+        T->>DB: Lock member and account · look up key
+        T->>DB: Debit balance and grant · track daily use
+        T->>DB: Insert RESERVED request and RESERVE (−1)
+        DB-->>T: Commit
+    end
+    T-->>P: Reservation owner
+
+    Note over P,G: Result generation runs outside the credit transactions
+    P->>Cache: Read shared recommendation data
+    alt Usable cache hit
+        Cache-->>P: Reuse cached data · skip Gemini
+    else Cache miss after guarded recheck
+        P->>G: Generate recommendation data
+        G-->>P: Model response
+        Note over P,G: Validate output and catalog candidates as applicable
+        P->>Cache: Store generated data
+    end
+    Note over P: Serialize the<br/>personal result
+    P->>T: Finalize request and snapshot
+    rect rgb(232, 241, 249)
+        Note over T,DB: TX 2 · Finalize the existing reservation
+        T->>DB: Lock rows · require RESERVED
+        T->>DB: Save snapshot · COMPLETED + COMMIT (0)
+        DB-->>T: Commit
+    end
+    T-->>P: Completed snapshot
+    P-->>API: Apply current images
+    API-->>C: 200 · Personal result
