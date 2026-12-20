@@ -1,0 +1,34 @@
+---
+title: SZ-09 · From verified commit to live traffic
+config:
+  flowchart:
+    useMaxWidth: false
+    rankSpacing: 42
+    nodeSpacing: 26
+---
+flowchart TB
+    subgraph CI["01   ·   GitHub Actions    /    PRs verify ARM64 startup · Only eligible main pushes publish"]
+        direction LR
+        A["Main push<br/>Required jobs pass<br/>Publishing enabled"] --> B["Build on ARM64<br/>Test HTTP and HTTPS"]
+        B --> C["Push both images<br/>to GHCR"]
+        C --> D["Release artifact<br/>Commit + digests<br/>Migration tree"]
+    end
+    subgraph CD["02   ·   Jenkins to OCI    /    Standard deployment with the same migration tree"]
+        direction LR
+        E["Jenkins verifies<br/>main tip and run"] --> F["Match artifact<br/>to run and attempt"]
+        F --> G["Restricted SSH<br/>Check active slot<br/>Send release"]
+        G --> H["OCI driver pulls<br/>images by digest"]
+    end
+    subgraph Live["03   ·   Blue and Green share MySQL    /    Keep the active slot until checks pass"]
+        direction LR
+        I["Start inactive slot<br/>Check readiness<br/>and policy parity"] --> J["Switch upstream<br/>Test and reload Nginx"]
+        J --> K["Check HTTPS locally<br/>and publicly"]
+        K -->|Pass| L["Drain old workers<br/>Retire old slot"]
+        K -->|Fail| M["Attempt to restore<br/>previous route"]
+    end
+    CI --> CD
+    CD --> Live
+    classDef data fill:#eaf6f3,stroke:#3d7f73,color:#163a37
+    classDef gate fill:#fff5e5,stroke:#a7762e,color:#4a3419
+    class C,D,H,L data
+    class E,F,M gate
