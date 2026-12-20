@@ -1,0 +1,33 @@
+---
+title: SZ-07 · From private attachment to public image
+config:
+  flowchart:
+    useMaxWidth: false
+    rankSpacing: 36
+    nodeSpacing: 24
+---
+flowchart TB
+    subgraph Intake["01   ·   Upload and admin review    /    Delivery runs asynchronously"]
+        direction LR
+        A["Check JPEG or PNG<br/>Scale to fit and encode"] --> B["R2 · STAGING<br/>Verify converted bytes"]
+        B --> C["Confirm product match<br/>and public web rights"]
+        C --> D["MySQL · Save grant<br/>and PENDING job"]
+    end
+    subgraph Promote["02   ·   Approval worker    /    R2 transfers run outside MySQL transactions"]
+        direction LR
+        E["MySQL · Claim due job<br/>PROCESSING · 240 s"] --> F["Recheck lease and grant<br/>Read verified STAGING"]
+        F --> G["MySQL · Record<br/>delivery intent"]
+        G --> H["R2 · DELIVERY<br/>Reuse or create copy<br/>Verify bytes and headers"]
+    end
+    subgraph Serve["03   ·   Publication and reads    /    A verified object alone stays private"]
+        direction LR
+        I["MySQL · Check version<br/>Mark object VERIFIED"] --> J["Approval transaction<br/>Link after recheck<br/>Mark job COMPLETED"]
+        J --> K["Public view filters<br/>by current rights<br/>and stop records"]
+        K --> L["Image API<br/>Verify and recheck<br/>before serving bytes"]
+    end
+    Intake --> Promote
+    Promote --> Serve
+    classDef store fill:#fff5e5,stroke:#a7762e,color:#4a3419
+    classDef db fill:#eaf6f3,stroke:#3d7f73,color:#163a37
+    class B,H store
+    class D,E,G,I,J,K db

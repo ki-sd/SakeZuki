@@ -1,0 +1,34 @@
+---
+title: SZ-07 · Approval job recovery across worker generations
+config:
+  sequence:
+    actorMargin: 105
+    width: 215
+    messageMargin: 24
+---
+sequenceDiagram
+    participant A as Worker A
+    participant D as MySQL · Job row
+    participant B as Worker B
+    participant R as R2 · Delivery
+    A->>D: Claim due PENDING job
+    D-->>A: PROCESSING · Generation 1
+    A->>D: Save delivery intent
+    A->>R: Create missing copy
+    alt Transient I/O error
+        A->>D: RETRYABLE_FAILURE
+        Note over A,D: Retry after 30, 60 or 120 seconds
+    else Stall after upload
+        Note over A,D: PROCESSING lease expires after 240 s
+        B->>D: Lock due row · Skip locked jobs
+        D-->>B: PROCESSING · Generation 2
+        B->>R: Verify existing copy
+        R-->>B: Matching bytes and metadata
+        B->>D: Mark object VERIFIED
+        B->>D: Publish + COMPLETED
+        A->>D: Late write with generation 1
+        D-->>A: Reject stale owner
+    else Integrity failure
+        A->>D: REQUIRES_REVIEW
+    end
+    Note over A,R: Active jobs can be CANCELLED by an admin  ·  Four attempts maximum per job
