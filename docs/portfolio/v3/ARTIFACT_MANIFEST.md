@@ -106,3 +106,16 @@ Technical Source SHA `717f164e4ed5aeb936d743a1268698dde084e1af`
 | SZ-12 | credit domain erd | [원본](source/SZ-12_credit_domain_erd_compact.dot) | [SVG](rendered/svg/SZ-12_credit_domain_erd_compact.svg) | [PNG](rendered/png/SZ-12_credit_domain_erd_compact.png) | [증빙](evidence/SZ-12_credit_domain_erd.md) |
 
 SZ-14 Master에 8개 카드의 편집 데이터를 함께 관리한다. 기존 10페이지 구성은 유지한다.
+
+## S4 제작 파일
+
+| 파일 | 역할 |
+| --- | --- |
+| [PORTFOLIO_CONTENT_KO.md](PORTFOLIO_CONTENT_KO.md) | 10페이지의 복사 문구와 기술 설명 |
+| [SLIDE_ASSET_MAP.md](SLIDE_ASSET_MAP.md) | 최종 삽입 이미지, 배치, 대체안 |
+| [CANVA_BUILD_GUIDE.md](CANVA_BUILD_GUIDE.md) | 편집 텍스트와 이미지 적용 기준 |
+| [INTERVIEW_REFERENCE_MAP.md](INTERVIEW_REFERENCE_MAP.md) | 페이지별 증빙과 면접용 상세본 |
+| [UI-01_search_home_1440.png](assets/screens/UI-01_search_home_1440.png) | 1페이지용 기존 격리 캡처 원본 |
+| [reports/S4.md](reports/S4.md) | 최종 통합 검수와 범위 |
+
+Master 14개 및 시각 산출물 24종을 유지한다. UI 캡처는 별도 제작 재료다. SZ-02의 원본과 렌더링에는 `[nullable]` 정정을 반영했다. SZ-13의 정정은 증빙에 반영했다.
