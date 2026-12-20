@@ -27,3 +27,13 @@ Technical Source SHA `717f164e4ed5aeb936d743a1268698dde084e1af`
 | SZ-12 | [DOT](source/SZ-12_credit_domain_erd.dot) | [SVG](rendered/svg/SZ-12_credit_domain_erd.svg) · [PNG](rendered/png/SZ-12_credit_domain_erd.png) | Graphviz `dot` 2.42.4 |
 
 [증빙 SZ-03](evidence/SZ-03_credit_transaction_sequence.md) · [증빙 SZ-11](evidence/SZ-11_credit_state_transition.md) · [증빙 SZ-12](evidence/SZ-12_credit_domain_erd.md) · [B02 보고서](reports/B02.md)
+
+## Batch 3
+
+| 산출물 | 원본 및 렌더링 | 구현 근거 |
+| --- | --- | --- |
+| SZ-04 DB Candidate Recommendation Pipeline | [Mermaid](source/SZ-04_db_candidate_recommendation.mmd) · [SVG](rendered/svg/SZ-04_db_candidate_recommendation.svg) · [PNG](rendered/png/SZ-04_db_candidate_recommendation.png) | [증빙](evidence/SZ-04_db_candidate_recommendation.md) |
+| SZ-05 Shared Candidate Cache & Personalization | [Mermaid](source/SZ-05_shared_candidate_cache_personalization.mmd) · [SVG](rendered/svg/SZ-05_shared_candidate_cache_personalization.svg) · [PNG](rendered/png/SZ-05_shared_candidate_cache_personalization.png) | [증빙](evidence/SZ-05_shared_candidate_cache_personalization.md) |
+| SZ-06 Recommendation Snapshot Consistency | [Mermaid](source/SZ-06_recommendation_snapshot_consistency.mmd) · [SVG](rendered/svg/SZ-06_recommendation_snapshot_consistency.svg) · [PNG](rendered/png/SZ-06_recommendation_snapshot_consistency.png) | [증빙](evidence/SZ-06_recommendation_snapshot_consistency.md) |
+
+[Batch 3 검수 및 재현 보고서](reports/B03.md)

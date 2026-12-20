@@ -1,0 +1,35 @@
+---
+title: SZ-05 · Shared candidate evaluations and individual rankings
+config:
+  sequence:
+    actorMargin: 95
+    width: 220
+    messageMargin: 20
+---
+sequenceDiagram
+    participant S as Candidate service
+    participant DB as MySQL · V29<br/>and catalog
+    participant Guard as Generation guard
+    participant AI as Gemini
+    participant R as Backend ranker
+    S->>DB: Namespace + food key
+    DB-->>S: Evaluation and catalog facts
+    alt Fresh hit with 3+ matching fingerprints
+        Note over S,AI: Reuse matching assessments and skip generation
+    else Missing, expired or too few matches
+        S->>Guard: Acquire local or shared lock
+        Guard->>DB: Recheck cache and catalog
+        opt Still missing and within the UTC budget
+            S->>DB: Recheck and claim generation
+            S->>AI: Analyze dish and assess DB candidates
+            AI-->>S: Structured assessments
+            S->>DB: Verify facts and publish evaluation
+        end
+        Guard-->>S: Release lock after reuse or generation
+    end
+    Note over S,R: One shared evaluation · Separate requests with eligible taste settings
+    S->>R: Member A · SWEET at reservation
+    R-->>S: Personal top 3 for A
+    S->>R: Member B · DRY at reservation
+    R-->>S: Personal top 3 for B
+    Note over S,R: Taste changes order within a grade · Default rise of one place · New chargeable requests still cost one credit
