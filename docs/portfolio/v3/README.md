@@ -69,3 +69,9 @@ PNG는 [산출물 목록](ARTIFACT_MANIFEST.md), 검수 및 기술 범위는 [Ba
 | SZ-14 Test & QA Evidence Cards | [JSON](source/SZ-14_test_qa_evidence_cards.json) | [SVG](rendered/svg/SZ-14_test_qa_evidence_cards.svg) | [PNG](rendered/png/SZ-14_test_qa_evidence_cards.png) | [증빙](evidence/SZ-14_test_qa_evidence_cards.md) |
 
 [Batch 7 검수표](reports/B07.md) · [Master 및 Compact 목록](ARTIFACT_MANIFEST.md#master-artifact-목록)
+
+## S4 · 최종 제작 패키지
+
+[한국어 슬라이드 문구](PORTFOLIO_CONTENT_KO.md) · [10페이지 산출물 배치](SLIDE_ASSET_MAP.md) · [Canva 제작 가이드](CANVA_BUILD_GUIDE.md) · [면접 참조 색인](INTERVIEW_REFERENCE_MAP.md) · [S4 통합 검수](reports/S4.md)
+
+제작에 필요한 원본은 이 디렉터리에 있다. 배치표의 파일을 사용하고 상세 기술은 증빙과 면접 색인에서 확인한다.

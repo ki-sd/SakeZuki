@@ -25,7 +25,7 @@ digraph core_domain {
             <TR><TD ALIGN="LEFT">PK no</TD></TR>
             <TR><TD ALIGN="LEFT">FK brewery_no [required]</TD></TR>
             <TR><TD ALIGN="LEFT">UQ source_id [nullable]</TD></TR>
-            <TR><TD ALIGN="LEFT">UQ (brewery_no, approval_name_key*)</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ (brewery_no, approval_name_key [nullable])</TD></TR>
         </TABLE>
     >]
     SAKE [label=<
@@ -35,7 +35,7 @@ digraph core_domain {
             <TR><TD ALIGN="LEFT">FK brewery_no [required]</TD></TR>
             <TR><TD ALIGN="LEFT">FK brand_no [nullable]</TD></TR>
             <TR><TD ALIGN="LEFT">UQ source_id [nullable]</TD></TR>
-            <TR><TD ALIGN="LEFT">UQ (brewery_no, approval_name_key*)</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ (brewery_no, approval_name_key [nullable])</TD></TR>
         </TABLE>
     >]
     SAKE_RECOMMEND_PROFILE [label=<
