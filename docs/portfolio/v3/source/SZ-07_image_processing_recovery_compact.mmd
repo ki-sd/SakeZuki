@@ -1,0 +1,18 @@
+---
+title: "SZ-07 · Recovering a stalled approval job"
+config:
+  flowchart:
+    useMaxWidth: false
+---
+flowchart LR
+    A["Claim due job<br/>PROCESSING · 240 s lease"] --> B["Record intent<br/>Copy verified bytes to R2"]
+    B -->|"Worker stalls"| C["Lease expires<br/>Claim a new generation"]
+    C --> D["Verify existing copy<br/>Publish with live lease"]
+    C --> E["Reject stale<br/>completion"]
+    B -->|"Transient error"| F["Retry after 30, 60 or 120 s"]
+    F --> A
+    B -->|"Permanent error or exhausted"| G["REQUIRES_REVIEW"]
+    class A,C,D store
+    class E,G boundary
+    classDef store fill:#eaf6f3,stroke:#3d7f73,color:#163a37
+    classDef boundary fill:#fff5e5,stroke:#a7762e,color:#4a3419

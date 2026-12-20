@@ -1,0 +1,16 @@
+---
+title: "SZ-08 · Same-token refresh race"
+config:
+  flowchart:
+    useMaxWidth: false
+---
+flowchart LR
+    A["Same cookie reaches<br/>two refresh requests"] --> B["MySQL · Serialize<br/>member, family, token"]
+    B --> C["First · Mark used<br/>Save next hash"]
+    C -->|"After commit"| D["Second · Reread used token<br/>Commit family revocation"]
+    C --> E["Issue JWT and cookie"]
+    D --> F["401 · Clear cookie<br/>Reject later family JWTs"]
+    class B,C,D store
+    class F boundary
+    classDef store fill:#eaf6f3,stroke:#3d7f73,color:#163a37
+    classDef boundary fill:#fff5e5,stroke:#a7762e,color:#4a3419

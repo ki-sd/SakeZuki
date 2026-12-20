@@ -8,6 +8,7 @@ flowchart LR
     Browser["Browser<br/>Public, member and admin UI"]
 
     subgraph OCI["OCI · Application host"]
+        Deploy["OCI release driver"]
         Edge["Nginx<br/>TLS and active upstreams"]
         subgraph Slot["Selected Blue / Green slot"]
             Web["Next.js<br/>Frontend"]
@@ -25,7 +26,6 @@ flowchart LR
         Actions["GitHub Actions<br/>Verify and build ARM64"]
         Registry["GHCR<br/>Release images"]
         Jenkins["Jenkins CD"]
-        Deploy["OCI release driver"]
     end
 
     Browser -->|"HTTPS · pages and API"| Edge
@@ -50,8 +50,10 @@ flowchart LR
     classDef runtime fill:#eaf6f3,stroke:#3d7f73,color:#163a37
     classDef vendor fill:#fff5e5,stroke:#a7762e,color:#4a3419
     classDef delivery fill:#f0eef9,stroke:#73639b,color:#342755
-    Legend["Dashed arrows · integrations<br/>conditional on configuration"]
-    class Browser,Legend client
+    Legend["Solid · request or release flow<br/>Dashed · configured integration"]
+    class Browser client
+    classDef key fill:#f7f9fc,stroke:#a2b4c8,color:#142a43
+    class Legend key
     class Edge,Web,API,DB runtime
     class OAuth,Challenge,Model,Storage vendor
     class Actions,Registry,Jenkins,Deploy delivery

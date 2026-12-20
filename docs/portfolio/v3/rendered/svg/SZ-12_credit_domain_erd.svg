@@ -34,8 +34,8 @@
 <g id="edge1" class="edge">
 <title>MEMBER&#45;&gt;CREDIT_ACCOUNT</title>
 <path fill="none" stroke="#526881" stroke-width="1.25" d="M565.5,-771.81C565.5,-754.65 565.5,-734.55 565.5,-717.36"/>
-<text text-anchor="middle" x="552.91" y="-729.81" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..1</text>
-<text text-anchor="middle" x="578.09" y="-753.17" font-family="DejaVu Sans" font-size="12.00" fill="#284665">1</text>
+<text text-anchor="middle" x="554.88" y="-730.02" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..1</text>
+<text text-anchor="middle" x="576.12" y="-752.96" font-family="DejaVu Sans" font-size="12.00" fill="#284665">1</text>
 </g>
 <!-- RECOMMEND_REQUEST -->
 <g id="node6" class="node">
@@ -57,8 +57,8 @@
 <g id="edge2" class="edge">
 <title>MEMBER&#45;&gt;RECOMMEND_REQUEST</title>
 <path fill="none" stroke="#526881" stroke-width="1.25" d="M502.46,-802.74C393.82,-784.74 173.92,-730.87 79.5,-582 28.99,-502.36 59.18,-397.08 97.54,-317.22"/>
-<text text-anchor="middle" x="79.66" y="-323.07" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..*</text>
-<text text-anchor="middle" x="489.44" y="-784.46" font-family="DejaVu Sans" font-size="12.00" fill="#284665">1</text>
+<text text-anchor="middle" x="81.36" y="-324.07" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..*</text>
+<text text-anchor="middle" x="488.88" y="-786.36" font-family="DejaVu Sans" font-size="12.00" fill="#284665">1</text>
 </g>
 <!-- CREDIT_LEDGER -->
 <g id="node7" class="node">
@@ -78,8 +78,8 @@
 <g id="edge3" class="edge">
 <title>MEMBER&#45;&gt;CREDIT_LEDGER</title>
 <path fill="none" stroke="#526881" stroke-width="1.25" d="M628.54,-802.74C737.18,-784.74 957.08,-730.87 1051.5,-582 1106.59,-495.15 1085.94,-373.71 1060.99,-291.24"/>
-<text text-anchor="middle" x="1053.09" y="-306.51" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..*</text>
-<text text-anchor="middle" x="646.1" y="-809.22" font-family="DejaVu Sans" font-size="12.00" fill="#284665">1</text>
+<text text-anchor="middle" x="1055.04" y="-306.18" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..*</text>
+<text text-anchor="middle" x="645.95" y="-807.26" font-family="DejaVu Sans" font-size="12.00" fill="#284665">1</text>
 </g>
 <!-- CREDIT_GRANT -->
 <g id="node3" class="node">
@@ -100,8 +100,8 @@
 <g id="edge6" class="edge">
 <title>CREDIT_ACCOUNT&#45;&gt;CREDIT_GRANT</title>
 <path fill="none" stroke="#526881" stroke-width="1.25" d="M631.8,-636.81C659.88,-620.09 692.89,-600.25 722.5,-582 727.95,-578.64 733.5,-575.2 739.1,-571.72"/>
-<text text-anchor="middle" x="719.25" y="-566.14" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..*</text>
-<text text-anchor="middle" x="651.6" y="-636.56" font-family="DejaVu Sans" font-size="12.00" fill="#284665">1</text>
+<text text-anchor="middle" x="727.9" y="-594.83" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..*</text>
+<text text-anchor="middle" x="643.48" y="-607.72" font-family="DejaVu Sans" font-size="12.00" fill="#284665">1</text>
 </g>
 <!-- CREDIT_DAILY_USAGE -->
 <g id="node4" class="node">
@@ -119,8 +119,8 @@
 <g id="edge5" class="edge">
 <title>CREDIT_ACCOUNT&#45;&gt;CREDIT_DAILY_USAGE</title>
 <path fill="none" stroke="#526881" stroke-width="1.25" d="M565.5,-636.88C565.5,-610.17 565.5,-574.15 565.5,-543.15"/>
-<text text-anchor="middle" x="552.91" y="-555.59" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..*</text>
-<text text-anchor="middle" x="578.09" y="-618.24" font-family="DejaVu Sans" font-size="12.00" fill="#284665">1</text>
+<text text-anchor="middle" x="554.88" y="-555.8" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..*</text>
+<text text-anchor="middle" x="576.12" y="-618.03" font-family="DejaVu Sans" font-size="12.00" fill="#284665">1</text>
 </g>
 <!-- CREDIT_RECONCILIATION -->
 <g id="node5" class="node">
@@ -137,22 +137,22 @@
 <g id="edge4" class="edge">
 <title>CREDIT_ACCOUNT&#45;&gt;CREDIT_RECONCILIATION</title>
 <path fill="none" stroke="#526881" stroke-width="1.25" d="M500.05,-636.96C472.08,-620.17 439.11,-600.25 409.5,-582 382.4,-565.3 352.96,-546.84 326.55,-530.17"/>
-<text text-anchor="middle" x="332.98" y="-546.01" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..1</text>
-<text text-anchor="middle" x="493.2" y="-615.07" font-family="DejaVu Sans" font-size="12.00" fill="#284665">1</text>
+<text text-anchor="middle" x="334.2" y="-544.46" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..1</text>
+<text text-anchor="middle" x="492.02" y="-616.64" font-family="DejaVu Sans" font-size="12.00" fill="#284665">1</text>
 </g>
 <!-- CREDIT_GRANT&#45;&gt;RECOMMEND_REQUEST -->
 <g id="edge7" class="edge">
 <title>CREDIT_GRANT&#45;&gt;RECOMMEND_REQUEST</title>
 <path fill="none" stroke="#526881" stroke-width="1.25" d="M739.1,-380.07C733.55,-377.25 728.01,-374.55 722.5,-372 598.07,-314.47 449.32,-269.49 337.31,-239.98"/>
-<text text-anchor="middle" x="349.05" y="-253.07" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..*</text>
-<text text-anchor="middle" x="730.93" y="-358.72" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..1</text>
+<text text-anchor="middle" x="349.76" y="-251.23" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..*</text>
+<text text-anchor="middle" x="729.85" y="-360.38" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..1</text>
 </g>
 <!-- CREDIT_GRANT&#45;&gt;CREDIT_LEDGER -->
 <g id="edge8" class="edge">
 <title>CREDIT_GRANT&#45;&gt;CREDIT_LEDGER</title>
 <path fill="none" stroke="#526881" stroke-width="1.25" d="M939.43,-371.66C952.82,-345.25 967.11,-317.09 980.15,-291.37"/>
-<text text-anchor="middle" x="961.89" y="-296.44" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..*</text>
-<text text-anchor="middle" x="957.68" y="-360.39" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..1</text>
+<text text-anchor="middle" x="963.55" y="-297.52" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..*</text>
+<text text-anchor="middle" x="956.03" y="-359.31" font-family="DejaVu Sans" font-size="12.00" fill="#284665">0..1</text>
 </g>
 <!-- RECOMMEND_REQUEST&#45;&gt;CREDIT_LEDGER -->
 <g id="edge9" class="edge">

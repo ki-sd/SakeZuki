@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-label="Test and QA evidence cards">
+<rect x="0" y="0" width="1600" height="900" rx="0" fill="#ffffff" stroke="none"/>
+<text x="46" y="65" font-family="DejaVu Sans, sans-serif" font-size="41" font-weight="700" fill="#142a43">Test &amp; QA Evidence</text>
+<text x="46" y="105" font-family="DejaVu Sans, sans-serif" font-size="20" font-weight="400" fill="#425c77">Technical SHA 717f164  ·  CI and independent QA use the listed PR evidence</text>
+<rect x="46" y="146" width="362" height="336" rx="14" fill="#f5f8fc" stroke="#bacbdc"/>
+<text x="64" y="184" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">SZ-03 · SZ-11 · SZ-12</text>
+<text x="64" y="223" font-family="DejaVu Sans, sans-serif" font-size="24" font-weight="700" fill="#142a43">Credit idempotency</text>
+<text x="64" y="261" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Risk</text>
+<text x="64" y="285" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Duplicate reservation or double</text>
+<text x="64" y="306" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">refund</text>
+<text x="64" y="343" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Evidence</text>
+<text x="64" y="367" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Same-key concurrency and restart</text>
+<text x="64" y="388" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">refund</text>
+<text x="64" y="421" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#216158">Static review · PASS</text>
+<text x="64" y="445" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" fill="#425c77">B02 · Technical SHA</text>
+<text x="64" y="467" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" fill="#425c77">MySQL test code reviewed</text>
+<rect x="428" y="146" width="362" height="336" rx="14" fill="#f5f8fc" stroke="#bacbdc"/>
+<text x="446" y="184" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">SZ-04</text>
+<text x="446" y="223" font-family="DejaVu Sans, sans-serif" font-size="24" font-weight="700" fill="#142a43">Candidate validation</text>
+<text x="446" y="261" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Risk</text>
+<text x="446" y="285" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Malformed evaluation is</text>
+<text x="446" y="306" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">published</text>
+<text x="446" y="343" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Evidence</text>
+<text x="446" y="367" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Reject invalid candidates and</text>
+<text x="446" y="388" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">refund</text>
+<text x="446" y="421" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#216158">Static review · PASS</text>
+<text x="446" y="445" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" fill="#425c77">B03 · Technical SHA</text>
+<text x="446" y="467" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" fill="#425c77">Candidate and payment test code reviewed</text>
+<rect x="810" y="146" width="362" height="336" rx="14" fill="#f5f8fc" stroke="#bacbdc"/>
+<text x="828" y="184" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">SZ-05</text>
+<text x="828" y="223" font-family="DejaVu Sans, sans-serif" font-size="24" font-weight="700" fill="#142a43">Cache &amp; personalization</text>
+<text x="828" y="261" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Risk</text>
+<text x="828" y="285" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Stale writes or ranking across</text>
+<text x="828" y="306" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">grades</text>
+<text x="828" y="343" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Evidence</text>
+<text x="828" y="367" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Expired generation and grade</text>
+<text x="828" y="388" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">protection</text>
+<text x="828" y="421" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#216158">Static review · PASS</text>
+<text x="828" y="445" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" fill="#425c77">B03 · Technical SHA</text>
+<text x="828" y="467" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" fill="#425c77">Cache and ranker test code reviewed</text>
+<rect x="1192" y="146" width="362" height="336" rx="14" fill="#f5f8fc" stroke="#bacbdc"/>
+<text x="1210" y="184" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">SZ-06</text>
+<text x="1210" y="223" font-family="DejaVu Sans, sans-serif" font-size="24" font-weight="700" fill="#142a43">Snapshot consistency</text>
+<text x="1210" y="261" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Risk</text>
+<text x="1210" y="285" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Shared cache refresh changes</text>
+<text x="1210" y="306" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">paid history</text>
+<text x="1210" y="343" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Evidence</text>
+<text x="1210" y="367" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Reuse assessments and preserve</text>
+<text x="1210" y="388" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">snapshots</text>
+<text x="1210" y="421" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#216158">Static review · PASS</text>
+<text x="1210" y="445" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" fill="#425c77">B03 · Technical SHA</text>
+<text x="1210" y="467" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" fill="#425c77">History test code reviewed</text>
+<rect x="46" y="508" width="362" height="336" rx="14" fill="#f5f8fc" stroke="#bacbdc"/>
+<text x="64" y="546" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">SZ-07</text>
+<text x="64" y="585" font-family="DejaVu Sans, sans-serif" font-size="24" font-weight="700" fill="#142a43">Image job recovery</text>
+<text x="64" y="623" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Risk</text>
+<text x="64" y="647" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Late worker creates delivery</text>
+<text x="64" y="668" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">intent</text>
+<text x="64" y="705" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Evidence</text>
+<text x="64" y="729" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Generation fence after a new</text>
+<text x="64" y="750" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">claim</text>
+<text x="64" y="783" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#216158">Independent QA · PASS</text>
+<text x="64" y="807" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" fill="#425c77">PR #85 · Batch 4 approval</text>
+<text x="64" y="829" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" fill="#425c77">Docs QA + static test review</text>
+<rect x="428" y="508" width="362" height="336" rx="14" fill="#f5f8fc" stroke="#bacbdc"/>
+<text x="446" y="546" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">SZ-08</text>
+<text x="446" y="585" font-family="DejaVu Sans, sans-serif" font-size="24" font-weight="700" fill="#142a43">Refresh &amp; authorization</text>
+<text x="446" y="623" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Risk</text>
+<text x="446" y="647" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Duplicate refresh or stale</text>
+<text x="446" y="668" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">client request</text>
+<text x="446" y="705" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Evidence</text>
+<text x="446" y="729" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">401 retries once; replay revokes</text>
+<text x="446" y="750" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">family</text>
+<text x="446" y="783" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#216158">Mock run · PASS + static review</text>
+<text x="446" y="807" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" fill="#425c77">B05 · Technical SHA</text>
+<text x="446" y="829" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" fill="#425c77">Mocked client + DB code review</text>
+<rect x="810" y="508" width="362" height="336" rx="14" fill="#f5f8fc" stroke="#bacbdc"/>
+<text x="828" y="546" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">SZ-09</text>
+<text x="828" y="585" font-family="DejaVu Sans, sans-serif" font-size="24" font-weight="700" fill="#142a43">Blue / Green cutover</text>
+<text x="828" y="623" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Risk</text>
+<text x="828" y="647" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Candidate or shared auth fails</text>
+<text x="828" y="668" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">at switch</text>
+<text x="828" y="705" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Evidence</text>
+<text x="828" y="729" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Isolated Nginx and shared-auth</text>
+<text x="828" y="750" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">checks</text>
+<text x="828" y="783" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#216158">CI #87 · PASS</text>
+<text x="828" y="807" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" fill="#425c77">verify · run 50590834916</text>
+<text x="828" y="829" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" fill="#425c77">CI fixtures on Batch 6 head</text>
+<rect x="1192" y="508" width="362" height="336" rx="14" fill="#f5f8fc" stroke="#bacbdc"/>
+<text x="1210" y="546" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">SZ-10</text>
+<text x="1210" y="585" font-family="DejaVu Sans, sans-serif" font-size="24" font-weight="700" fill="#142a43">Migration isolation</text>
+<text x="1210" y="623" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Risk</text>
+<text x="1210" y="647" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Runtime DDL or invalid migration</text>
+<text x="1210" y="668" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">inputs</text>
+<text x="1210" y="705" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#425c77">Evidence</text>
+<text x="1210" y="729" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">Runtime DDL denied; V25 to V29</text>
+<text x="1210" y="750" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#142a43">rehearsal</text>
+<text x="1210" y="783" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#216158">CI #87 · PASS</text>
+<text x="1210" y="807" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" fill="#425c77">Migration job · run 50590834916</text>
+<text x="1210" y="829" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" fill="#425c77">Isolated MySQL on Batch 6 head</text>
+</svg>

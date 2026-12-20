@@ -5,7 +5,7 @@ digraph credit_domain {
     node [shape=plain, fontname="DejaVu Sans", fontsize=13, fontcolor="#142a43"]
     edge [dir=none, color="#526881", fontcolor="#284665", fontname="DejaVu Sans",
           fontsize=11, labelfontname="DejaVu Sans", labelfontsize=12,
-          labelfontcolor="#284665", labeldistance=2.0, labelangle=39, penwidth=1.25]
+          labelfontcolor="#284665", labeldistance=1.9, labelangle=34, penwidth=1.25]
 
     MEMBER [label=<
         <TABLE BORDER="1" COLOR="#557295" CELLBORDER="0" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#f7faff">
@@ -86,7 +86,7 @@ digraph credit_domain {
     MEMBER -> CREDIT_LEDGER [taillabel="1", headlabel="0..*"]
     CREDIT_ACCOUNT -> CREDIT_RECONCILIATION [taillabel="1", headlabel="0..1"]
     CREDIT_ACCOUNT -> CREDIT_DAILY_USAGE [taillabel="1", headlabel="0..*"]
-    CREDIT_ACCOUNT -> CREDIT_GRANT [taillabel="1", headlabel="0..*"]
+    CREDIT_ACCOUNT -> CREDIT_GRANT [taillabel="1", headlabel="0..*", labeldistance=2.85, labelangle=-35]
     CREDIT_GRANT -> RECOMMEND_REQUEST [taillabel="0..1", headlabel="0..*"]
     CREDIT_GRANT -> CREDIT_LEDGER [taillabel="0..1", headlabel="0..*"]
     RECOMMEND_REQUEST -> CREDIT_LEDGER [style=dashed, color="#73639b",

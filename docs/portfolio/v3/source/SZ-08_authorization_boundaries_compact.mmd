@@ -1,0 +1,17 @@
+---
+title: "SZ-08 · Route roles and resource checks"
+config:
+  flowchart:
+    useMaxWidth: false
+---
+flowchart LR
+    A["Bearer JWT"] --> B["Verify claims<br/>Check live family and member"]
+    B --> C["USER or ADMIN"]
+    C --> D["History and ledger by member<br/>Private image by owner"]
+    B --> E["ADMIN"]
+    E --> F["Recheck current role<br/>before image approval"]
+    G["Public image GET"] --> H["Verify link and current rights"]
+    class B,D,F,H store
+    class G boundary
+    classDef store fill:#eaf6f3,stroke:#3d7f73,color:#163a37
+    classDef boundary fill:#fff5e5,stroke:#a7762e,color:#4a3419

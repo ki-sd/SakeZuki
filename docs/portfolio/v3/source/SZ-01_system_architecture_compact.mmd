@@ -1,0 +1,18 @@
+---
+title: "SZ-01 · Runtime architecture"
+config:
+  flowchart:
+    useMaxWidth: false
+---
+flowchart LR
+    C["Browser"] -->|"HTTPS"| E["Nginx · active upstreams"]
+    subgraph OCI["OCI · Nginx, active slot and shared data"]
+        E -->|"Pages"| F["Next.js"]
+        E -->|"API and OAuth"| A["Spring Boot · API and workers"]
+        A --> D[("Shared MySQL · data and sessions")]
+    end
+    A -.->|"Configured integrations"| V["Google / NAVER · Turnstile<br/>Gemini · Cloudflare R2"]
+    class D,A store
+    class V boundary
+    classDef store fill:#eaf6f3,stroke:#3d7f73,color:#163a37
+    classDef boundary fill:#fff5e5,stroke:#a7762e,color:#4a3419

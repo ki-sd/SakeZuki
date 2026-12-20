@@ -1,0 +1,7 @@
+{
+  "measurement": "Historical Measurement",
+  "condition": "Same request · historical observation",
+  "unit": "ms",
+  "cache_miss": 31449,
+  "cache_hit": 89
+}

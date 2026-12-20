@@ -1,0 +1,24 @@
+digraph credit {
+    graph [rankdir=TB, bgcolor=white, pad=0.3, ranksep=0.76, nodesep=0.6,
+           fontname="DejaVu Sans", fontsize=22, fontcolor="#142a43",
+           labelloc=t, label="SZ-12 · Credit relationships"]
+    node [shape=box, style="rounded,filled", fillcolor="#eef5ff", color="#557295",
+          fontname="DejaVu Sans", fontsize=15, fontcolor="#142a43", margin="0.2,0.14"]
+    edge [dir=none, color="#526881", fontname="DejaVu Sans", fontsize=12,
+          labelfontname="DejaVu Sans", labelfontsize=13, labeldistance=2.45, labelangle=37]
+    M [label="MEMBER"]
+    A [label="CREDIT_ACCOUNT\nBalance by member"]
+    G [label="CREDIT_GRANT\nAvailable amount by grant"]
+    R [label="RECOMMEND_REQUEST\nUnique member + idempotency key"]
+    L [label="CREDIT_LEDGER\nUnique member + reference + kind"]
+    M -> A [label="1 : 0..1"]
+    M -> R [label="1 : 0..*"]
+    M -> L [label="1 : 0..*"]
+    A -> G [label="1 : 0..*"]
+    G -> R [label="0..1 : 0..*"]
+    G -> L [label="0..1 : 0..*"]
+    {rank=same; R; L}
+    R -> L [style=dashed, constraint=false, label="Request events only"]
+    N [shape=plaintext, style="", label="Solid · physical FK    Dashed · logical reference\nMultiplicity · source : target"]
+    L -> N [style=invis]
+}
