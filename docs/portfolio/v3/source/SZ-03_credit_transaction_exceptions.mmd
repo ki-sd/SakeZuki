@@ -1,0 +1,34 @@
+---
+title: SZ-03 · Replay and recovery
+---
+sequenceDiagram
+    accTitle: Credit replay and recovery
+    accDescr: Same-key requests follow the stored request state. Failures and stale reservations use separate guarded recovery transactions.
+    actor C as Client
+    participant P as API / paid<br/>request service
+    participant T as Credit<br/>transactions
+    participant DB as MySQL
+    participant W as Credit<br/>maintenance
+
+    C->>P: Resend with the same key
+    P->>T: Look up reservation
+    T->>DB: Lock member and account as applicable<br/>Look up existing request
+    DB-->>T: Existing row · no new debit
+    T-->>P: Replay row or reject mismatch
+    P-->>C: 200 replay · 409 conflict · 410 gone
+
+    Note over C,W: Recovery paths for a newly reserved request
+    alt Generation, validation, serialization or completion throws
+        P->>T: refund(member, request, false)
+        T->>DB: Recovery TX · require RESERVED
+        T->>DB: Set FAILED · restore eligible debit
+        T-->>P: Commit or skip terminal request
+        P-->>C: Propagate original error
+    else Scheduled stale-reservation recovery
+        W->>DB: Scan for stale RESERVED requests
+        W->>T: refund(member, request, true)
+        T->>DB: Recovery TX · recheck state and age
+        T->>DB: Set TIMED_OUT · restore eligible debit
+        T-->>W: Commit or no-op if guard fails
+    end
+    Note over T,DB: Charged recovery writes REFUND<br/>Expired grant also writes EXPIRE

@@ -1,0 +1,99 @@
+digraph credit_domain {
+    graph [rankdir=TB, bgcolor="#ffffff", pad=0.28, nodesep=0.48, ranksep=0.75,
+           labelloc=t, fontname="DejaVu Sans", fontsize=22, fontcolor="#142a43",
+           label="SZ-12 · Credit domain ERD"]
+    node [shape=plain, fontname="DejaVu Sans", fontsize=13, fontcolor="#142a43"]
+    edge [dir=none, color="#526881", fontcolor="#284665", fontname="DejaVu Sans",
+          fontsize=11, labelfontname="DejaVu Sans", labelfontsize=12,
+          labelfontcolor="#284665", labeldistance=2.0, labelangle=39, penwidth=1.25]
+
+    MEMBER [label=<
+        <TABLE BORDER="1" COLOR="#557295" CELLBORDER="0" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#f7faff">
+            <TR><TD BGCOLOR="#dceafa"><B>MEMBER</B></TD></TR>
+            <TR><TD ALIGN="LEFT">PK no</TD></TR>
+            <TR><TD ALIGN="LEFT">status [required]</TD></TR>
+        </TABLE>
+    >]
+
+    CREDIT_ACCOUNT [label=<
+        <TABLE BORDER="1" COLOR="#557295" CELLBORDER="0" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#f7faff">
+            <TR><TD BGCOLOR="#dceafa"><B>CREDIT_ACCOUNT</B></TD></TR>
+            <TR><TD ALIGN="LEFT">PK / FK member_no</TD></TR>
+            <TR><TD ALIGN="LEFT">balance [required, ≥ 0]</TD></TR>
+        </TABLE>
+    >]
+
+    CREDIT_GRANT [label=<
+        <TABLE BORDER="1" COLOR="#557295" CELLBORDER="0" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#f7faff">
+            <TR><TD BGCOLOR="#dceafa"><B>CREDIT_GRANT</B></TD></TR>
+            <TR><TD ALIGN="LEFT">PK id · FK member_no</TD></TR>
+            <TR><TD ALIGN="LEFT">source, reference_id [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">issued_amount, remaining [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">expires_at_epoch [nullable] · daily_limited</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ (member_no, id)</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ (member_no, source, reference_id)</TD></TR>
+            <TR><TD ALIGN="LEFT">CHECK amount bounds and source rules</TD></TR>
+        </TABLE>
+    >]
+
+    CREDIT_DAILY_USAGE [label=<
+        <TABLE BORDER="1" COLOR="#557295" CELLBORDER="0" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#f7faff">
+            <TR><TD BGCOLOR="#dceafa"><B>CREDIT_DAILY_USAGE</B></TD></TR>
+            <TR><TD ALIGN="LEFT">PK (member_no, service_date)</TD></TR>
+            <TR><TD ALIGN="LEFT">FK member_no</TD></TR>
+            <TR><TD ALIGN="LEFT">used, daily_limit [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">CHECK 0 ≤ used ≤ daily_limit; limit &gt; 0</TD></TR>
+        </TABLE>
+    >]
+
+    CREDIT_RECONCILIATION [label=<
+        <TABLE BORDER="1" COLOR="#557295" CELLBORDER="0" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#f7faff">
+            <TR><TD BGCOLOR="#dceafa"><B>CREDIT_RECONCILIATION</B></TD></TR>
+            <TR><TD ALIGN="LEFT">PK / FK member_no</TD></TR>
+            <TR><TD ALIGN="LEFT">baseline_balance [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">baseline_ledger_id [required · checkpoint]</TD></TR>
+        </TABLE>
+    >]
+
+    RECOMMEND_REQUEST [label=<
+        <TABLE BORDER="1" COLOR="#3d7f73" CELLBORDER="0" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#f7fcfa">
+            <TR><TD BGCOLOR="#dcefe9"><B>RECOMMEND_REQUEST</B></TD></TR>
+            <TR><TD ALIGN="LEFT">PK id · FK member_no</TD></TR>
+            <TR><TD ALIGN="LEFT">idempotency_key, payload_hash, kind [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">status [required · 4 allowed values]</TD></TR>
+            <TR><TD ALIGN="LEFT">result_snapshot, expires_at_epoch [nullable]</TD></TR>
+            <TR><TD ALIGN="LEFT">credit_grant_id, credit_service_date [nullable]</TD></TR>
+            <TR><TD ALIGN="LEFT">debit_category, debit_cost [nullable]</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ (member_no, idempotency_key)</TD></TR>
+            <TR><TD ALIGN="LEFT">FK (member_no, credit_grant_id)</TD></TR>
+        </TABLE>
+    >]
+
+    CREDIT_LEDGER [label=<
+        <TABLE BORDER="1" COLOR="#3d7f73" CELLBORDER="0" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#f7fcfa">
+            <TR><TD BGCOLOR="#dcefe9"><B>CREDIT_LEDGER</B></TD></TR>
+            <TR><TD ALIGN="LEFT">PK id · FK member_no</TD></TR>
+            <TR><TD ALIGN="LEFT">reference_id, kind [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">delta, balance_after [required]</TD></TR>
+            <TR><TD ALIGN="LEFT">credit_grant_id, credit_service_date [nullable]</TD></TR>
+            <TR><TD ALIGN="LEFT">UQ (member_no, reference_id, kind)</TD></TR>
+            <TR><TD ALIGN="LEFT">FK (member_no, credit_grant_id)</TD></TR>
+        </TABLE>
+    >]
+
+    MEMBER -> CREDIT_ACCOUNT [taillabel="1", headlabel="0..1"]
+    MEMBER -> RECOMMEND_REQUEST [taillabel="1", headlabel="0..*"]
+    MEMBER -> CREDIT_LEDGER [taillabel="1", headlabel="0..*"]
+    CREDIT_ACCOUNT -> CREDIT_RECONCILIATION [taillabel="1", headlabel="0..1"]
+    CREDIT_ACCOUNT -> CREDIT_DAILY_USAGE [taillabel="1", headlabel="0..*"]
+    CREDIT_ACCOUNT -> CREDIT_GRANT [taillabel="1", headlabel="0..*"]
+    CREDIT_GRANT -> RECOMMEND_REQUEST [taillabel="0..1", headlabel="0..*"]
+    CREDIT_GRANT -> CREDIT_LEDGER [taillabel="0..1", headlabel="0..*"]
+    RECOMMEND_REQUEST -> CREDIT_LEDGER [style=dashed, color="#73639b",
+        label="Request events only · match member_no + reference_id", constraint=false]
+
+    { rank=same; CREDIT_RECONCILIATION; CREDIT_DAILY_USAGE; CREDIT_GRANT }
+    { rank=same; RECOMMEND_REQUEST; CREDIT_LEDGER }
+    Legend [label="Solid = physical FK    Dashed = logical reference    UQ = unique key\nEach endpoint counts rows at that end for one row at the opposite end.", fontsize=12]
+    CREDIT_LEDGER -> Legend [style=invis]
+}

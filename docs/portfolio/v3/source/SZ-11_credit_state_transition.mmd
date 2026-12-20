@@ -1,0 +1,33 @@
+---
+title: SZ-11 · Recommendation request states
+---
+stateDiagram-v2
+    direction LR
+    accTitle: Recommendation request states
+    accDescr: A new request starts in RESERVED. One guarded transition completes or restores the credit reservation. Retries of terminal failures require a new key.
+    [*] --> RESERVED: Reserve new key
+    RESERVED --> COMPLETED: Complete · COMMIT 0
+    RESERVED --> FAILED: Error recovery · REFUND +1
+    RESERVED --> TIMED_OUT: Stale recovery · REFUND +1
+
+    RESERVED: RESERVED
+    RESERVED: Chargeable request · RESERVE −1
+    COMPLETED: COMPLETED
+    COMPLETED: Readable snapshot replays free
+    FAILED: FAILED
+    FAILED: New key required
+    TIMED_OUT: TIMED_OUT
+    TIMED_OUT: New key required
+
+    note right of RESERVED
+        Terminal writes require RESERVED
+        Expired grant refund also writes EXPIRE −1
+        Ledger entries shown for chargeable flow
+    end note
+
+    classDef pending fill:#e7f0fa,stroke:#557295,color:#142a43
+    classDef complete fill:#eaf6f3,stroke:#3d7f73,color:#163a37
+    classDef recovered fill:#f3f0f9,stroke:#73639b,color:#342755
+    class RESERVED pending
+    class COMPLETED complete
+    class FAILED,TIMED_OUT recovered

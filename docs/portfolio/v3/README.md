@@ -1,4 +1,6 @@
-# SakeZuki Portfolio V3 · Batch 1
+# SakeZuki Portfolio V3
+
+## Batch 1
 
 기술 기준은 [`717f164e4ed5aeb936d743a1268698dde084e1af`](https://github.com/ki-sd/SakeZuki/tree/717f164e4ed5aeb936d743a1268698dde084e1af)이다. SZ-01은 브라우저 진입점부터 애플리케이션, 외부 연동, 배포까지의 경로를 보여 준다. SZ-02는 카탈로그와 추천 프로필, 카탈로그별 출처 식별자의 관계를 보여 준다.
 
@@ -8,3 +10,15 @@
 | SZ-02 Core Domain ERD | [Graphviz DOT](source/SZ-02_core_domain_erd.dot) | [SVG](rendered/svg/SZ-02_core_domain_erd.svg) · [PNG](rendered/png/SZ-02_core_domain_erd.png) | [SZ-02 증빙](evidence/SZ-02_core_domain_erd.md) |
 
 운영 상태를 실측하지 않았으므로 SZ-01의 외부 연동은 설정과 요청 조건을 충족할 때의 경로로 읽는다. 세부 파일은 [산출물 목록](ARTIFACT_MANIFEST.md), 복구 범위와 검수 결과는 [Batch 1 보고서](reports/B01.md)에 있다.
+
+## Batch 2
+
+신규 추천의 크레딧 예약·확정·복구와 개인 기록 재사용을 다룬다. 세 산출물은 위와 동일한 기술 기준 SHA를 사용한다.
+
+| 산출물 | 편집 원본 | 렌더링 | 코드 근거와 재현 |
+| --- | --- | --- | --- |
+| SZ-03 Credit Transaction Sequence | [정상·캐시](source/SZ-03_credit_transaction_sequence.mmd) · [재전송·복구](source/SZ-03_credit_transaction_exceptions.mmd) | [정상 SVG](rendered/svg/SZ-03_credit_transaction_sequence.svg) · [복구 SVG](rendered/svg/SZ-03_credit_transaction_exceptions.svg) | [SZ-03 증빙](evidence/SZ-03_credit_transaction_sequence.md) |
+| SZ-11 Credit State Transition | [Mermaid](source/SZ-11_credit_state_transition.mmd) | [SVG](rendered/svg/SZ-11_credit_state_transition.svg) | [SZ-11 증빙](evidence/SZ-11_credit_state_transition.md) |
+| SZ-12 Credit Domain ERD | [Graphviz DOT](source/SZ-12_credit_domain_erd.dot) | [SVG](rendered/svg/SZ-12_credit_domain_erd.svg) | [SZ-12 증빙](evidence/SZ-12_credit_domain_erd.md) |
+
+PNG는 [산출물 목록](ARTIFACT_MANIFEST.md), 검수 및 기술 범위는 [Batch 2 보고서](reports/B02.md)에 있다.

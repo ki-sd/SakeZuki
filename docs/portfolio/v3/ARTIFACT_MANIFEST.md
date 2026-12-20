@@ -1,6 +1,8 @@
-# Batch 1 산출물 목록
+# SakeZuki Portfolio V3 산출물 목록
 
 Technical Source SHA `717f164e4ed5aeb936d743a1268698dde084e1af`
+
+## Batch 1
 
 | 파일 | 역할 | 생성 도구 / 상태 |
 | --- | --- | --- |
@@ -14,3 +16,14 @@ Technical Source SHA `717f164e4ed5aeb936d743a1268698dde084e1af`
 | [README.md](README.md) | 산출물 탐색 | Batch 1 |
 | [ARTIFACT_MANIFEST.md](ARTIFACT_MANIFEST.md) | 파일 목록 | Batch 1 |
 | [B01.md](reports/B01.md) | 환경, 상태, 검수 및 인계 | Batch 1 |
+
+## Batch 2
+
+| 산출물 | 편집 원본 | SVG · PNG | 생성 도구 |
+| --- | --- | --- | --- |
+| SZ-03 정상·캐시 | [Mermaid](source/SZ-03_credit_transaction_sequence.mmd) | [SVG](rendered/svg/SZ-03_credit_transaction_sequence.svg) · [PNG](rendered/png/SZ-03_credit_transaction_sequence.png) | Cloud 번들 Mermaid · Chromium |
+| SZ-03 파생 재전송·복구 | [Mermaid](source/SZ-03_credit_transaction_exceptions.mmd) | [SVG](rendered/svg/SZ-03_credit_transaction_exceptions.svg) · [PNG](rendered/png/SZ-03_credit_transaction_exceptions.png) | Cloud 번들 Mermaid · Chromium |
+| SZ-11 | [Mermaid](source/SZ-11_credit_state_transition.mmd) | [SVG](rendered/svg/SZ-11_credit_state_transition.svg) · [PNG](rendered/png/SZ-11_credit_state_transition.png) | Cloud 번들 Mermaid · Chromium |
+| SZ-12 | [DOT](source/SZ-12_credit_domain_erd.dot) | [SVG](rendered/svg/SZ-12_credit_domain_erd.svg) · [PNG](rendered/png/SZ-12_credit_domain_erd.png) | Graphviz `dot` 2.42.4 |
+
+[증빙 SZ-03](evidence/SZ-03_credit_transaction_sequence.md) · [증빙 SZ-11](evidence/SZ-11_credit_state_transition.md) · [증빙 SZ-12](evidence/SZ-12_credit_domain_erd.md) · [B02 보고서](reports/B02.md)
