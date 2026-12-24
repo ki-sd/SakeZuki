@@ -4,6 +4,8 @@
 
 ## 이어서 할 일
 
+[관리자 상품 등록·변경 이력](ADMIN-NEXT-04_CATALOG_HISTORY.md)의 독립 QA 후 승인형 V29 → V30 전환을 준비한다. 운영 실행기와 대사 목록을 같은 SHA에서 설치하고, 전환용 후보 환경에서 기존 HMAC 키를 직접 Map 환경변수로 이관한다.
+
 1. 운영자 보고 기준 #76 A1-2 Blue 111·V29·UP, 가입 CLOSED, Jenkins 일반 배포 정상, 유료 Gemini·후보 추천·탈퇴 정리 ON, 개인화·데모 OFF. [OPS-NEXT-05 로그·백업 적용 순서](../operations/OPS-NEXT-05_LOG_BACKUP_RETENTION.md)로 실제 설치, 최초 백업·파기 미리보기, 타이머 및 로그 기간을 검증한다. [AUTH-NEXT-16](AUTH-NEXT-16_BETA_RELEASE_FINALIZATION.md)의 기존 HMAC JSON을 유지하고 개시일 변경 시 두 페이지와 표시 테스트를 함께 갱신한다. 운영 적용과 가입 전환은 별도 작업이다.
 2. OPS-03의 GHCR 발행·Artifact 수신, 운영 DB 격리 복원, V18 → V25 적용, 최초 Blue 슬롯 전환 및 Jenkins CD 활성화가 완료됐다. 실제 후속 자동 전환과 호환 슬롯 롤백은 남아 있다. [운영 현황](../operations/OCI_CICD_RUNTIME.md) · [최초 전환 런북](../operations/OCI_FIRST_CUTOVER.md)
 3. 10B는 PR #58로 병합됐다. 10C는 [탈퇴 정리와 최초 혜택](AUTH-NEXT-10_WITHDRAWAL_CLEANUP.md)을 구현한다. [10D 회원 탈퇴·관리자 UI](AUTH-NEXT-10_MEMBER_LIFECYCLE_UI.md) 이후 UGC-NEXT-01, RECOMMEND-NEXT-01, AUTH-NEXT-11 순서로 진행한다. 운영 활성화 전 보존·R2·복원 계약을 확인한다.

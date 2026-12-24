@@ -41,7 +41,10 @@ export default function SakeDirectory() {
         return root + "?" + url;
     }
     return <>
-        <h1 className="text-2xl font-semibold">사케 관리</h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="text-2xl font-semibold">사케 관리</h1>
+            <Link href={root + "/new?" + query} className="ui-button">신규 등록</Link>
+        </div>
         <form key={query} className="ui-panel grid gap-3 p-4 text-sm sm:grid-cols-3" onSubmit={event => {
             event.preventDefault();
             const filters = new URLSearchParams();

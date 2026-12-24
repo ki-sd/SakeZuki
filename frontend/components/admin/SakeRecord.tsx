@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type Product, readSake, root, updateSake } from "@/app/api/adminSakes";
+import { type Product, createSake, listSakes, readSake, root, updateSake } from "@/app/api/adminSakes";
 import { statusCode } from "@/app/api/admin-review";
 import { errorMessage } from "@/app/api/auth";
 import { searchCatalog, type Option } from "@/app/api/submissions";
@@ -12,6 +12,7 @@ import { useSessionGuard } from "@/components/auth/AuthProvider";
 import { useAdminDenied } from "./AdminBoundary";
 import { useAdminImagePolicy } from "./ImageRightsPanel";
 import { getSakeTypeLabel } from "@/commons/sake";
+import SakeHistory from "./SakeHistory";
 import { SakeLabel } from "./SakeDirectory";
 
 const groups = [
@@ -22,6 +23,8 @@ const groups = [
 ] as const;
 const fields = groups.flatMap(([, entries]) => [...entries]);
 type Field = typeof fields[number][0];
+const required: Field[] = ["nameKo", "nameJa", "breweryNo"];
+export const sakeFieldLabels = Object.fromEntries([...fields, ["sourceUrl", "출처 URL"]]);
 const ranges = new Set<Field>(["polishingRatio", "alcoholPercentage", "sakeMeterValue", "acidity"]);
 
 function invalid(key: Field, value: string) {
@@ -87,12 +90,17 @@ function useLeaveWarning(dirty: boolean) {
     }, [dirty]);
 }
 
-function RecordView({ product, edit, query }: { product: Product; edit: boolean; query: string }) {
-    const { sake, sources, types } = product;
+function RecordView({ product, edit, query, types }: { product?: Product; edit: boolean; query: string; types: string[] }) {
+    const sake = product?.sake;
+    const create = !sake;
+    const router = useRouter();
     const [draft, setDraft] = useState<Partial<Record<Field, string>>>({});
     const [choices, setChoices] = useState<Record<string, string>>({});
     const [picker, setPicker] = useState<Field>();
     const [busy, setBusy] = useState(false);
+    const [sourceUrl, setSourceUrl] = useState("");
+    const [confirmAttempt, setConfirmAttempt] = useState(false);
+    const submitting = useRef(false);
     const [error, setError] = useState("");
     const [saved, setSaved] = useState(false);
     const dialog = useRef<HTMLDialogElement>(null);
@@ -100,40 +108,53 @@ function RecordView({ product, edit, query }: { product: Product; edit: boolean;
     const guard = useSessionGuard();
     const cache = useQueryClient();
     const rights = useAdminImagePolicy();
-    const original = (key: Field) => String(sake[key] ?? "");
+    const original = (key: Field) => String(sake?.[key] ?? "");
     const value = (key: Field) => draft[key] ?? original(key);
     const changed = fields.filter(([key]) => value(key) !== original(key));
-    const url = root + "/" + sake.no;
-    useLeaveWarning(!saved && changed.length > 0);
+    const url = sake ? root + "/" + sake.no : root;
+    const sourceError = sourceUrl && !/^https?:\/\/[^\s/]+/i.test(sourceUrl) ? "HTTP 또는 HTTPS 출처 URL을 확인하세요." : "";
+    const hasErrors = changed.some(([key]) => !!invalid(key, value(key))) ||
+        (create && (required.some(key => !!invalid(key, value(key))) || !!sourceError));
+    useLeaveWarning(!saved && (changed.length > 0 || !!sourceUrl));
 
     function display(key: Field, current: string) {
         if (!current) return "미등록";
         if (key !== "breweryNo" && key !== "brandNo") return current;
-        const name = key === "breweryNo" ? sake.breweryKo || sake.breweryJa : sake.brandKo || sake.brandJa;
+        const name = key === "breweryNo" ? sake?.breweryKo || sake?.breweryJa : sake?.brandKo || sake?.brandJa;
         return "#" + current + " " + (choices[key + current] || name || "");
     }
 
     async function save() {
-        if (busy || saved || !changed.length) return;
+        if (submitting.current || saved || !changed.length || hasErrors) return;
+        submitting.current = true;
         const active = guard();
         setBusy(true);
         setError("");
         try {
-            await updateSake(sake, Object.fromEntries(changed.map(([key]) => [key, value(key) || null])));
+            const inputs = Object.fromEntries(changed.map(([key]) => [key, value(key) || null]));
+            const created = sake ? null : await createSake({ ...inputs, sourceUrl: sourceUrl || null });
+            if (sake) await updateSake(sake, inputs);
             if (!active()) return;
             setSaved(true);
             void cache.invalidateQueries({ queryKey: ["admin-sakes"] });
-            void cache.invalidateQueries({ queryKey: ["admin-sake", String(sake.no)], refetchType: "none" });
+            if (created) router.replace(root + "/" + created.no + query);
+            if (sake) {
+                void cache.invalidateQueries({ queryKey: ["admin-sake", String(sake.no)], refetchType: "none" });
+                void cache.invalidateQueries({ queryKey: ["admin-sake-history", sake.no] });
+            }
         } catch (cause) {
             if (!active()) return;
             deny(cause);
-            setError(statusCode(cause) === 409 ? errorMessage(cause) + " 최신 정보를 다시 조회한 뒤 수정하세요."
+            setError(statusCode(cause) === 409 ? (create ? "등록할 수 없습니다. 동일 상품 또는 진행 중인 작업을 확인해 주세요."
+                : errorMessage(cause) + " 최신 정보를 다시 조회한 뒤 수정하세요.")
                 : statusCode(cause) === 422 ? errorMessage(cause) : "저장 결과를 확인할 수 없습니다. 최신 정보를 조회해 주세요.");
         } finally {
+            submitting.current = false;
             if (active()) { setBusy(false); dialog.current?.close(); }
         }
     }
 
+    if (saved && create) return <p role="status">등록한 상품으로 이동 중…</p>;
     if (saved) return <div className="ui-panel space-y-4 p-5">
         <p role="status">상품 정보를 저장했습니다.</p>
         <Link href={url + query} className="ui-button">상세 보기</Link>
@@ -141,36 +162,36 @@ function RecordView({ product, edit, query }: { product: Product; edit: boolean;
 
     return <>
         <div className="flex items-center justify-between">
-            <h1 className="text-2xl font-semibold">{edit ? "사케 정보 수정" : "사케 상세"}</h1>
+            <h1 className="text-2xl font-semibold">{create ? "사케 신규 등록" : edit ? "사케 정보 수정" : "사케 상세"}</h1>
             <Link className="underline" href={root + query}>목록으로</Link>
         </div>
-        <div className="ui-panel flex flex-wrap items-center justify-between gap-4 p-5">
+        {sake && <div className="ui-panel flex flex-wrap items-center justify-between gap-4 p-5">
             <SakeLabel item={sake} />
             <div className="flex flex-wrap gap-2">
                 {rights.data?.enabled && <Link className="ui-button-secondary" href="/admin/image-rights">이미지 공개 권리</Link>}
                 {!edit && <Link className="ui-button" href={url + "/edit" + query}>정보 수정</Link>}
             </div>
-        </div>
+        </div>}
         {groups.map(([group, entries]) => <section key={group} className="ui-panel space-y-4 p-5">
             <h2 className="font-semibold">{group}</h2>
             {edit && group === "양조 정보" && <p className="text-sm text-stone-600">
-                수치는 단일값 또는 범위(예: 1.2 ~ 1.5)로 입력하세요. 선택 항목을 비우면 기존 값이 삭제됩니다.
-                {!sake.hasProfile && " 추천 프로필이 없어 일본주도·정미율·산도는 수정할 수 없습니다."}
+                수치는 단일값 또는 범위(예: 1.2 ~ 1.5)로 입력하세요. {!create && "선택 항목을 비우면 기존 값이 삭제됩니다."}
+                {sake && !sake.hasProfile && " 추천 프로필이 없어 일본주도·정미율·산도는 수정할 수 없습니다."}
             </p>}
             <div className="grid gap-5 sm:grid-cols-2">
                 {entries.map(([key, label]) => {
                     const dirty = value(key) !== original(key);
-                    const problem = dirty && invalid(key, value(key));
-                    const readOnly = !edit || (!sake.hasProfile && ranges.has(key) && key !== "alcoholPercentage");
+                    const problem = (dirty || (create && confirmAttempt)) && invalid(key, value(key));
+                    const readOnly = !edit || (sake && !sake.hasProfile && ranges.has(key) && key !== "alcoholPercentage");
                     return <div key={key} className="min-w-0 space-y-1 break-words text-sm">
                         <label htmlFor={key} className="block text-stone-600">{label}
-                            {edit && ["nameKo", "nameJa"].includes(key) && " (필수)"}
-                            {dirty && <strong className="ml-2 text-teal-800">변경</strong>}
+                            {edit && required.includes(key) && " (필수)"}
+                            {dirty && !create && <strong className="ml-2 text-teal-800">변경</strong>}
                         </label>
                         {readOnly ? <p id={key}>{display(key, original(key))}</p> :
                             key === "breweryNo" || key === "brandNo" ? <>
                                 <p>{display(key, value(key))}</p>
-                                <button className="min-h-11 underline" onClick={() => setPicker(picker === key ? undefined : key)}>
+                                <button disabled={key === "brandNo" && !value("breweryNo")} className="min-h-11 underline disabled:opacity-60" onClick={() => setPicker(picker === key ? undefined : key)}>
                                     {picker === key ? "닫기" : label + " 선택"}
                                 </button>
                                 {key === "brandNo" && value(key) && <button className="ml-4 underline" onClick={() => setDraft({ ...draft, brandNo: "" })}>연결 해제</button>}
@@ -194,29 +215,39 @@ function RecordView({ product, edit, query }: { product: Product; edit: boolean;
                 })}
             </div>
         </section>)}
-        <section className="ui-panel space-y-2 break-all p-5 text-sm">
+        {create ? <section className="ui-panel space-y-2 p-5 text-sm">
+            <h2 className="font-semibold">출처</h2>
+            <label htmlFor="sourceUrl" className="block text-stone-600">출처 URL (선택)</label>
+            <input id="sourceUrl" type="url" className="ui-input w-full" maxLength={1000} value={sourceUrl}
+                aria-invalid={!!sourceError} aria-describedby="source-note"
+                onChange={event => setSourceUrl(event.target.value)} />
+            <p id="source-note">{sourceError || "출처는 미검증 상태로 등록됩니다."}</p>
+        </section> : <section className="ui-panel space-y-2 break-all p-5 text-sm">
             <h2 className="font-semibold">출처 · 읽기 전용</h2>
-            {sources.length === 0 && <p>등록된 출처가 없습니다.</p>}
-            {sources.map((s, i) => <p key={i}>{s.system} · {s.status} · {s.url || "URL 미등록"}</p>)}
-        </section>
+            {product?.sources.length === 0 && <p>등록된 출처가 없습니다.</p>}
+            {product?.sources.map((s, i) => <p key={i}>{s.system} · {s.status} · {s.url || "URL 미등록"}</p>)}
+        </section>}
+        {!edit && sake && <SakeHistory sakeNo={sake.no} labels={sakeFieldLabels} />}
         {edit && <>
-            {error && <p role="alert" className="text-red-700">{error} <Link className="underline" href={url + query}>다시 조회</Link></p>}
+            {error && <p role="alert" className="text-red-700">{error} {!create && <Link className="underline" href={url + query}>다시 조회</Link>}</p>}
             <div className="flex flex-wrap justify-end gap-3">
                 <Link href={url + query} className="ui-button-secondary">취소</Link>
-                <button className="ui-button" disabled={busy || !changed.length || changed.some(([key]) => !!invalid(key, value(key)))}
-                    onClick={() => dialog.current?.showModal()}>변경 내용 확인 ({changed.length})</button>
+                <button className="ui-button" disabled={busy || (!create && (!changed.length || hasErrors))}
+                    onClick={() => { setConfirmAttempt(true); if (!hasErrors) dialog.current?.showModal(); }}>
+                    {create ? "등록 내용 확인" : "변경 내용 확인 (" + changed.length + ")"}</button>
             </div>
             <dialog ref={dialog} aria-labelledby="changes" onCancel={e => { if (busy) e.preventDefault(); }}
-                className="m-auto w-[min(92vw,32rem)] space-y-4 rounded-lg p-6 backdrop:bg-black/40">
-                <h2 id="changes" className="text-lg font-semibold">변경 내용 확인</h2>
+                className="m-auto w-[min(92vw,32rem)] max-h-[85dvh] overflow-y-auto space-y-4 rounded-lg p-6 backdrop:bg-black/40">
+                <h2 id="changes" className="text-lg font-semibold">{create ? "등록 내용 확인" : "변경 내용 확인"}</h2>
                 {changed.map(([key, label]) => <div key={key} className="break-words text-sm">
                     <strong>{label}</strong>
-                    <p className="text-stone-500">변경 전 · {display(key, original(key))}</p>
-                    <p>변경 후 · {display(key, value(key))}</p>
+                    {!create && <p className="text-stone-500">변경 전 · {display(key, original(key))}</p>}
+                    <p>{!create && "변경 후 · "}{display(key, value(key))}</p>
                 </div>)}
+                {create && sourceUrl && <p className="break-all text-sm">출처 URL · {sourceUrl}</p>}
                 <div className="flex justify-end gap-2">
                     <button disabled={busy} className="ui-button-secondary" onClick={() => dialog.current?.close()}>계속 수정</button>
-                    <button disabled={busy} className="ui-button" onClick={() => void save()}>{busy ? "저장 중…" : "저장 확정"}</button>
+                    <button disabled={busy} className="ui-button" onClick={() => void save()}>{busy ? "저장 중…" : create ? "등록 확정" : "저장 확정"}</button>
                 </div>
             </dialog>
         </>}
@@ -237,5 +268,21 @@ export default function SakeRecord({ edit }: { edit: boolean }) {
         <Link className="ml-3 underline" href={root + "?" + params}>목록으로</Link>
     </p>;
     if (!result.data || !result.isFetchedAfterMount) return <p role="status">상품 조회 중…</p>;
-    return <RecordView key={id} product={result.data} edit={edit} query={"?" + params} />;
+    return <RecordView key={id} product={result.data} types={result.data.types} edit={edit} query={"?" + params} />;
+}
+
+export function SakeCreate() {
+    const params = useSearchParams();
+    const deny = useAdminDenied();
+    const result = useQuery({
+        queryKey: ["admin-sake-options"],
+        queryFn: async ({ signal }) => {
+            try { return await listSakes(new URLSearchParams(), signal); }
+            catch (error) { if (!signal.aborted) deny(error); throw error; }
+        },
+    });
+    if (result.isError) return <p role="alert" className="ui-state">선택 항목을 불러오지 못했습니다.
+        <button className="ml-3 underline" onClick={() => void result.refetch()}>다시 조회</button></p>;
+    if (!result.data) return <p role="status">등록 화면 준비 중…</p>;
+    return <RecordView types={result.data.types} edit query={"?" + params} />;
 }

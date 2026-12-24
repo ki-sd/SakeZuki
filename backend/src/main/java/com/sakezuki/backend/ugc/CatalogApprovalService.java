@@ -23,10 +23,11 @@ class CatalogApprovalService {
     private final ImageApprovalJobs jobs;
     private final ReviewImageState reviewImages;
     private final ReviewImagePolicy reviewPolicy;
+    private final SakeChangeHistory history;
 
     CatalogApprovalService(AdminReviewAccess access, AdminReviewRepository reviews, SubmissionRepository submissions,
                            CatalogRegistration catalog, JdbcClient sql, ObjectMapper json, ImageApprovalJobs jobs, ReviewImageState reviewImages,
-                           ReviewImagePolicy reviewPolicy) {
+                           ReviewImagePolicy reviewPolicy, SakeChangeHistory history) {
         this.access = access;
         this.reviews = reviews;
         this.submissions = submissions;
@@ -36,6 +37,7 @@ class CatalogApprovalService {
         this.jobs = jobs;
         this.reviewImages=reviewImages;
         this.reviewPolicy=reviewPolicy;
+        this.history = history;
     }
 
     record Request(Long expectedVersion, Integer revisionNo, String reason, Boolean identityConfirmed) {}
@@ -80,6 +82,7 @@ class CatalogApprovalService {
         String evidence = "submission:" + head.id() + "/revision:" + head.revision();
         long sake = catalog.publish(data, evidence);
         publishImage.accept(sake);
+        history.recordCreation(sake, actor, SakeChangeHistory.Origin.SUBMISSION_APPROVAL, head.id(), data.sourceUrl());
         sql.sql("""
                 INSERT INTO SUBMISSION_APPROVAL
                     (submission_id,revision_no,sake_no,actor_no,expected_version,result_version,request_key,request_hash,reason)
