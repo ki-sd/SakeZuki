@@ -25,3 +25,20 @@ export async function readSake(id: string, signal: AbortSignal) {
 export async function updateSake(sake: Sake, changes: Record<string, string | null>) {
     await api.patch(root + "/" + sake.no, { version: sake.version, changes });
 }
+
+export type HistoryEntry = {
+    id: number;
+    actorNo: number | null;
+    origin: "ADMIN_CREATE" | "ADMIN_EDIT" | "SUBMISSION_APPROVAL";
+    submissionId: string | null;
+    occurredAt: string;
+    changes: Record<string, { before: string | number | null; after: string | number | null }>;
+};
+export async function createSake(fields: Record<string, string | null>) {
+    return (await api.post<{ no: number }>(root, { fields })).data;
+}
+export async function readHistory(id: number, before: number | undefined, signal: AbortSignal) {
+    return (await api.get<{ entries: HistoryEntry[]; next: number | null }>(root + "/" + id + "/history", {
+        params: { before }, signal,
+    })).data;
+}

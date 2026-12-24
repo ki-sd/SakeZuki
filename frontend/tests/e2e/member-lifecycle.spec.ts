@@ -336,3 +336,57 @@ test("catalog filters survive detail, conflict and reviewed patch", async ({ pag
     await expect(page.locator('select[name="region"]')).toHaveValue("北海道");
     expect(writes).toBe(2);
 });
+
+test("registers a sake after review and reads its paged history", async ({ page }, info) => {
+    await session(page, { admin: true, enabled: true });
+    await page.route("**/api/admin/sake-submissions/access", route => route.fulfill({ status: 204 }));
+    await page.route("**/api/user/catalog/breweries*", route => route.fulfill({
+        json: { items: [{ no: 1, ja: "試験蔵", ko: "검증 양조장" }], hasMore: false },
+    }));
+    let writes = 0;
+    await page.route(url => url.pathname === "/api/admin/sakes", route => {
+        if (route.request().method() === "POST") {
+            expect(route.request().postDataJSON()).toEqual({
+                fields: { nameJa: "試験酒", nameKo: "검증 사케", breweryNo: "1", sourceUrl: null },
+            });
+            return ++writes === 1 ? route.fulfill({ status: 409 }) : route.fulfill({ status: 201, json: { no: 47 } });
+        }
+        return route.fulfill({ json: { items: [], next: null, regions: [], types: [] } });
+    });
+    await page.route("**/api/admin/sakes/47", route => route.fulfill({ json: {
+        sake: { no: 47, nameJa: "試験酒", nameKo: "검증 사케", breweryNo: 1, hasProfile: true, version: "one" },
+        sources: [], types: [],
+    } }));
+    await page.route("**/api/admin/sakes/47/history*", route => {
+        const before = new URL(route.request().url()).searchParams.get("before");
+        return route.fulfill({ json: { entries: before ? [] : [
+            { id: 24, actorNo: 7, origin: "ADMIN_CREATE", occurredAt: "2026-12-19T09:00:00",
+                changes: { nameKo: { before: null, after: "검증 사케" } } },
+        ], next: before ? null : 24 } });
+    });
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto("/admin/sakes");
+    await page.getByRole("link", { name: "신규 등록" }).click();
+    await page.getByRole("button", { name: "등록 내용 확인" }).click();
+    await expect(page.getByText("필수 항목입니다.").first()).toBeVisible();
+    await page.getByRole("textbox", { name: /한국어 상품명/ }).fill("검증 사케");
+    await page.getByRole("textbox", { name: /일본어 상품명/ }).fill("試験酒");
+    await page.getByRole("button", { name: "양조장 선택" }).click();
+    await page.getByRole("button", { name: /검증 양조장/ }).click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("sake-create-390.png"), fullPage: true });
+    await page.getByRole("button", { name: "등록 내용 확인" }).click();
+    await page.getByRole("button", { name: "등록 확정" }).click();
+    await expect(page.getByRole("alert")).toContainText("동일 상품");
+    await expect(page.getByRole("textbox", { name: /한국어 상품명/ })).toHaveValue("검증 사케");
+    await page.getByRole("button", { name: "등록 내용 확인" }).click();
+    await page.getByRole("button", { name: "등록 확정" }).click();
+    await expect(page).toHaveURL(/\/admin\/sakes\/47/);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.getByText("변경 후 · 검증 사케")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("sake-history-1440.png"), fullPage: true });
+    await page.getByRole("button", { name: "이전 이력" }).click();
+    await expect(page.getByText("기록된 변경 이력이 없습니다.")).toBeVisible();
+    expect(writes).toBe(2);
+});

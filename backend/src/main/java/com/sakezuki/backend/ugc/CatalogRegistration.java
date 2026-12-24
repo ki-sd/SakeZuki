@@ -27,6 +27,18 @@ class CatalogRegistration {
         if (data.brand() != null && data.brand().proposed() != null) {
             brand = createRelation(Entity.BRAND, brewery, data.brand().proposed(), evidence);
         }
+        return insertSake(data, brewery, brand, "USER_SUBMISSION", evidence);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public long register(SubmissionInput data) {
+        lockWrites();
+        validation.validateReferences(data);
+        return insertSake(data, data.brewery().existingNo(), data.brand() == null ? null : data.brand().existingNo(),
+                "ADMIN", null);
+    }
+
+    private long insertSake(SubmissionInput data, long brewery, Long brand, String sourceSystem, String evidence) {
         byte[] key = reserveName(Entity.SAKE, brewery, data.sake());
         long sake = insert(sql.sql("""
                 INSERT INTO SAKE (brewery_no,brand_no,name_ja,name_ko,name_kana,sake_type,rice,rice_ko,yeast,yeast_ko,
@@ -40,7 +52,7 @@ class CatalogRegistration {
                 .param("meter", display(data.sakeMeter())).param("acidity", display(data.acidity()))
                 .param("polishing", display(data.polishingPercent())).param("alcohol", display(data.alcoholPercent()))
                 .param("capacity", data.capacityMl()).param("variant", data.variant()).param("key", key));
-        source(Entity.SAKE, sake, evidence, data.sourceUrl());
+        source(Entity.SAKE, sake, sourceSystem, evidence, data.sourceUrl());
         var profile = sql.sql("""
                 INSERT INTO SAKE_RECOMMEND_PROFILE
                     (sake_no,sake_meter_min,sake_meter_max,acidity_min,acidity_max,polishing_ratio_min,polishing_ratio_max)
@@ -65,7 +77,7 @@ class CatalogRegistration {
                 .param("ja", names.ja()).param("ko", names.ko()).param("kana", names.kana()).param("key", key);
         if (brewery != null) statement.param("brewery", brewery);
         long no = insert(statement);
-        source(entity, no, evidence, null);
+        source(entity, no, "USER_SUBMISSION", evidence, null);
         return no;
     }
 
@@ -110,11 +122,11 @@ class CatalogRegistration {
         }
     }
 
-    private void source(Entity entity, long no, String evidence, String url) {
+    private void source(Entity entity, long no, String system, String evidence, String url) {
         sql.sql("""
                 INSERT INTO %s_SOURCE (%s_no,source_system,canonical_url,evidence_ref,observed_at)
-                VALUES (?,'USER_SUBMISSION',?,?,UTC_TIMESTAMP(6))
-                """.formatted(entity.name(), entity.name())).params(no,url,evidence).update();
+                VALUES (?,?,?,?,UTC_TIMESTAMP(6))
+                """.formatted(entity.name(), entity.name())).params(no,system,url,evidence).update();
     }
 
     static String display(SubmissionInput.Measurement measurement) {

@@ -205,7 +205,7 @@ def main(legacy_ref, rehearse_restore=False):
         assert query(SNAPSHOT) == before
 
         flyway("upgrade-v29")
-        assert query("SELECT version FROM flyway_schema_history WHERE installed_rank=29 AND success;") == "29"
+        assert query("SELECT version FROM flyway_schema_history WHERE installed_rank=30 AND success;") == "30"
         assert query(SNAPSHOT) == before
         assert query("SELECT COUNT(*) FROM RECOMMEND_CANDIDATE_EVALUATION;") == "0"
 
@@ -314,7 +314,7 @@ def main(legacy_ref, rehearse_restore=False):
         if rehearse_restore:
             for sql in (ROOT / MIGRATIONS).glob("V*__*.sql"):
                 shutil.copyfile(sql, temp / sql.name)
-            (temp / "V30__synthetic_partial_failure.sql").write_text(
+            (temp / "V31__synthetic_partial_failure.sql").write_text(
                 "CREATE TABLE PARTIAL_DDL_PROBE(id INT PRIMARY KEY);\n"
                 "INSERT INTO TABLE_THAT_MUST_NOT_EXIST VALUES (1);\n")
             try:
@@ -323,10 +323,10 @@ def main(legacy_ref, rehearse_restore=False):
                 pass
             else:
                 raise AssertionError("Flyway accepted a deliberately broken migration")
-            assert query("SELECT version,success FROM flyway_schema_history WHERE version='30';") == "30\t0"
+            assert query("SELECT version,success FROM flyway_schema_history WHERE version='31';") == "31\t0"
             assert query("SELECT COUNT(*) FROM PARTIAL_DDL_PROBE;") == "0"
             print("PASS: failed Flyway history and committed partial DDL are both observable", flush=True)
-        print(f"PASS: MySQL {query('SELECT VERSION();')}, Flyway V18 → V25 → V26 → V27 → V28 → V29, data preserved, V29 readiness and offline withdrawal replay")
+        print(f"PASS: MySQL {query('SELECT VERSION();')}, Flyway V18 → V25 → V26 → V27 → V28 → V29 → V30, data preserved, V30 readiness and offline withdrawal replay")
 
 
 if __name__ == "__main__":

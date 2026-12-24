@@ -23,9 +23,11 @@ class AdminSakeService {
     private final SubmissionRepository references;
     private final AdminSakeMapper mapper;
     private final JdbcClient sql;
+    private final SakeChangeHistory history;
 
     record Page(List<AdminSakeMapper.Item> items, Long next, List<String> regions, List<String> types) {}
     record Product(Detail sake, List<AdminSakeMapper.Source> sources, List<String> types) {}
+    record Create(Map<String, JsonNode> fields) {}
     record Patch(String version, Map<String, JsonNode> changes) {}
 
     @Transactional(readOnly = true)
@@ -46,7 +48,7 @@ class AdminSakeService {
     }
 
     // 수정 가능한 열과 원래 값을 함께 정의한다. 요청 키를 SQL 식별자로 사용하지 않는다.
-    private enum Field {
+    enum Field {
         nameJa("name_ja", Detail::nameJa), nameKo("name_ko", Detail::nameKo), nameKana("name_kana", Detail::nameKana),
         breweryNo("brewery_no", Detail::breweryNo), brandNo("brand_no", Detail::brandNo),
         sakeType("sake_type", Detail::sakeType), rice("rice", Detail::rice), riceKo("rice_ko", Detail::riceKo),
@@ -63,6 +65,58 @@ class AdminSakeService {
         }
     }
 
+    @Transactional(readOnly = true)
+    public SakeChangeHistory.Page history(long actor, long id, Long before) {
+        access.requireCurrent(actor);
+        if (before != null && before <= 0) throw invalid("before");
+        if (sql.sql("SELECT no FROM SAKE WHERE no=?").param(id).query(Long.class).optional().isEmpty()) throw missing();
+        return history.page(id, before);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public long create(long actor, Create request) {
+        access.lockCurrent(actor);
+        if (request.fields() == null) throw invalid("fields");
+        for (var key : request.fields().keySet()) {
+            if (!key.equals("sourceUrl")) field(key);
+        }
+        var values = request.fields();
+        var data = new SubmissionInput(
+                new SubmissionInput.Names(raw(values.get("nameJa"), "nameJa"),
+                        raw(values.get("nameKo"), "nameKo"), raw(values.get("nameKana"), "nameKana")),
+                new SubmissionInput.Choice((Long) input(values, Field.breweryNo), null),
+                values.get("brandNo") == null || values.get("brandNo").isNull() ? null :
+                        new SubmissionInput.Choice((Long) input(values, Field.brandNo), null),
+                (String) input(values, Field.sakeType),
+                parse(raw(values.get("sakeMeterValue"), "sakeMeterValue"), Field.sakeMeterValue),
+                parse(raw(values.get("acidity"), "acidity"), Field.acidity),
+                parse(raw(values.get("polishingRatio"), "polishingRatio"), Field.polishingRatio),
+                parse(raw(values.get("alcoholPercentage"), "alcoholPercentage"), Field.alcoholPercentage),
+                raw(values.get("rice"), "rice"), raw(values.get("riceKo"), "riceKo"),
+                raw(values.get("yeast"), "yeast"), raw(values.get("yeastKo"), "yeastKo"),
+                (Integer) input(values, Field.capacityMl), raw(values.get("variant"), "variant"),
+                raw(values.get("sourceUrl"), "sourceUrl"), null, null, null, null);
+        data.validate();
+        long id = catalog.register(data);
+        history.recordCreation(id, actor, SakeChangeHistory.Origin.ADMIN_CREATE, null, data.sourceUrl());
+        return id;
+    }
+
+    private Object input(Map<String, JsonNode> values, Field field) {
+        return validate(field, raw(values.get(field.name()), field.name()), new LinkedHashMap<>());
+    }
+
+    private static Field field(String key) {
+        try { return Field.valueOf(key); }
+        catch (IllegalArgumentException unknown) { throw invalid("field"); }
+    }
+
+    private static String raw(JsonNode input, String key) {
+        if (input == null || input.isNull()) return null;
+        if (!input.isString()) throw invalid(key);
+        return input.asString();
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void edit(long actor, long id, Patch patch) {
         // 제보 승인과 같은 순서로 관리자와 카탈로그를 잠근 뒤 최신 값을 비교한다.
@@ -77,19 +131,17 @@ class AdminSakeService {
 
         Map<String,Object> values = new LinkedHashMap<>();
         Map<String,Object> profile = new LinkedHashMap<>();
+        Map<String,SakeChangeHistory.Change> changes = new LinkedHashMap<>();
         for (var change : patch.changes().entrySet()) {
-            Field field;
-            try { field = Field.valueOf(change.getKey()); }
-            catch (IllegalArgumentException unknown) { throw invalid("field"); }
-            JsonNode input = change.getValue();
-            if (input != null && !input.isNull() && !input.isString()) throw invalid(field.name());
-            String raw = input == null || input.isNull() ? null : input.asString();
+            Field field = field(change.getKey());
+            String raw = raw(change.getValue(), field.name());
             Object prior = field.read.apply(old);
             if (Objects.equals(raw, Objects.toString(prior, null))) continue;
             Map<String,Object> range = new LinkedHashMap<>();
             Object value = validate(field, raw, range);
             if (!Objects.equals(value, prior)) {
                 values.put(field.column, value);
+                changes.put(field.name(), new SakeChangeHistory.Change(prior, value));
                 profile.putAll(range);
             }
         }
@@ -107,6 +159,8 @@ class AdminSakeService {
         if (!profile.isEmpty() && !old.hasProfile()) throw SubmissionErrors.error(409, "추천 프로필이 없습니다.");
         update("SAKE", "no", id, values);
         if (!profile.isEmpty()) update("SAKE_RECOMMEND_PROFILE", "sake_no", id, profile);
+
+        history.append(id, actor, SakeChangeHistory.Origin.ADMIN_EDIT, null, changes);
 
         // V29는 자체 지문 검증을 사용한다. 지문이 없는 이전 캐시만 상품 또는 음식 묶음 단위로 제거한다.
         if (!Collections.disjoint(values.keySet(), Set.of("name_ja","name_ko","sake_type","rice","rice_ko",

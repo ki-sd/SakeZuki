@@ -1468,6 +1468,86 @@ class UgcMySqlTests {
     }
 
     @Test
+    void administratorRegistrationAndHistoryUseOneTransaction() throws Exception {
+        var admin = member("ROLE_ADMIN");
+        var viewer = member("ROLE_ADMIN");
+        var user = member("ROLE_USER");
+        String name = "登録" + UUID.randomUUID();
+        var fields = Map.of("nameJa", name, "nameKo", name, "breweryNo", "1", "acidity", "1.125 ~ 1.5",
+                "sourceUrl", "https://example.invalid/catalog");
+        var body = Map.of("fields", fields);
+        assertEquals(401, post(null, SAKES, null, body).statusCode());
+        assertEquals(403, post(user, SAKES, null, body).statusCode());
+        assertEquals(422, post(admin, SAKES, null, Map.of("fields", Map.of("nameJa", name))).statusCode());
+        for (var bad : Map.of("breweryNo", "999999999", "brandNo", "999999999", "acidity", "1.2345").entrySet()) {
+            var invalid = new LinkedHashMap<>(fields);
+            invalid.put(bad.getKey(), bad.getValue());
+            assertEquals(422, post(admin, SAKES, null, Map.of("fields", invalid)).statusCode());
+        }
+        db.execute("ALTER TABLE SAKE_CHANGE_HISTORY ADD CONSTRAINT admin_create_rollback CHECK (origin != 'ADMIN_CREATE')");
+        try {
+            assertEquals(500, post(admin, SAKES, null, body).statusCode());
+            assertEquals(0, countCatalogName(name));
+        } finally { db.execute("ALTER TABLE SAKE_CHANGE_HISTORY DROP CHECK admin_create_rollback"); }
+
+        var first = post(admin, SAKES, null, body);
+        assertEquals(201, first.statusCode(), string(first));
+        long id = node(first).get("no").asLong();
+        assertEquals(409, post(admin, SAKES, null, body).statusCode());
+        assertEquals(1, countCatalogName(name));
+        assertEquals("UNREVIEWED", db.queryForObject("SELECT review_status FROM SAKE_SOURCE WHERE sake_no=?", String.class, id));
+        assertEquals("1.125~1.5", recommendations.getCandidateFacts(List.of(id)).getFirst()
+                .describe(com.sakezuki.backend.recommend.dto.CandidateFacts.Evidence.ACIDITY));
+        String historyPath = SAKES + "/" + id + "/history";
+        assertEquals(403, get(user, historyPath).statusCode());
+        String version = sakeVersion(admin, id);
+        assertEquals(204, editSake(admin, id, version, Map.of()).statusCode());
+        assertEquals(204, editSake(admin, id, version, Collections.singletonMap("acidity", null)).statusCode());
+        var history = node(get(viewer, historyPath)).get("entries");
+        assertEquals(2, history.size());
+        assertEquals("ADMIN_EDIT", history.get(0).get("origin").asString());
+        var changes = history.get(0).get("changes");
+        assertEquals(1, changes.size());
+        assertEquals("1.125 ~ 1.5", changes.get("acidity").get("before").asString());
+        assertTrue(changes.get("acidity").get("after").isNull());
+        assertEquals("ADMIN_CREATE", history.get(1).get("origin").asString());
+
+        // 합성 관리자 인증 행을 먼저 정리하고 실제 회원 FK의 물리 삭제 동작을 확인한다.
+        db.update("DELETE t FROM AUTH_REFRESH_TOKEN t JOIN AUTH_TOKEN_FAMILY f ON f.id=t.family_id WHERE f.member_no=?", admin.no());
+        db.update("DELETE FROM AUTH_TOKEN_FAMILY WHERE member_no=?", admin.no());
+        db.update("DELETE FROM MEMBER_AUTHORITY WHERE member_no=?", admin.no());
+        db.update("DELETE FROM MEMBER WHERE no=?", admin.no());
+        assertTrue(node(get(viewer, historyPath)).get("entries").get(0).get("actorNo").isNull());
+    }
+
+    @Test
+    void directRegistrationAndSubmissionApprovalCannotPublishTheSameName() throws Exception {
+        var admin = member("ROLE_ADMIN");
+        var reviewer = member("ROLE_ADMIN");
+        var draft = catalogDraft("登録競合");
+        String name = ((Map<?,?>) draft.get("sake")).get("ja").toString();
+        String submission = submit(member("ROLE_USER"), draft);
+        var start = new CyclicBarrier(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var direct = pool.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return post(admin, SAKES, null, Map.of("fields",
+                        Map.of("nameJa", name, "nameKo", name, "breweryNo", "1"))).statusCode();
+            });
+            var approval = pool.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return approve(reviewer, submission, UUID.randomUUID(), 0, 1).statusCode();
+            });
+            var results = List.of(direct.get(), approval.get());
+            assertTrue(results.equals(List.of(201,409)) || results.equals(List.of(409,200)), results.toString());
+            assertEquals(1, countCatalogName(name));
+            assertEquals(1, db.queryForObject("""
+                    SELECT COUNT(*) FROM SAKE_CHANGE_HISTORY h JOIN SAKE s ON s.no=h.sake_no WHERE s.name_ja=?
+                    """, Integer.class, name));
+        }
+    }
+
+    @Test
     void concurrentRenameAndApprovalReserveOneCatalogName() throws Exception {
         var admin = member("ROLE_ADMIN");
         var other = member("ROLE_ADMIN");
@@ -1557,6 +1637,10 @@ class UgcMySqlTests {
         assertEquals(1,adminReceipt.path("revisionNo").intValue());
         assertFalse(adminReceipt.path("includesImage").booleanValue());
         assertEquals(receipt,node(approve(admin,id,key,0,1)));
+        var changes = node(get(admin, SAKES + "/" + sake + "/history")).get("entries");
+        assertEquals(1, changes.size());
+        assertEquals("SUBMISSION_APPROVAL", changes.get(0).get("origin").asString());
+        assertEquals(id, changes.get(0).get("submissionId").asString());
         assertEquals(409,approve(admin,id,UUID.randomUUID(),0,1).statusCode());
         assertEquals(409,post(admin,adminPath(id)+"/approvals",key,
                 Map.of("expectedVersion",0,"revisionNo",1,"reason","다른 사유","identityConfirmed",true)).statusCode());
