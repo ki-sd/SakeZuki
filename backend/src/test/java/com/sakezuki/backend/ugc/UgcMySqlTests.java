@@ -1484,7 +1484,10 @@ class UgcMySqlTests {
             invalid.put(bad.getKey(), bad.getValue());
             assertEquals(422, post(admin, SAKES, null, Map.of("fields", invalid)).statusCode());
         }
-        db.execute("ALTER TABLE SAKE_CHANGE_HISTORY ADD CONSTRAINT admin_create_rollback CHECK (origin != 'ADMIN_CREATE')");
+        db.execute("""
+                ALTER TABLE SAKE_CHANGE_HISTORY ADD CONSTRAINT admin_create_rollback
+                CHECK (JSON_UNQUOTE(JSON_EXTRACT(changes, '$.nameJa.after')) <> '%s')
+                """.formatted(name));
         try {
             assertEquals(500, post(admin, SAKES, null, body).statusCode());
             assertEquals(0, countCatalogName(name));
