@@ -377,7 +377,7 @@ test("registers a sake after review and reads its paged history", async ({ page 
     await page.screenshot({ path: info.outputPath("sake-create-390.png"), fullPage: true });
     await page.getByRole("button", { name: "등록 내용 확인" }).click();
     await page.getByRole("button", { name: "등록 확정" }).click();
-    await expect(page.getByRole("alert")).toContainText("동일 상품");
+    await expect(page.getByRole("main").getByRole("alert")).toContainText("동일 상품");
     await expect(page.getByRole("textbox", { name: /한국어 상품명/ })).toHaveValue("검증 사케");
     await page.getByRole("button", { name: "등록 내용 확인" }).click();
     await page.getByRole("button", { name: "등록 확정" }).click();
