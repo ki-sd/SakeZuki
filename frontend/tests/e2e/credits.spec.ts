@@ -109,7 +109,7 @@ test("credit approval preserves input and requires a new choice after a category
     await charge.click();
     await expect(dialog).toHaveCount(0);
     await expect(food).toHaveValue("합성 음식 日本の長い商品名");
-    expect(charged.map(({ category, cost }) => [category, cost])).toEqual([["ONBOARDING_FREE", "1"], ["LEGACY", "1"]]);
+    await expect.poll(() => charged.map(({ category, cost }) => [category, cost])).toEqual([["ONBOARDING_FREE", "1"], ["LEGACY", "1"]]);
     expect(charged[0].key).not.toBe(charged[1].key);
     await expect(page.getByRole("region", { name: "추천 결과" })).toBeVisible();
 

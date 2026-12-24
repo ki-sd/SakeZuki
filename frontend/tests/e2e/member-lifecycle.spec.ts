@@ -285,6 +285,7 @@ test("catalog filters survive detail, conflict and reviewed patch", async ({ pag
         const after = new URL(route.request().url()).searchParams.has("after");
         return route.fulfill({ json: { items: [sake], next: after ? null : 47, regions: ["北海道"], types: ["純米酒"] } });
     });
+    await page.route("**/api/admin/sakes/47/history*", route => route.fulfill({ json: { entries: [], next: null } }));
     await page.route("**/api/admin/sakes/47", route => {
         if (route.request().method() === "GET") return route.fulfill({ json: { sake, sources: [], types: ["純米酒"] } });
         expect(route.request().method()).toBe("PATCH");

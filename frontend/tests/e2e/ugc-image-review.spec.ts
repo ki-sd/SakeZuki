@@ -294,5 +294,5 @@ test("product-only stop and source-wide withdrawal use distinct trusted targets"
     await page.screenshot({path:info.outputPath("image-rights.png")});
     await button(page,"공개 권리 조치 확정").click();
     await expect(button(page,"원천과 파생본 권리 철회")).toBeDisabled();
-    expect(stops).toEqual([{asset,sakeNo:191,reason:"PRIVACY"},{asset,reason:"REPORT"}]);
+    await expect.poll(() => stops).toEqual([{asset,sakeNo:191,reason:"PRIVACY"},{asset,reason:"REPORT"}]);
 });
