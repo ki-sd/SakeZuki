@@ -205,7 +205,11 @@ def main(legacy_ref, rehearse_restore=False):
         assert query(SNAPSHOT) == before
 
         flyway("upgrade-v29")
+        assert query("SELECT version FROM flyway_schema_history WHERE installed_rank=29 AND success;") == "29"
+        assert query(SNAPSHOT) == before
+        flyway("upgrade-v30")
         assert query("SELECT version FROM flyway_schema_history WHERE installed_rank=30 AND success;") == "30"
+        assert query("SELECT COUNT(*) FROM SAKE_CHANGE_HISTORY;") == "0"
         assert query(SNAPSHOT) == before
         assert query("SELECT COUNT(*) FROM RECOMMEND_CANDIDATE_EVALUATION;") == "0"
 
@@ -333,6 +337,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--legacy-ref", help="Commit containing the historical V1–V18 SQL files")
-    mode.add_argument("--v25-backup-restore", action="store_true", help="Rehearse a synthetic V25 backup and V29 restore")
+    mode.add_argument("--v25-backup-restore", action="store_true", help="Rehearse a synthetic V25 backup and V30 restore")
     args = parser.parse_args()
     main(args.legacy_ref, args.v25_backup_restore)

@@ -364,7 +364,7 @@ class QualityEvaluationMySqlTests {
     }
 
     private List<Long> catalog(JsonNode manifest, boolean seed) throws IOException {
-        assertEquals("29", db.queryForObject("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank DESC LIMIT 1", String.class));
+        assertEquals("30", db.queryForObject("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank DESC LIMIT 1", String.class));
         db.update("DELETE FROM SAKE_RECOMMEND_PROFILE");
         db.update("DELETE FROM RECOMMEND_SAKE");
         if (seed) return seedCatalog(manifest);
