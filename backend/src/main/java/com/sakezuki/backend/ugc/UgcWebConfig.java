@@ -32,7 +32,7 @@ class UgcWebConfig implements WebMvcConfigurer {
                 response.setHeader("Cache-Control", "private, no-store");
                 response.setHeader("X-Content-Type-Options", "nosniff");
                 if (!(handler instanceof HandlerMethod method)) return true;
-                if (method.getBeanType() == AdminReviewController.class || (method.getBeanType() == ReviewImageController.class
+                if (method.getBeanType() == AdminReviewController.class || method.getBeanType() == AdminSakeImageController.class || (method.getBeanType() == ReviewImageController.class
                         && request.getRequestURI().startsWith(AdminReviewController.ROOT))) {
                     var auth = SecurityContextHolder.getContext().getAuthentication();
                     if (!(auth instanceof JwtAuthenticationToken jwt) || !jwt.isAuthenticated()) {
@@ -56,6 +56,6 @@ class UgcWebConfig implements WebMvcConfigurer {
             public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
                 if (Boolean.TRUE.equals(request.getAttribute(PERMIT))) uploadRequests.release();
             }
-        }).addPathPatterns(UgcController.ROOT, UgcController.ROOT + "/**", "/api/user/catalog/**", AdminReviewController.ROOT, AdminReviewController.ROOT + "/**");
+        }).addPathPatterns(UgcController.ROOT, UgcController.ROOT + "/**", "/api/user/catalog/**", AdminReviewController.ROOT, AdminReviewController.ROOT + "/**", AdminSakeImageController.ROOT + "/**");
     }
 }

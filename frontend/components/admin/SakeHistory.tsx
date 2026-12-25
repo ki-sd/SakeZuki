@@ -8,6 +8,7 @@ import { useAdminDenied } from "./AdminBoundary";
 const origins = {
     ADMIN_CREATE: "관리자 직접 등록",
     ADMIN_EDIT: "관리자 직접 수정",
+    ADMIN_IMAGE: "관리자 대표 이미지 변경",
     SUBMISSION_APPROVAL: "제보 승인 등록",
 };
 const time = new Intl.DateTimeFormat("ko-KR", {

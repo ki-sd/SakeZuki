@@ -214,6 +214,7 @@ class ImageAssetRepository {
                   AND o.object_key=CONCAT('asset/',a.id,'/',a.transform_version,'/',a.transformed_sha256,
                                           IF(a.transformed_mime='image/png','.png','.jpg'))
                   AND NOT EXISTS (SELECT 1 FROM SAKE_IMAGE h WHERE h.sake_no=j.sake_no AND h.is_primary=TRUE)
+                  AND NOT EXISTS (SELECT 1 FROM SAKE_IMAGE_CHANGE_JOB h WHERE h.sake_no=j.sake_no AND h.state='REMOVED')
                   AND NOT EXISTS (SELECT 1 FROM IMAGE_RIGHTS_EVENT h WHERE h.asset_id=a.id
                                   AND h.decision IN ('DENIED','REVOKED'))
                 """).params(sakeNo, id.toString(), owner).query((rs, row) -> new PublicImage(rs.getLong(1), rs.getLong(2),

@@ -18,7 +18,7 @@ OCI 호스트는 고정된 GitHub 저장소에서 main을 내려받고 자체 �
 
 ## OCI 실행기 연동 상태
 
-저장소의 `deploy/blue-green/migration_driver.py`가 승인형 전환의 DB 점검·실행 단계를 담당한다. `driver`는 고정 경로의 Python 실행기를 부르는 래퍼다. 드라이버는 V25 이상에서 V30 이하로의 추가 마이그레이션을 지원한다. [V30 상품 이력 전환과 HMAC 설정](../development/ADMIN-NEXT-04_CATALOG_HISTORY.md#운영-인수인계)을 확인한다. 이후 버전은 대사 정책과 의도된 데이터 변경을 검토한 뒤 지원 범위를 확장한다. 드라이버 설치와 두 활성화 설정은 별도 운영 승인 대상이다.
+저장소의 `deploy/blue-green/migration_driver.py`가 승인형 전환의 DB 점검·실행 단계를 담당한다. `driver`는 고정 경로의 Python 실행기를 부르는 래퍼다. 드라이버는 V25 이상에서 V31 이하로의 추가 마이그레이션을 지원한다. [V30 상품 이력 전환과 HMAC 설정](../development/ADMIN-NEXT-04_CATALOG_HISTORY.md#운영-인수인계)을 확인한다. [V31 대표 이미지 작업 전환](../development/ADMIN-NEXT-04B_SAKE_IMAGES.md#v31과-운영-적용)을 확인한다. 이후 버전은 대사 정책과 의도된 데이터 변경을 검토한 뒤 지원 범위를 확장한다. 드라이버 설치와 두 활성화 설정은 별도 운영 승인 대상이다.
 
 | 단계 | 동작 |
 | --- | --- |

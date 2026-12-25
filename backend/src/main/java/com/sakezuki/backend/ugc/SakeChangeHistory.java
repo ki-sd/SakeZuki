@@ -14,7 +14,7 @@ import java.util.Map;
 @Repository
 @RequiredArgsConstructor
 class SakeChangeHistory {
-    enum Origin { ADMIN_CREATE, ADMIN_EDIT, SUBMISSION_APPROVAL }
+    enum Origin { ADMIN_CREATE, ADMIN_EDIT, ADMIN_IMAGE, SUBMISSION_APPROVAL }
 
     record Change(Object before, Object after) {}
     record Entry(long id, Long actorNo, Origin origin, String submissionId, LocalDateTime occurredAt, JsonNode changes) {}

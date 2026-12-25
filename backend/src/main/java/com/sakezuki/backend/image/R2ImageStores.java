@@ -53,6 +53,9 @@ final class R2ImageStores implements ImageStores {
     }
 
     @Override
+    public boolean canErase(Area area) { return erasers.containsKey(area); }
+
+    @Override
     public void erase(Area area, ImageStorage.ObjectKey key) throws java.io.IOException {
         var eraser = erasers.get(area);
         if (eraser == null) throw new java.io.IOException("Object erasure role is unavailable");

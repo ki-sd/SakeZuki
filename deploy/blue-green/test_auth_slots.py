@@ -1027,6 +1027,12 @@ def main():
             until_ready(slots[0], before_sake_history, expected=503)
             stop(before_sake_history)
             assert run(*mysql, input=snapshot, capture_output=True) == before
+            before_image_jobs = start_backend(jar, slots[0], {**env, "SPRING_FLYWAY_TARGET": "30"},
+                                              temp / "bootstrap-v30.log", shared=False)
+            cleanup.callback(stop, before_image_jobs)
+            until_ready(slots[0], before_image_jobs, expected=503)
+            stop(before_image_jobs)
+            assert run(*mysql, input=snapshot, capture_output=True) == before
             bootstrap = start_backend(jar, slots[0], env, temp / "bootstrap.log", shared=False)
             cleanup.callback(stop, bootstrap)
             until_ready(slots[0], bootstrap)
@@ -1043,7 +1049,7 @@ def main():
                        capture_output=True).strip() == "LEGACY:10:0"
             assert run(*mysql, input="SELECT COUNT(*) FROM RECOMMEND_CANDIDATE_EVALUATION;",
                        capture_output=True).strip() == "0"
-            print("PASS: V20 through V29 readiness rejected; V30 preserves credentials, links, legacy credit, sessions and history")
+            print("PASS: V20 through V30 readiness rejected; V31 preserves credentials, links, legacy credit, sessions and history")
             check_or_apply(mysql)
             check_or_apply(mysql)
             processes = []

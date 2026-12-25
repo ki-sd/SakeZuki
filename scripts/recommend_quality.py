@@ -46,7 +46,7 @@ def plan(mode, run_id, seed_catalog=False):
     inputs = "".join(f"{key}\t{food}\n" for key, food in rows).encode()
     manifest = {
         "runId": str(run_id), "approvedMode": mode, "codeSha": capture(["git", "rev-parse", "HEAD"]),
-        "dbSchema": 30, "jdk": java, "springAi": "2.0.1", "genAiSdk": "1.65.0",
+        "dbSchema": 31, "jdk": java, "springAi": "2.0.1", "genAiSdk": "1.65.0",
         "model": "gemini-3.5-flash-lite", "temperature": 0.4,
         "prompts": "pairing-analysis-v1+candidate-assessment-v1", "namespace": "verified by MOCK app",
         "fixtureSha256": hashlib.sha256(CATALOG.read_bytes()).hexdigest(),

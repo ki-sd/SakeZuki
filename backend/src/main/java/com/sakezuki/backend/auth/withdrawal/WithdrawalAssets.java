@@ -128,7 +128,9 @@ class WithdrawalAssets {
                       AND NOT EXISTS(SELECT 1 FROM SAKE_IMAGE p WHERE p.object_id=o.id)
                       AND NOT EXISTS(SELECT 1 FROM SUBMISSION_IMAGE_APPROVAL_JOB j
                         WHERE j.staging_object_id=o.id OR j.delivery_object_id=o.id)
-                      AND NOT EXISTS(SELECT 1 FROM CATALOG_IMAGE_JOB j WHERE j.delivery_id=o.id))
+                      AND NOT EXISTS(SELECT 1 FROM CATALOG_IMAGE_JOB j WHERE j.delivery_id=o.id)
+                      AND NOT EXISTS(SELECT 1 FROM SAKE_IMAGE_CHANGE_JOB j WHERE j.id=a.id
+                          AND j.state IN ('UPLOAD','REVIEW','APPROVED')))
                 """, object.id());
     }
 

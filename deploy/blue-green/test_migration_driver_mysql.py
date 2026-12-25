@@ -359,7 +359,7 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
         replace(alter, original)
         evidence = driver.execute("rehearse", request)
         assert len(evidence) == 5
-        print("PASS: no external recovery file, legacy config compatibility, local backup/restore, V25–V30 and readiness",
+        print("PASS: no external recovery file, legacy config compatibility, local backup/restore, V25–V31 and readiness",
               flush=True)
 
         plan = hashlib.sha256(b"isolated-cutover-plan").hexdigest()
@@ -417,9 +417,10 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
             raise AssertionError("Protected candidate smoke did not succeed")
         check_authenticated_history(driver, candidate)
         assert root_query("SELECT COUNT(*) FROM SAKE_CHANGE_HISTORY") == b"0\n"
-        assert "SAKE_CHANGE_HISTORY" in Driver.schema_columns(root_query, 30)
+        assert "SAKE_IMAGE_CHANGE_JOB" in Driver.schema_columns(root_query, 31)
+        assert root_query("SELECT COUNT(*) FROM SAKE_IMAGE_CHANGE_JOB")==b"0\n"
 
-        # 격리 V30에서 만든 정기 백업을 네트워크가 없는 다른 MySQL에 복원한다.
+        # 격리 V31에서 만든 정기 백업을 네트워크가 없는 다른 MySQL에 복원한다.
         expect_failure(lambda: retention.execute(driver, "run"), "Transition or recovery")
         replace(state / "state.json", encoded({"active": target}))
         (state / "proxy" / "maintenance.flag").unlink()
@@ -429,12 +430,12 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
         driver.work = root
         try:
             _, query, _, _ = driver.restore_mysql(paths[0], meta)
-            assert len(driver.history(query)) == 30
+            assert len(driver.history(query)) == 31
             assert query("SELECT balance FROM CREDIT_ACCOUNT WHERE member_no=99002").strip() == b"7"
         finally:
             for container in driver.containers.copy():
                 driver.remove_container(container)
-        print("PASS: V30 scheduled backup and offline MySQL restore", flush=True)
+        print("PASS: V31 scheduled backup and offline MySQL restore", flush=True)
         print("PASS: writer and backup gates, migration, login, session refresh, unchanged credit and recommendation replay")
 
 

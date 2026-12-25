@@ -74,6 +74,7 @@ class UgcMySqlTests {
     @Autowired @org.springframework.beans.factory.annotation.Qualifier("privateFixtureStore") FakeStore privateDelivery;
     @MockitoSpyBean ReviewImagePolicy reviewPolicy;
     @Autowired ReviewImages reviewImages;
+    @Autowired AdminSakeImages sakeImages;
     @Autowired ImageApprovalJobs imageJobs;
     @Autowired ImageApprovalWorker imageWorker;
     @Autowired com.sakezuki.backend.image.ImagePublicationService publication;
@@ -116,11 +117,23 @@ class UgcMySqlTests {
                 @org.springframework.beans.factory.annotation.Qualifier("uploadFixtureStore") FakeStore storage,
                 @org.springframework.beans.factory.annotation.Qualifier("deliveryFixtureStore") FakeStore delivery,
                 @org.springframework.beans.factory.annotation.Qualifier("privateFixtureStore") FakeStore privateDelivery) {
-            return area -> Optional.of(switch (area) {
-                case STAGING -> storage;
-                case DELIVERY -> delivery;
-                case PRIVATE_DELIVERY -> privateDelivery;
-            });
+            return new ImageStores() {
+                private FakeStore areaStore(Area area) {
+                    return switch (area) {
+                        case STAGING -> storage;
+                        case DELIVERY -> delivery;
+                        case PRIVATE_DELIVERY -> privateDelivery;
+                    };
+                }
+                @Override public Optional<ImageStorage.Readable> storage(Area area) {
+                    return Optional.of(areaStore(area));
+                }
+                @Override public boolean canErase(Area area) { return true; }
+                @Override public void erase(Area area, ImageStorage.ObjectKey key) {
+                    assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+                    areaStore(area).objects.remove(key.value());
+                }
+            };
         }
     }
 
@@ -1398,6 +1411,130 @@ class UgcMySqlTests {
     }
 
     private static final String SAKES = "/api/admin/sakes";
+
+    @Test
+    void catalogImageUsesVerifiedPublicationAndProtectsSharedObjects() throws Exception {
+        var admin = member("ROLE_ADMIN");
+        var user = member("ROLE_USER");
+        long sake = catalogFixture("代表" + UUID.randomUUID(),1);
+        long other = catalogFixture("共用" + UUID.randomUUID(),1);
+        String route = SAKES + "/" + sake + "/image";
+        assertEquals(403,get(user,route).statusCode());
+        var start = Map.of("expectedVersion", imageVersion(admin,route), "sourceUrl","https://example.invalid/source");
+        UUID key = UUID.randomUUID();
+        var first = post(admin,route+"/jobs",key,start);
+        assertEquals(200,first.statusCode(),string(first));
+        assertEquals(node(first),node(post(admin,route+"/jobs",key,start)));
+        String id = node(first).get("id").asString();
+        assertEquals(422,catalogImageUpload(admin,id,"png",image("jpeg")).statusCode());
+        assertEquals(413,catalogImageUpload(admin,id,"png",new byte[10*1024*1024+1]).statusCode());
+        // 업로드 입력 해시가 예약되면 다른 바이트에는 새 작업이 필요하다.
+        assertEquals(409,catalogImageUpload(admin,id,"png",image("png")).statusCode());
+        sakeImages.cancel(admin.no(),sake,UUID.fromString(id));
+        var next = post(admin,route+"/jobs",UUID.randomUUID(),start);
+        String job = node(next).get("id").asString();
+        var uploaded = catalogImageUpload(admin,job,"png",image("png"));
+        assertEquals(200,uploaded.statusCode(),string(uploaded));
+        assertEquals("REVIEW",node(uploaded).get("state").asString());
+        assertEquals(200,catalogImageUpload(admin,job,"png",image("png")).statusCode());
+        assertEquals(200,get(admin,route+"/jobs/"+job+"/preview").statusCode());
+        assertEquals(404,get(null,"/api/images/sakes/"+sake+"/"+job).statusCode());
+        String approve = route+"/jobs/"+job+"/approval";
+        assertEquals(422,post(admin,approve,null,Map.of("decision","DENIED","scope","PUBLIC_WEB")).statusCode());
+
+        var rights = catalogRights();
+        db.execute("""
+                ALTER TABLE SAKE_CHANGE_HISTORY ADD CONSTRAINT catalog_image_history_failure
+                CHECK (JSON_UNQUOTE(JSON_EXTRACT(changes, '$.primaryImage.after')) <> '%s')
+                """.formatted(job));
+        try {
+            assertEquals(500,post(admin,approve,null,rights).statusCode());
+            assertEquals(404,get(null,"/api/images/sakes/"+sake+"/"+job).statusCode());
+        } finally { db.execute("ALTER TABLE SAKE_CHANGE_HISTORY DROP CHECK catalog_image_history_failure"); }
+        assertEquals(200,post(admin,route+"/jobs/"+job+"/retry",null,Map.of()).statusCode());
+        assertEquals(200,post(admin,approve,null,rights).statusCode());
+        assertEquals(200,get(null,"/api/images/sakes/"+sake+"/"+job).statusCode());
+        publication.publishPrimary(other,UUID.fromString(job));
+        var remove = Map.of("expectedVersion",imageVersion(admin,route),"reason","중복 대표 이미지 연결 제거");
+        UUID removeKey = UUID.randomUUID();
+        assertEquals(200,post(admin,route+"/remove",removeKey,remove).statusCode());
+        assertEquals(200,post(admin,route+"/remove",removeKey,remove).statusCode());
+        assertEquals(404,get(null,"/api/images/sakes/"+sake+"/"+job).statusCode());
+        assertEquals(200,get(null,"/api/images/sakes/"+other+"/"+job).statusCode());
+        sakeImages.reap();
+        assertEquals(200,get(null,"/api/images/sakes/"+other+"/"+job).statusCode());
+        var history = node(get(admin,SAKES+"/"+sake+"/history")).get("entries");
+        assertEquals(2,history.size());
+        assertEquals("ADMIN_IMAGE",history.get(0).get("origin").asString());
+    }
+
+    @Test
+    void staleCatalogImageCannotPublishAfterRemovalAndExpiredBytesAreErased() throws Exception {
+        var admin = member("ROLE_ADMIN");
+        long sake = catalogFixture("競合" + UUID.randomUUID(),1);
+        db.update("UPDATE SAKE SET image_url='https://example.invalid/old.png' WHERE no=?",sake);
+        String route = SAKES + "/" + sake + "/image";
+        String version = imageVersion(admin,route);
+        var create = post(admin,route+"/jobs",UUID.randomUUID(),Map.of("expectedVersion",version,
+                "sourceUrl","https://example.invalid/source"));
+        assertEquals(200,create.statusCode(),string(create));
+        String job = node(create).get("id").asString();
+        assertEquals(200,catalogImageUpload(admin,job,"png",image("png")).statusCode());
+        var rights = catalogRights();
+        String approve = route+"/jobs/"+job+"/approval";
+        delivery.writesFail=true;
+        try {
+            assertEquals(503,post(admin,approve,null,rights).statusCode());
+            assertEquals("https://example.invalid/old.png",node(get(admin,route)).get("imageUrl").asString());
+        } finally { delivery.writesFail=false; }
+
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        delivery.beforeWrite=() -> { entered.countDown(); await(release); };
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var delayed = pool.submit(() -> post(admin,approve,null,rights));
+            try {
+                assertTrue(entered.await(5,TimeUnit.SECONDS));
+                var conflict = post(admin,approve,null,rights);
+                assertEquals(409,conflict.statusCode());
+                assertEquals(200,post(admin,route+"/remove",UUID.randomUUID(),
+                        Map.of("expectedVersion",version,"reason","이전 이미지 공개 중단")).statusCode());
+            } finally { release.countDown(); }
+            assertEquals(409,delayed.get().statusCode());
+        } finally { delivery.beforeWrite=() -> {}; }
+        assertTrue(node(get(admin,route)).get("imageUrl").isNull());
+        String stagingKey = db.queryForObject("SELECT object_key FROM IMAGE_OBJECT WHERE asset_id=? AND storage_area='STAGING'",
+                String.class,job);
+        db.update("UPDATE SAKE_IMAGE_CHANGE_JOB SET expires_at=UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE WHERE id=?",job);
+        sakeImages.reap();
+        assertFalse(staging.objects.containsKey(stagingKey));
+        assertEquals("CLEANED",db.queryForObject("SELECT state FROM SAKE_IMAGE_CHANGE_JOB WHERE id=?",String.class,job));
+        assertEquals(404,get(null,"/api/images/sakes/"+sake+"/"+job).statusCode());
+        db.update("DELETE FROM MEMBER_AUTHORITY WHERE member_no=?",admin.no());
+        assertEquals(403,get(admin,route).statusCode());
+    }
+
+    private String imageVersion(Member actor, String route) throws Exception {
+        var current = get(actor,route);
+        assertEquals(200,current.statusCode(),string(current));
+        return node(current).get("version").asString();
+    }
+
+    private Map<String,String> catalogRights() {
+        return Map.of("decision","GRANTED","scope","PUBLIC_WEB","evidence","격리 테스트 공개 허가",
+                "validFrom",java.time.Instant.now().minusSeconds(60).toString());
+    }
+
+    private HttpResponse<byte[]> catalogImageUpload(Member actor,String id,String format,byte[] bytes) throws Exception {
+        String boundary = "catalog-image-fixture";
+        var body = HttpRequest.BodyPublishers.concat(
+                HttpRequest.BodyPublishers.ofString("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"fixture."+format
+                        +"\"\r\nContent-Type: image/"+format+"\r\n\r\n"),
+                HttpRequest.BodyPublishers.ofByteArray(bytes),HttpRequest.BodyPublishers.ofString("\r\n--"+boundary+"--\r\n"));
+        return http.send(request(actor,ADMIN+"/"+id+"/review-image/uploads")
+                .header("Idempotency-Key",id).header("X-Image-Target","SAKE")
+                .header("Content-Type","multipart/form-data; boundary="+boundary).POST(body).build(),HttpResponse.BodyHandlers.ofByteArray());
+    }
 
     private HttpResponse<byte[]> editSake(Member actor, long id, String version, Map<String,?> changes) throws Exception {
         String body = json.writeValueAsString(Map.of("version",version,"changes",changes));

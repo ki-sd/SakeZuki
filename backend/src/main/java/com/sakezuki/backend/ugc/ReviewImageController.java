@@ -23,7 +23,27 @@ class ReviewImageController {
     static final String ADMIN = AdminReviewController.ROOT + "/{id}/review-image";
     private final ReviewImages images;
 
-    ReviewImageController(ReviewImages images) { this.images=images; }
+    private final AdminSakeImages catalogImages;
+
+    ReviewImageController(ReviewImages images, AdminSakeImages catalogImages) {
+        this.images = images;
+        this.catalogImages = catalogImages;
+    }
+
+    // 기존 관리자 multipart 한도와 속도 제한을 공유한다. 헤더가 있으면 제보 조회 없이 작업 UUID만 검증한다.
+    @PostMapping(path=ADMIN+"/uploads",headers="X-Image-Target=SAKE",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    AdminSakeImages.Job upload(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+            @RequestHeader("Idempotency-Key") String key, @RequestPart("file") MultipartFile file,
+            MultipartHttpServletRequest request) throws IOException {
+        if (!id.equals(SubmissionErrors.uuid(key,422)) || request.getMultiFileMap().size()!=1
+                || request.getFiles("file").size()!=1 || !request.getParameterMap().isEmpty())
+            throw SubmissionInput.invalid("file");
+        if (file.getSize()>SubmissionLimits.FILE_BYTES) throw SubmissionErrors.error(413,"이미지 용량을 줄여 주세요.");
+        try (var data = file.getInputStream()) {
+            return catalogImages.upload(actor(jwt),id,file.getOriginalFilename(),file.getContentType(),
+                    data.readNBytes(SubmissionLimits.FILE_BYTES+1));
+        }
+    }
 
     @GetMapping({UgcController.ROOT+"/material-policy",AdminReviewController.ROOT+"/material-policy"})
     ReviewImagePolicy.Presentation policy() {
@@ -52,7 +72,7 @@ class ReviewImageController {
                 UgcRequestJson.read(request,ReviewImages.EditRequest.class),null,null);
     }
 
-    @PostMapping(path=ADMIN+"/uploads",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PostMapping(path=ADMIN+"/uploads",headers="!X-Image-Target",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
     ReviewImages.Preview upload(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id,
             @RequestHeader("Idempotency-Key") String key,@RequestPart("file") MultipartFile file,
             @RequestPart("edit") String edit,MultipartHttpServletRequest request) throws IOException {
