@@ -1466,6 +1466,11 @@ class UgcMySqlTests {
         var history = node(get(admin,SAKES+"/"+sake+"/history")).get("entries");
         assertEquals(2,history.size());
         assertEquals("ADMIN_IMAGE",history.get(0).get("origin").asString());
+        var stop = Map.of("asset",job,"sakeNo",other,"reason","RIGHTS");
+        assertEquals(204,post(admin,ADMIN+"/image-rights/stop",null,stop).statusCode());
+        assertEquals(204,post(admin,ADMIN+"/image-rights/stop",null,stop).statusCode());
+        assertEquals(1,node(get(admin,SAKES+"/"+other+"/history")).get("entries").size());
+        assertEquals(404,get(null,"/api/images/sakes/"+other+"/"+job).statusCode());
     }
 
     @Test

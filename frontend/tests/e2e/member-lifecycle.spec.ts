@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import sharp from "sharp";
 import type { AdminMember } from "../../app/api/adminMembers";
 import type { LoginSession } from "../../app/api/loginSessions";
 
@@ -407,7 +408,8 @@ test("keeps the registered sake while retrying its optional image", async ({ pag
     let creates = 0;
     let uploads = 0;
     let state = "";
-    const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1sAAAAASUVORK5CYII=", "base64");
+    const bottle = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="200"><rect width="160" height="200" fill="#e8e0cf"/><path fill="#285249" d="M67 21h26v40l17 28v81a8 8 0 0 1-8 8H58a8 8 0 0 1-8-8V89l17-28z"/><rect x="54" y="108" width="52" height="47" fill="#fff1c9"/><rect x="68" y="20" width="24" height="12" fill="#39352e"/><path stroke="#765c46" d="M64 124h32m-29 9h26"/></svg>');
+    const bytes = await sharp(bottle).png().toBuffer();
     await page.route(url => url.pathname === "/api/admin/sakes", route => {
         if (route.request().method() === "GET")
             return route.fulfill({ json: { items: [], next: null, regions: [], types: [] } });
@@ -458,8 +460,9 @@ test("keeps the registered sake while retrying its optional image", async ({ pag
     await page.getByRole("button", { name: "등록 확정" }).click();
     await expect(page.getByText(/상품이 등록되었습니다/)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: info.outputPath("sake-image-390.png"), fullPage: true });
     const panel = page.locator("#primary-image");
+    await expect(panel.getByRole("img", { name: "선택한 파일 미리보기" })).toHaveAttribute("src", /^blob:/);
+    await page.screenshot({ path: info.outputPath("sake-image-390.png"), fullPage: true });
     const dialog = page.getByRole("dialog");
     for (let n = 0; n < 2; n++) {
         await panel.getByRole("button", { name: "검수용 이미지 업로드" }).click();
@@ -468,6 +471,7 @@ test("keeps the registered sake while retrying its optional image", async ({ pag
     }
     await expect(panel.getByText("검수용 이미지", { exact: true })).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(panel.getByRole("img", { name: "검수용 이미지" })).toHaveAttribute("src", /^blob:/);
     await page.screenshot({ path: info.outputPath("sake-image-1440.png"), fullPage: true });
     await panel.getByLabel("공개 이용 권리 근거").fill("합성 권리 근거");
     await panel.getByRole("button", { name: "대표 이미지 공개 승인" }).click();
