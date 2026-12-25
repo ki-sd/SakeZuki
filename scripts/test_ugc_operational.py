@@ -33,7 +33,7 @@ VIEWS = ("IMAGE_CURRENT_PUBLIC_GRANT", "IMAGE_DELIVERY_CANDIDATE", "PUBLIC_SAKE_
 USER = "/api/user/sake-submissions"
 ADMIN = "/api/admin/sake-submissions"
 BASE = "http://127.0.0.1:8314"
-RUNTIME_SCHEMA_VERSION = 30
+RUNTIME_SCHEMA_VERSION = 31
 
 
 def report(label, **fields):
@@ -304,6 +304,8 @@ def snapshot(fixture,schema,version):
         tables += ["RECOMMEND_CANDIDATE_EVALUATION"]
     if version >= 30:
         tables += ["SAKE_CHANGE_HISTORY"]
+    if version >= 31:
+        tables += ["SAKE_IMAGE_CHANGE_JOB"]
     columns = {"CREDIT_LEDGER": "id,member_no,reference_id,kind,delta,balance_after,created_at_epoch"}
     return {table: hashlib.sha256(
                 fixture.sql(f"SELECT {columns.get(table, '*')} FROM `{table}` ORDER BY "

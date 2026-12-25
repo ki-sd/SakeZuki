@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type Product, createSake, listSakes, readSake, root, updateSake } from "@/app/api/adminSakes";
+import { type Product, createSake, listSakes, readSake, root, sakeImageCapability, updateSake } from "@/app/api/adminSakes";
 import { statusCode } from "@/app/api/admin-review";
 import { errorMessage } from "@/app/api/auth";
 import { searchCatalog, type Option } from "@/app/api/submissions";
@@ -13,6 +13,7 @@ import { useAdminDenied } from "./AdminBoundary";
 import { useAdminImagePolicy } from "./ImageRightsPanel";
 import { getSakeTypeLabel } from "@/commons/sake";
 import SakeHistory from "./SakeHistory";
+import SakeImageEditor, { emptyImageDraft, SakeImageFile } from "./SakeImageEditor";
 import { SakeLabel } from "./SakeDirectory";
 
 const groups = [
@@ -24,7 +25,7 @@ const groups = [
 const fields = groups.flatMap(([, entries]) => [...entries]);
 type Field = typeof fields[number][0];
 const required: Field[] = ["nameKo", "nameJa", "breweryNo"];
-export const sakeFieldLabels = Object.fromEntries([...fields, ["sourceUrl", "출처 URL"]]);
+export const sakeFieldLabels = Object.fromEntries([...fields, ["sourceUrl", "출처 URL"], ["primaryImage", "대표 이미지"], ["imageRights", "이미지 권리 판단"], ["imageSource", "이미지 출처 도메인"], ["imageReason", "이미지 제거 사유"]]);
 const ranges = new Set<Field>(["polishingRatio", "alcoholPercentage", "sakeMeterValue", "acidity"]);
 
 function invalid(key: Field, value: string) {
@@ -94,6 +95,13 @@ function RecordView({ product, edit, query, types }: { product?: Product; edit: 
     const sake = product?.sake;
     const create = !sake;
     const router = useRouter();
+    const [imageDraft, setImageDraft] = useState(emptyImageDraft);
+    const [registeredNo, setRegisteredNo] = useState<number>();
+    const imageCapability = useQuery({
+        queryKey: ["sake-image-capability"],
+        queryFn: ({ signal }) => sakeImageCapability(signal),
+        enabled: create,
+    });
     const [draft, setDraft] = useState<Partial<Record<Field, string>>>({});
     const [choices, setChoices] = useState<Record<string, string>>({});
     const [picker, setPicker] = useState<Field>();
@@ -115,7 +123,7 @@ function RecordView({ product, edit, query, types }: { product?: Product; edit: 
     const sourceError = sourceUrl && !/^https?:\/\/[^\s/]+/i.test(sourceUrl) ? "HTTP 또는 HTTPS 출처 URL을 확인하세요." : "";
     const hasErrors = changed.some(([key]) => !!invalid(key, value(key))) ||
         (create && (required.some(key => !!invalid(key, value(key))) || !!sourceError));
-    useLeaveWarning(!saved && (changed.length > 0 || !!sourceUrl));
+    useLeaveWarning(!saved && (changed.length > 0 || !!sourceUrl || !!imageDraft.file));
 
     function display(key: Field, current: string) {
         if (!current) return "미등록";
@@ -137,7 +145,10 @@ function RecordView({ product, edit, query, types }: { product?: Product; edit: 
             if (!active()) return;
             setSaved(true);
             void cache.invalidateQueries({ queryKey: ["admin-sakes"] });
-            if (created) router.replace(root + "/" + created.no + query);
+            if (created) {
+                if (imageDraft.file) setRegisteredNo(created.no);
+                else router.replace(root + "/" + created.no + query);
+            }
             if (sake) {
                 void cache.invalidateQueries({ queryKey: ["admin-sake", String(sake.no)], refetchType: "none" });
                 void cache.invalidateQueries({ queryKey: ["admin-sake-history", sake.no] });
@@ -154,6 +165,13 @@ function RecordView({ product, edit, query, types }: { product?: Product; edit: 
         }
     }
 
+    if (registeredNo != null) return <>
+        <div className="ui-panel space-y-2 p-5">
+            <p role="status">상품이 등록되었습니다. 아래에서 이미지를 업로드하고 검수할 수 있습니다.</p>
+            <Link className="underline" href={root + "/" + registeredNo + query}>등록한 상품 상세</Link>
+        </div>
+        <SakeImageEditor no={registeredNo} initial={imageDraft} />
+    </>;
     if (saved && create) return <p role="status">등록한 상품으로 이동 중…</p>;
     if (saved) return <div className="ui-panel space-y-4 p-5">
         <p role="status">상품 정보를 저장했습니다.</p>
@@ -172,6 +190,12 @@ function RecordView({ product, edit, query, types }: { product?: Product; edit: 
                 {!edit && <Link className="ui-button" href={url + "/edit" + query}>정보 수정</Link>}
             </div>
         </div>}
+        {edit && sake && <SakeImageEditor no={sake.no} />}
+        {create && imageCapability.data && <section className="ui-panel space-y-3 p-5">
+            <h2 className="font-semibold">대표 이미지 (선택)</h2>
+            <p className="text-sm text-stone-600">상품 등록 후 이미지 업로드와 공개 권리 검수를 이어갑니다.</p>
+            <SakeImageFile draft={imageDraft} onChange={setImageDraft} disabled={busy}/>
+        </section>}
         {groups.map(([group, entries]) => <section key={group} className="ui-panel space-y-4 p-5">
             <h2 className="font-semibold">{group}</h2>
             {edit && group === "양조 정보" && <p className="text-sm text-stone-600">
@@ -244,6 +268,7 @@ function RecordView({ product, edit, query, types }: { product?: Product; edit: 
                     {!create && <p className="text-stone-500">변경 전 · {display(key, original(key))}</p>}
                     <p>{!create && "변경 후 · "}{display(key, value(key))}</p>
                 </div>)}
+                {create && imageDraft.file && <p className="text-sm">상품 등록 후 선택한 이미지의 검수를 이어갑니다.</p>}
                 {create && sourceUrl && <p className="break-all text-sm">출처 URL · {sourceUrl}</p>}
                 <div className="flex justify-end gap-2">
                     <button disabled={busy} className="ui-button-secondary" onClick={() => dialog.current?.close()}>계속 수정</button>

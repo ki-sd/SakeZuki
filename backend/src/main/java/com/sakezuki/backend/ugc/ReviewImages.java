@@ -30,6 +30,7 @@ class ReviewImages {
     private final ImageAssetService images;
     private final ImagePublicationService publication;
     private final CatalogRegistration catalog;
+    private final SakeChangeHistory sakeHistory;
     private final JdbcClient sql;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
@@ -37,7 +38,7 @@ class ReviewImages {
     ReviewImages(AdminReviewAccess access, AdminReviewRepository reviews, SubmissionRepository submissions,
                  ImageApprovalJobs jobs, ReviewImageState state, ReviewImagePolicy policy, ImageAssetService images,
                  ImagePublicationService publication, CatalogRegistration catalog, JdbcClient sql, ObjectMapper json,
-                 PlatformTransactionManager manager) {
+                 PlatformTransactionManager manager, SakeChangeHistory sakeHistory) {
         this.access=access;
         this.reviews=reviews;
         this.submissions=submissions;
@@ -47,6 +48,7 @@ class ReviewImages {
         this.images=images;
         this.publication=publication;
         this.catalog=catalog;
+        this.sakeHistory=sakeHistory;
         this.sql=sql;
         this.json=json;
         tx=new TransactionTemplate(manager);
@@ -346,6 +348,7 @@ class ReviewImages {
             throw SubmissionErrors.missing();
         UUID root=state.root(stop.asset());
         state.lockRoot(root);
+        var activeCatalogImages = catalogLinksBeingStopped(stop,root);
         if (stop.sakeNo()!=null) {
             if (!sql.sql("SELECT EXISTS(SELECT 1 FROM SAKE_IMAGE WHERE sake_no=? AND asset_id=?)")
                     .params(stop.sakeNo(),asset).query(Boolean.class).single()) throw SubmissionErrors.missing();
@@ -365,6 +368,28 @@ class ReviewImages {
                     WHERE (a.id=? OR a.ugc_root_asset_id=?) AND s.withdrawn_at IS NULL
                     """).params(root.toString(),root.toString()).update();
         }
+        for (var link : activeCatalogImages) {
+            sakeHistory.append(link.sake(),actor,SakeChangeHistory.Origin.ADMIN_IMAGE,null,java.util.Map.of(
+                    "primaryImage",new SakeChangeHistory.Change(link.asset(),null),
+                    "imageRights",new SakeChangeHistory.Change(link.grant(),null),
+                    "imageReason",new SakeChangeHistory.Change(null,stop.reason())));
+        }
+    }
+
+    private record CatalogLink(long sake, String asset, long grant) {}
+
+    private java.util.List<CatalogLink> catalogLinksBeingStopped(Stop stop, UUID root) {
+        // 상품 이미지 작업에서 공개된 링크만 V30 상품 이력에 남긴다.
+        var base = """
+                SELECT p.sake_no,p.asset_id,p.rights_event_id FROM SAKE_IMAGE p
+                JOIN IMAGE_ASSET a ON a.id=p.asset_id
+                JOIN SAKE_IMAGE_CHANGE_JOB j ON j.id=a.id AND j.state='PUBLISHED'
+                WHERE p.active_primary_sake IS NOT NULL AND
+                """;
+        var query = stop.sakeNo() == null
+                ? sql.sql(base + "(a.id=? OR a.ugc_root_asset_id=?)").params(root.toString(),root.toString())
+                : sql.sql(base + "p.sake_no=? AND p.asset_id=?").params(stop.sakeNo(),stop.asset().toString());
+        return query.query((rs,n) -> new CatalogLink(rs.getLong(1),rs.getString(2),rs.getLong(3))).list();
     }
 
     private boolean stopRecord(String asset, long sake, String reason, long actor) {

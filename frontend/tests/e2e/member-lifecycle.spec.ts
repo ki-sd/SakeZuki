@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import sharp from "sharp";
 import type { AdminMember } from "../../app/api/adminMembers";
 import type { LoginSession } from "../../app/api/loginSessions";
 
@@ -7,6 +8,10 @@ const receipt = "x".repeat(43);
 
 async function session(page: Page, options = { admin: false, enabled: true }) {
     let refreshes = 0;
+    await page.route("**/api/admin/sakes/image-capability", route => route.fulfill({ json: false }));
+    await page.route("**/api/admin/sakes/*/image", route => route.fulfill({
+        json: { enabled: false, removalEnabled: false, version: "fixture", imageUrl: null, pending: null },
+    }));
     await page.route("**/api/auth/csrf", route => route.fulfill({ json: { token: "fixture-csrf", headerName: "X-CSRF-TOKEN" } }));
     await page.route("**/api/auth/refresh", route => {
         refreshes++;
@@ -390,4 +395,92 @@ test("registers a sake after review and reads its paged history", async ({ page 
     await page.getByRole("button", { name: "이전 이력" }).click();
     await expect(page.getByText("기록된 변경 이력이 없습니다.")).toBeVisible();
     expect(writes).toBe(2);
+});
+
+test("keeps the registered sake while retrying its optional image", async ({ page }, info) => {
+    await session(page, { admin: true, enabled: true });
+    await page.route("**/api/admin/sake-submissions/access", route => route.fulfill({ status: 204 }));
+    await page.route("**/api/admin/sakes/image-capability", route => route.fulfill({ json: true }));
+    await page.route("**/api/user/catalog/breweries*", route => route.fulfill({
+        json: { items: [{ no: 1, ja: "試験蔵", ko: "검증 양조장" }], hasMore: false },
+    }));
+    const job = "f340963c-eb2b-42c9-b3ad-d3d22d2693b1";
+    let creates = 0;
+    let uploads = 0;
+    let state = "";
+    const bottle = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="200"><rect width="160" height="200" fill="#e8e0cf"/><path fill="#285249" d="M67 21h26v40l17 28v81a8 8 0 0 1-8 8H58a8 8 0 0 1-8-8V89l17-28z"/><rect x="54" y="108" width="52" height="47" fill="#fff1c9"/><rect x="68" y="20" width="24" height="12" fill="#39352e"/><path stroke="#765c46" d="M64 124h32m-29 9h26"/></svg>');
+    const bytes = await sharp(bottle).png().toBuffer();
+    await page.route(url => url.pathname === "/api/admin/sakes", route => {
+        if (route.request().method() === "GET")
+            return route.fulfill({ json: { items: [], next: null, regions: [], types: [] } });
+        creates++;
+        return route.fulfill({ status: 201, json: { no: 47 } });
+    });
+    await page.route("**/api/admin/sakes/47/image", route => route.fulfill({ json: {
+        enabled: true, removalEnabled: true, version: "before", imageUrl: state === "PUBLISHED" ? "/images/sake-placeholder.png" : null,
+        sourceType: state === "PUBLISHED" ? "ADMIN" : null,
+        rightsState: state === "PUBLISHED" ? "PUBLIC_WEB" : null,
+        pending: state === "UPLOAD" || state === "REVIEW" ? { id: job, state, expired: false } : null,
+    } }));
+    await page.route("**/api/admin/sakes/47/image/jobs", route => {
+        state = "UPLOAD";
+        return route.fulfill({ json: { id: job, state, expired: false } });
+    });
+    await page.route("**/review-image/uploads", route => {
+        expect(route.request().headers()["x-image-target"]).toBe("SAKE");
+        expect(route.request().headers()["idempotency-key"]).toBe(job);
+        if (++uploads === 1) return route.fulfill({ status: 503 });
+        state = "REVIEW";
+        return route.fulfill({ json: { id: job, state, expired: false } });
+    });
+    await page.route("**/image/jobs/*/preview", route => route.fulfill({ contentType: "image/png", body: bytes }));
+    await page.route("**/image/jobs/*/approval", route => {
+        state = "PUBLISHED";
+        return route.fulfill({ json: { id: job, state, expired: false } });
+    });
+    await page.route("**/api/admin/sakes/47/image/remove", route => {
+        state = "REMOVED";
+        return route.fulfill({ json: { id: job, state, expired: false } });
+    });
+
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto("/admin/sakes/new");
+    await page.getByRole("textbox", { name: /한국어 상품명/ }).fill("검증 사케");
+    await page.getByRole("textbox", { name: /일본어 상품명/ }).fill("試験酒");
+    await page.getByRole("button", { name: "양조장 선택" }).click();
+    await page.getByRole("button", { name: /검증 양조장/ }).click();
+    const upload = page.getByLabel(/JPEG 또는 PNG 파일/);
+    await upload.setInputFiles({ name: "fixture.png", mimeType: "image/png", buffer: bytes });
+    await expect(page.getByText("선택한 파일 미리보기", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "파일 선택 취소" }).click();
+    await expect(page.getByText("선택한 파일 미리보기", { exact: true })).toHaveCount(0);
+    await upload.setInputFiles({ name: "fixture.png", mimeType: "image/png", buffer: bytes });
+    await page.getByLabel("이미지 출처 URL").fill("https://example.invalid/source");
+    await page.getByRole("button", { name: "등록 내용 확인" }).click();
+    await page.getByRole("button", { name: "등록 확정" }).click();
+    await expect(page.getByText(/상품이 등록되었습니다/)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const panel = page.locator("#primary-image");
+    await expect(panel.getByRole("img", { name: "선택한 파일 미리보기" })).toHaveAttribute("src", /^blob:/);
+    await page.screenshot({ path: info.outputPath("sake-image-390.png"), fullPage: true });
+    const dialog = page.getByRole("dialog");
+    for (let n = 0; n < 2; n++) {
+        await panel.getByRole("button", { name: "검수용 이미지 업로드" }).click();
+        await dialog.getByRole("button", { name: "확정", exact: true }).click();
+        if (n === 0) await expect(panel.getByRole("alert")).toContainText("재시도");
+    }
+    await expect(panel.getByText("검수용 이미지", { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(panel.getByRole("img", { name: "검수용 이미지" })).toHaveAttribute("src", /^blob:/);
+    await page.screenshot({ path: info.outputPath("sake-image-1440.png"), fullPage: true });
+    await panel.getByLabel("공개 이용 권리 근거").fill("합성 권리 근거");
+    await panel.getByRole("button", { name: "대표 이미지 공개 승인" }).click();
+    await dialog.getByRole("button", { name: "확정", exact: true }).click();
+    await expect(panel.getByText("권리 상태 · 공개 허용")).toBeVisible();
+    await panel.getByLabel("대표 이미지 제거 사유").fill("테스트 이미지 제거");
+    await panel.getByRole("button", { name: "대표 이미지 제거" }).click();
+    await dialog.getByRole("button", { name: "확정", exact: true }).click();
+    await expect(panel.getByText("대표 이미지 미등록", { exact: true })).toBeVisible();
+    expect(creates).toBe(1);
+    expect(uploads).toBe(2);
 });

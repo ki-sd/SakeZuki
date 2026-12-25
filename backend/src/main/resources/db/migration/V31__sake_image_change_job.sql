@@ -1,0 +1,22 @@
+CREATE TABLE SAKE_IMAGE_CHANGE_JOB (
+    id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    request_key CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    sake_no BIGINT NOT NULL,
+    actor_no BIGINT NULL,
+    expected_version CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    file_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    approval_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    source_url VARCHAR(1000) NULL,
+    state VARCHAR(24) NOT NULL,
+    grant_id BIGINT NULL,
+    generation BIGINT NOT NULL DEFAULT 0,
+    expires_at DATETIME(6) NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT (UTC_TIMESTAMP(6)),
+    KEY idx_sake_image_job (sake_no, state, created_at, id),
+    KEY idx_sake_image_job_expiry (state, expires_at, id),
+    KEY idx_sake_image_job_actor (actor_no, created_at),
+    FOREIGN KEY (sake_no) REFERENCES SAKE(no),
+    FOREIGN KEY (actor_no) REFERENCES MEMBER(no) ON DELETE SET NULL,
+    CHECK (state IN ('UPLOAD','REVIEW','APPROVED','PUBLISHED','REMOVED','EXPIRED','CLEANED'))
+) ENGINE=InnoDB;

@@ -29,7 +29,7 @@ export async function updateSake(sake: Sake, changes: Record<string, string | nu
 export type HistoryEntry = {
     id: number;
     actorNo: number | null;
-    origin: "ADMIN_CREATE" | "ADMIN_EDIT" | "SUBMISSION_APPROVAL";
+    origin: "ADMIN_CREATE" | "ADMIN_EDIT" | "ADMIN_IMAGE" | "SUBMISSION_APPROVAL";
     submissionId: string | null;
     occurredAt: string;
     changes: Record<string, { before: string | number | null; after: string | number | null }>;
@@ -41,4 +41,49 @@ export async function readHistory(id: number, before: number | undefined, signal
     return (await api.get<{ entries: HistoryEntry[]; next: number | null }>(root + "/" + id + "/history", {
         params: { before }, signal,
     })).data;
+}
+
+export type ImageJob = { id: string; state: "UPLOAD" | "REVIEW" | "APPROVED" | "PUBLISHED" | "REMOVED"; expired: boolean };
+export type SakeImageStatus = {
+    enabled: boolean; removalEnabled: boolean; version: string; imageUrl: string | null; sourceType: string | null;
+    sourceUrl: string | null; rightsState: string | null; pending: ImageJob | null;
+};
+
+export async function sakeImageCapability(signal: AbortSignal) {
+    return (await api.get<boolean>(root + "/image-capability", { signal })).data;
+}
+function imageRoot(no: number) { return root + "/" + no + "/image"; }
+
+export async function readSakeImage(no: number, signal: AbortSignal) {
+    return (await api.get<SakeImageStatus>(imageRoot(no), { signal })).data;
+}
+
+export async function startSakeImage(no: number, key: string, expectedVersion: string, sourceUrl: string) {
+    return (await api.post<ImageJob>(imageRoot(no) + "/jobs", { expectedVersion, sourceUrl },
+        { headers: { "Idempotency-Key": key } })).data;
+}
+
+export async function uploadSakeImage(id: string, file: File) {
+    const data = new FormData();
+    data.append("file", file);
+    return (await api.post<ImageJob>(`/admin/sake-submissions/${id}/review-image/uploads`, data, {
+        headers: { "Idempotency-Key": id, "X-Image-Target": "SAKE" },
+    })).data;
+}
+export async function previewSakeImage(no: number, id: string, signal: AbortSignal) {
+    return (await api.get<Blob>(imageRoot(no) + "/jobs/" + id + "/preview", { signal, responseType: "blob" })).data;
+}
+export async function approveSakeImage(no: number, id: string, evidence: string, validFrom: string, validUntil: string | null) {
+    return (await api.post<ImageJob>(imageRoot(no) + "/jobs/" + id + "/approval",
+        { decision: "GRANTED", scope: "PUBLIC_WEB", evidence, validFrom, validUntil })).data;
+}
+export async function retrySakeImage(no: number, id: string) {
+    return (await api.post<ImageJob>(imageRoot(no) + "/jobs/" + id + "/retry")).data;
+}
+export async function cancelSakeImage(no: number, id: string) {
+    await api.delete(imageRoot(no) + "/jobs/" + id);
+}
+export async function removeSakeImage(no: number, key: string, expectedVersion: string, reason: string) {
+    await api.post(imageRoot(no) + "/remove", { expectedVersion, reason },
+        { headers: { "Idempotency-Key": key } });
 }

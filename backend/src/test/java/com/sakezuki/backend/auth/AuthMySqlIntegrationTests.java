@@ -194,7 +194,7 @@ class AuthMySqlIntegrationTests {
     }
 
     @Test void flywayAuthHistoryAndActualTablesAreValid() {
-        assertEquals(30, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1", Integer.class));
+        assertEquals(31, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='20' AND success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='4' AND success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='23' AND success=1", Integer.class));
@@ -203,7 +203,9 @@ class AuthMySqlIntegrationTests {
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='27' AND success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='29' AND success=1", Integer.class));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='30' AND success=1", Integer.class));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version='31' AND success=1", Integer.class));
         assertNotNull(db.queryForList("SELECT sake_no,actor_no,changes FROM SAKE_CHANGE_HISTORY LIMIT 0"));
+        assertNotNull(db.queryForList("SELECT id,state,generation FROM SAKE_IMAGE_CHANGE_JOB LIMIT 0"));
         assertNotNull(db.queryForList("SELECT food_key,generation,payload FROM RECOMMEND_CANDIDATE_EVALUATION LIMIT 0"));
         assertNotNull(db.queryForList("SELECT cleanup_status,receipt_expires_epoch FROM MEMBER_WITHDRAWAL LIMIT 0"));
         assertNotNull(db.queryForList("SELECT token_hash,provider_key,consumed_epoch FROM ONBOARDING_VERIFICATION_ATTEMPT LIMIT 0"));

@@ -2,7 +2,8 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.sakezuki.backend.image.CatalogImageMapper">
     <sql id="hasHistory">
-        EXISTS (SELECT 1 FROM SAKE_IMAGE h WHERE h.sake_no = s.no AND h.is_primary = TRUE)
+        (EXISTS (SELECT 1 FROM SAKE_IMAGE h WHERE h.sake_no = s.no AND h.is_primary = TRUE)
+            OR EXISTS (SELECT 1 FROM SAKE_IMAGE_CHANGE_JOB j WHERE j.sake_no=s.no AND j.state='REMOVED'))
     </sql>
 
     <sql id="publicUrl">
@@ -22,7 +23,8 @@
     <!-- Use the driving SAKE row. The public lookup runs only for rows with management history. -->
     <sql id="catalogUrl">
         CASE WHEN NOT EXISTS (SELECT 1 FROM SAKE_IMAGE)
-               AND NOT EXISTS (SELECT 1 FROM CATALOG_IMAGE_JOB WHERE state='SUCCEEDED') THEN s.image_url
+               AND NOT EXISTS (SELECT 1 FROM CATALOG_IMAGE_JOB WHERE state='SUCCEEDED')
+               AND NOT EXISTS (SELECT 1 FROM SAKE_IMAGE_CHANGE_JOB WHERE state='REMOVED') THEN s.image_url
              WHEN <include refid="com.sakezuki.backend.image.CatalogImageMapper.hasHistory"/>
              THEN <include refid="com.sakezuki.backend.image.CatalogImageMapper.publicUrl"/>
              WHEN <include refid="com.sakezuki.backend.image.CatalogImageMapper.hasPrivateHistory"/>

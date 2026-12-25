@@ -358,7 +358,7 @@ class Driver:
         identifier(release["frontend"], DIGEST)
         require(hashlib.sha1(f"tree {len(tree)}\0".encode() + tree).hexdigest() == release["migration"],
                 "SQL directory differs from approved Git tree")
-        require(list(sorted(new)) == list(range(1, len(new) + 1)) and 25 <= len(old) < len(new) <= 30 and
+        require(list(sorted(new)) == list(range(1, len(new) + 1)) and 25 <= len(old) < len(new) <= 31 and
                 pending_migrations(old, new, baseline["history"]) == request["pending"],
                 "Unsupported cutover or staged SQL differs from approved plan")
         return path, [[n, str(n), new[n][0], new[n][2], 1] for n in sorted(new)]
@@ -370,7 +370,7 @@ class Driver:
 
     @staticmethod
     def schema_columns(query, version):
-        require(25 <= version <= 30, "Unsupported reconciliation schema")
+        require(25 <= version <= 31, "Unsupported reconciliation schema")
         manifest = read_json(SCHEMA_MANIFEST)
         expected = {}
         for revision in range(25, version + 1):
@@ -462,6 +462,7 @@ class Driver:
                  "UNION ALL SELECT 1 FROM SUBMISSION_IMAGE_SELECTION)"],
             29: ["SELECT NOT EXISTS(SELECT 1 FROM RECOMMEND_CANDIDATE_EVALUATION)"],
             30: ["SELECT NOT EXISTS(SELECT 1 FROM SAKE_CHANGE_HISTORY)"],
+            31: ["SELECT NOT EXISTS(SELECT 1 FROM SAKE_IMAGE_CHANGE_JOB)"],
         }
         statements = [statement for version in range(before + 1, after + 1) for statement in checks[version]]
         if statements:

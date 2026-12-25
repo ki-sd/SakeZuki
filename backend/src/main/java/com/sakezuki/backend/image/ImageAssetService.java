@@ -105,9 +105,15 @@ public class ImageAssetService {
 
         public void stageCatalog(UUID id, UUID root, ImageTransform.Output output, Runnable fence)
                 throws IOException, ImageFailure {
+            stageCatalog(id, root, "submission-review:" + id, output, fence);
+        }
+
+        public void stageCatalog(UUID id, UUID root, String evidence, ImageTransform.Output output, Runnable fence)
+                throws IOException, ImageFailure {
             requireOpen();
+            requireRef(evidence, 500);
             var storage = storage(ImageStores.Area.STAGING);
-            var asset = new ImageAssetRepository.Asset(Source.ADMIN.name(), "submission-review:" + id,
+            var asset = new ImageAssetRepository.Asset(Source.ADMIN.name(), evidence,
                     output.original(), output.transformed(), output.version());
             assets.transfer(id, () -> {
                 var work = transaction.execute(status -> {

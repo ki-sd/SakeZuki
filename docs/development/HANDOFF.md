@@ -4,6 +4,8 @@
 
 ## 이어서 할 일
 
+[관리자 대표 이미지와 V31 전환](ADMIN-NEXT-04B_SAKE_IMAGES.md)을 기준으로 독립 QA에서 권리 승인·만료·공유 이미지 보호를 검증한다. 운영 전환은 기존 승인과 격리 복원 절차를 사용한다.
+
 [관리자 상품 등록·변경 이력](ADMIN-NEXT-04_CATALOG_HISTORY.md)의 독립 QA 후 승인형 V29 → V30 전환을 준비한다. 운영 실행기와 대사 목록을 같은 SHA에서 설치하고, 전환용 후보 환경에서 기존 HMAC 키를 직접 Map 환경변수로 이관한다.
 
 1. 운영자 보고 기준 #76 A1-2 Blue 111·V29·UP, 가입 CLOSED, Jenkins 일반 배포 정상, 유료 Gemini·후보 추천·탈퇴 정리 ON, 개인화·데모 OFF. [OPS-NEXT-05 로그·백업 적용 순서](../operations/OPS-NEXT-05_LOG_BACKUP_RETENTION.md)로 실제 설치, 최초 백업·파기 미리보기, 타이머 및 로그 기간을 검증한다. [AUTH-NEXT-16](AUTH-NEXT-16_BETA_RELEASE_FINALIZATION.md)의 기존 HMAC JSON을 유지하고 개시일 변경 시 두 페이지와 표시 테스트를 함께 갱신한다. 운영 적용과 가입 전환은 별도 작업이다.
