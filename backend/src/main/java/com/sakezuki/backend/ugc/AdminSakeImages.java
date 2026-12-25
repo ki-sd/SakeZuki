@@ -189,11 +189,10 @@ class AdminSakeImages {
                 requireVersion(sake, row.version());
                 requireNotStopped(id, sake);
                 publication.lockVerifiedSubmissionStaging(id);
-
-                Instant now = sql.sql("SELECT UTC_TIMESTAMP(6)").query(LocalDateTime.class).single().toInstant(ZoneOffset.UTC);
-                if (from.isAfter(now) || (until != null && !until.isAfter(now))) throw invalid("rights.validity");
                 if ("REVIEW".equals(row.state())) {
                     if (rights == null) throw conflict();
+                    Instant now = sql.sql("SELECT UTC_TIMESTAMP(6)").query(LocalDateTime.class).single().toInstant(ZoneOffset.UTC);
+                    if (from.isAfter(now) || (until != null && !until.isAfter(now))) throw invalid("rights.validity");
                     long grant = publication.recordRights(id, ImagePublicationService.Decision.GRANTED,
                             rights.evidence(), "member:" + actor, from, until);
                     sql.sql("""
