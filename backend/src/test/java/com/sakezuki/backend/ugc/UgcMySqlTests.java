@@ -1422,6 +1422,8 @@ class UgcMySqlTests {
         assertEquals(403,get(user,route).statusCode());
         var start = Map.of("expectedVersion", imageVersion(admin,route), "sourceUrl","https://example.invalid/source");
         UUID key = UUID.randomUUID();
+        assertEquals(503,post(admin,route+"/jobs",key,start).statusCode());
+        doReturn(true).when(reviewPolicy).enabled();
         var first = post(admin,route+"/jobs",key,start);
         assertEquals(200,first.statusCode(),string(first));
         assertEquals(node(first),node(post(admin,route+"/jobs",key,start)));
@@ -1475,6 +1477,7 @@ class UgcMySqlTests {
 
     @Test
     void staleCatalogImageCannotPublishAfterRemovalAndExpiredBytesAreErased() throws Exception {
+        doReturn(true).when(reviewPolicy).enabled();
         var admin = member("ROLE_ADMIN");
         long sake = catalogFixture("競合" + UUID.randomUUID(),1);
         db.update("UPDATE SAKE SET image_url='https://example.invalid/old.png' WHERE no=?",sake);
