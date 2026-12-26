@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { adminPath, listReviews, reviewError, type Relation, type ReviewFilter } from "@/app/api/admin-review";
 import { submissionDate } from "@/commons/submission-date";
+import AdminPageHeading from "./AdminPageHeading";
 import { useAdminDenied } from "./AdminBoundary";
 import { jobLabels, reviewLabels } from "./review-state";
 
@@ -21,7 +22,7 @@ export default function ReviewList() {
         try { return await listReviews(filter, signal); } catch (error) { if (!signal.aborted) deny(error); throw error; }
     } });
     return <>
-        <h1 className="text-2xl font-semibold">사케 제보 검수</h1>
+        <AdminPageHeading title="사케 제보 검수" />
         <form className="ui-panel flex flex-wrap items-end gap-3 p-4" onSubmit={event => {
             event.preventDefault();
             setFilter({ ...filter, q: text.trim(), page: 0 });

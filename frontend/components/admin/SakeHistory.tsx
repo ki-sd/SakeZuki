@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { readHistory } from "@/app/api/adminSakes";
@@ -44,14 +45,14 @@ export default function SakeHistory({ sakeNo, labels }: { sakeNo: number; labels
                     <strong>{origins[entry.origin]}</strong>
                     <time dateTime={entry.occurredAt + "Z"}>{time.format(new Date(entry.occurredAt + "Z"))}</time>
                 </div>
-                <p className="text-sm text-stone-600">{entry.actorNo === null ? "탈퇴한 관리자" : "관리자 #" + entry.actorNo}</p>
-                {entry.submissionId && <p className="break-all text-sm text-stone-600">제보 {entry.submissionId}</p>}
+                <p className="text-sm text-stone-600">{entry.actorNo === null ? "변경 주체 확인 불가" : "관리자 #" + entry.actorNo}</p>
+                {entry.submissionId && <Link className="text-sm underline" href={"/admin/submissions/" + encodeURIComponent(entry.submissionId)}>관련 제보 보기</Link>}
                 <dl className="space-y-2 text-sm">
                     {Object.entries(entry.changes).map(([field, change]) => <div key={field} className="min-w-0 break-words">
                         <dt className="font-medium">{labels[field] || field}</dt>
                         <dd className="grid gap-1 sm:grid-cols-2">
-                            <span>변경 전 · {display(change.before)}</span>
-                            <span>변경 후 · {display(change.after)}</span>
+                            <span className="break-all">변경 전 · {display(change.before)}</span>
+                            <span className="break-all">변경 후 · {display(change.after)}</span>
                         </dd>
                     </div>)}
                 </dl>

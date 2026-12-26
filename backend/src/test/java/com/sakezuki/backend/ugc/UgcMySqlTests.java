@@ -1413,6 +1413,43 @@ class UgcMySqlTests {
     private static final String SAKES = "/api/admin/sakes";
 
     @Test
+    void imageRightsDirectoryFiltersBeforeCursorAndRequiresCurrentAdmin() throws Exception {
+        var admin = member("ROLE_ADMIN");
+        var user = member("ROLE_USER");
+        String route = SAKES + "/image-rights";
+        assertEquals(401, get(null, route).statusCode());
+        assertEquals(403, get(user, route).statusCode());
+        assertEquals(503, get(admin, route).statusCode());
+        doReturn(true).when(reviewPolicy).enabled();
+        String prefix = "権利検索" + UUID.randomUUID();
+        for (int i = 0; i < 21; i++) catalogFixture(prefix + "-" + i, 1);
+        long legacy = catalogFixture(prefix + "-legacy", 1);
+        db.update("UPDATE SAKE SET name_ko='권리 조회 합성',image_url='https://example.invalid/old.png' WHERE no=?",legacy);
+        String encoded = java.net.URLEncoder.encode(prefix, java.nio.charset.StandardCharsets.UTF_8);
+        var response = get(admin, route + "?state=NONE&source=NONE&image=false&q=" + encoded);
+        assertEquals(200, response.statusCode(), string(response));
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+        var page = node(response);
+        assertEquals(20, page.get("items").size());
+        long after = page.get("next").asLong();
+        var second = node(get(admin, route + "?state=NONE&source=NONE&q=" + encoded + "&after=" + after));
+        assertEquals(1, second.get("items").size());
+        assertTrue(second.get("items").get(0).get("no").asLong() > after);
+        assertEquals(legacy, node(get(admin, route + "?q=%23" + legacy + "&source=LEGACY&state=UNKNOWN&image=true"))
+                .get("items").get(0).get("no").asLong());
+        assertEquals(1, node(get(admin, route + "?q=" + java.net.URLEncoder.encode("권리 조회 합성",
+                java.nio.charset.StandardCharsets.UTF_8))).get("items").size());
+        String brewery = db.queryForObject("SELECT name_ja FROM BREWERY WHERE no=1",String.class);
+        assertFalse(node(get(admin, route + "?q=" + java.net.URLEncoder.encode(brewery,
+                java.nio.charset.StandardCharsets.UTF_8))).get("items").isEmpty());
+        assertEquals(0, node(get(admin, SAKES + "/" + legacy + "/image-rights")).get("events").size());
+        assertEquals(422, get(admin, route + "?state=INVALID").statusCode());
+        db.update("DELETE FROM MEMBER_AUTHORITY WHERE member_no=?", admin.no());
+        assertEquals(403, get(admin, route).statusCode());
+        assertEquals(403, get(admin, SAKES + "/" + legacy + "/image-rights").statusCode());
+    }
+
+    @Test
     void catalogImageUsesVerifiedPublicationAndProtectsSharedObjects() throws Exception {
         var admin = member("ROLE_ADMIN");
         var user = member("ROLE_USER");
@@ -1456,6 +1493,12 @@ class UgcMySqlTests {
         assertEquals(200,post(admin,route+"/jobs/"+job+"/retry",null,Map.of()).statusCode());
         assertEquals(200,post(admin,approve,null,rights).statusCode());
         assertEquals(200,get(null,"/api/images/sakes/"+sake+"/"+job).statusCode());
+        var rightsDetail = node(get(admin, SAKES + "/" + sake + "/image-rights"));
+        assertEquals("PUBLIC", rightsDetail.get("item").get("publicState").asString());
+        assertEquals("ADMIN", rightsDetail.get("item").get("sourceType").asString());
+        assertEquals("example.invalid", rightsDetail.get("sourceHost").asString());
+        assertTrue(rightsDetail.get("events").get(0).get("hasEvidence").asBoolean());
+        assertFalse(rightsDetail.toString().contains("격리 테스트 공개 허가"));
         publication.publishPrimary(other,UUID.fromString(job));
         var remove = Map.of("expectedVersion",imageVersion(admin,route),"reason","중복 대표 이미지 연결 제거");
         UUID removeKey = UUID.randomUUID();
@@ -1473,6 +1516,10 @@ class UgcMySqlTests {
         assertEquals(204,post(admin,ADMIN+"/image-rights/stop",null,stop).statusCode());
         assertEquals(1,node(get(admin,SAKES+"/"+other+"/history")).get("entries").size());
         assertEquals(404,get(null,"/api/images/sakes/"+other+"/"+job).statusCode());
+        var stopped = node(get(admin, SAKES + "/" + other + "/image-rights"));
+        assertEquals("STOPPED", stopped.get("item").get("publicState").asString());
+        assertTrue(stopped.get("item").get("imageUrl").isNull());
+        assertEquals("RIGHTS", stopped.get("events").get(0).get("reason").asString());
     }
 
     @Test
