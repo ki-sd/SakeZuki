@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { getDashboard, type Dashboard } from "@/app/api/dashboard";
+import AdminPageHeading from "@/components/admin/AdminPageHeading";
 import { useAdminDenied } from "@/components/admin/AdminBoundary";
 import { useAdminSections } from "@/components/admin/AdminNavigation";
 
@@ -100,15 +101,13 @@ export default function AdminPage() {
     const highlights: [string, number][] = data ? [["활성 회원", data.members.active], ["오늘 가입", data.signups.today],
         ["등록 사케", data.catalog.total], ["오늘 추천 요청", data.requests.today], ["검수 대기", data.reviews.pending]] : [];
     return <div className="space-y-5 tabular-nums">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-                <h1 className="text-2xl font-semibold">대시보드</h1>
-                {data && <p className="mt-1 text-xs text-stone-600" aria-live="polite">{stamp.format(data.asOfEpoch * 1000)} KST 기준</p>}
-            </div>
+        <AdminPageHeading title="대시보드" action={
             <button type="button" className="ui-button-secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>
                 {query.isFetching ? "조회 중…" : "새로고침"}
             </button>
-        </div>
+        }>
+            {data && <p className="text-xs text-stone-600" aria-live="polite">{stamp.format(data.asOfEpoch * 1000)} KST 기준</p>}
+        </AdminPageHeading>
         {query.isPending && <p className="ui-state" role="status">현황을 불러오는 중입니다.</p>}
         {query.isError && <p className="ui-state" role="alert">현황을 불러오지 못했습니다. 새로고침해 주세요.</p>}
         {data && <dl className="ui-panel grid grid-cols-2 gap-4 p-5 sm:grid-cols-5">

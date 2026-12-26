@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type Product, createSake, listSakes, readSake, root, sakeImageCapability, updateSake } from "@/app/api/adminSakes";
+import { type Product, createSake, listSakes, readSake, rightsRoot, root, sakeImageCapability, updateSake } from "@/app/api/adminSakes";
 import { statusCode } from "@/app/api/admin-review";
 import { errorMessage } from "@/app/api/auth";
 import { searchCatalog, type Option } from "@/app/api/submissions";
@@ -14,13 +14,16 @@ import { useAdminImagePolicy } from "./ImageRightsPanel";
 import { getSakeTypeLabel } from "@/commons/sake";
 import SakeHistory from "./SakeHistory";
 import SakeImageEditor, { emptyImageDraft, SakeImageFile } from "./SakeImageEditor";
+import AdminPageHeading from "./AdminPageHeading";
 import { SakeLabel } from "./SakeDirectory";
 
 const groups = [
-    ["기본 정보", [["nameKo", "한국어 상품명"], ["nameJa", "일본어 상품명"], ["nameKana", "가나"],
-        ["sakeType", "등급"], ["breweryNo", "양조장"], ["brandNo", "브랜드"], ["capacityMl", "용량 (ml)"], ["variant", "상품 구분"]]],
-    ["양조 정보", [["riceKo", "주미 (한국어)"], ["rice", "주미 (일본어)"], ["yeastKo", "효모 (한국어)"], ["yeast", "효모 (일본어)"],
-        ["polishingRatio", "정미율 (%)"], ["alcoholPercentage", "알코올 도수 (%)"], ["sakeMeterValue", "일본주도"], ["acidity", "산도"]]],
+    ["상품 기본 정보", [["nameKo", "한국어 상품명"], ["nameJa", "일본어 상품명"], ["nameKana", "가나"]]],
+    ["양조장 및 분류", [["breweryNo", "양조장"], ["brandNo", "브랜드"], ["sakeType", "등급"]]],
+    ["원료 및 제조 정보", [["riceKo", "주미 (한국어)"], ["rice", "주미 (일본어)"], ["yeastKo", "효모 (한국어)"],
+        ["yeast", "효모 (일본어)"], ["polishingRatio", "정미율 (%)"]]],
+    ["도수 및 맛", [["alcoholPercentage", "알코올 도수 (%)"], ["sakeMeterValue", "일본주도"], ["acidity", "산도"]]],
+    ["기타 상품 정보", [["capacityMl", "용량 (ml)"], ["variant", "상품 구분"]]],
 ] as const;
 const fields = groups.flatMap(([, entries]) => [...entries]);
 type Field = typeof fields[number][0];
@@ -48,7 +51,7 @@ function Choose({ label, brewery, pick }: { label: string; brewery: number | nul
         queryFn: ({ signal }) => searchCatalog(brewery ? "brands" : "breweries", q, page, brewery, signal) });
     return <div className="space-y-2">
         <form className="flex gap-2" onSubmit={e => { e.preventDefault(); setQ(term.trim()); setPage(0); }}>
-            <input className="ui-input flex-1" aria-label={label + " 검색어"} maxLength={100}
+            <input className="ui-input min-w-0 flex-1" placeholder={label + " 이름"} aria-label={label + " 검색어"} maxLength={100}
                 value={term} onChange={e => setTerm(e.target.value)} />
             <button className="ui-button-secondary">검색</button>
         </form>
@@ -91,7 +94,18 @@ function useLeaveWarning(dirty: boolean) {
     }, [dirty]);
 }
 
-function RecordView({ product, edit, query, types }: { product?: Product; edit: boolean; query: string; types: string[] }) {
+const tabs = [["info", "기본 정보"], ["image", "이미지 관리"], ["history", "변경 이력"]] as const;
+type RecordTab = typeof tabs[number][0];
+
+function RecordView({ product, edit, query: search, types }: { product?: Product; edit: boolean; query: string; types: string[] }) {
+    const params = new URLSearchParams(search);
+    const rightsQuery = new URLSearchParams(params.get("rightsQuery") ?? "");
+    const initialTab = params.get("tab");
+    params.delete("tab");
+    const [tab, setTab] = useState<RecordTab>(initialTab === "image" || initialTab === "history" ? initialTab : "info");
+    const listParams = new URLSearchParams(params);
+    listParams.delete("rightsQuery");
+    const query = params.size ? "?" + params : "";
     const sake = product?.sake;
     const create = !sake;
     const router = useRouter();
@@ -170,7 +184,7 @@ function RecordView({ product, edit, query, types }: { product?: Product; edit: 
             <p role="status">상품이 등록되었습니다. 아래에서 이미지를 업로드하고 검수할 수 있습니다.</p>
             <Link className="underline" href={root + "/" + registeredNo + query}>등록한 상품 상세</Link>
         </div>
-        <SakeImageEditor no={registeredNo} initial={imageDraft} />
+        <SakeImageEditor no={registeredNo} title={value("nameKo") || value("nameJa")} initial={imageDraft} />
     </>;
     if (saved && create) return <p role="status">등록한 상품으로 이동 중…</p>;
     if (saved) return <div className="ui-panel space-y-4 p-5">
@@ -179,26 +193,47 @@ function RecordView({ product, edit, query, types }: { product?: Product; edit: 
     </div>;
 
     return <>
-        <div className="flex items-center justify-between">
-            <h1 className="text-2xl font-semibold">{create ? "사케 신규 등록" : edit ? "사케 정보 수정" : "사케 상세"}</h1>
-            <Link className="underline" href={root + query}>목록으로</Link>
-        </div>
+        <AdminPageHeading title={create ? "사케 신규 등록" : edit ? "사케 정보 수정" : "사케 상세"}
+            action={<Link className="ui-button-secondary"
+                href={root + (listParams.size ? "?" + listParams : "") + (sake ? "#sake-" + sake.no : "")}>목록으로</Link>} />
         {sake && <div className="ui-panel flex flex-wrap items-center justify-between gap-4 p-5">
             <SakeLabel item={sake} />
             <div className="flex flex-wrap gap-2">
-                {rights.data?.enabled && <Link className="ui-button-secondary" href="/admin/image-rights">이미지 공개 권리</Link>}
+                {rights.data?.enabled && <Link className="ui-button-secondary" href={rightsRoot + "/" + sake.no + (rightsQuery.size ? "?" + rightsQuery : "")}>이미지 공개 권리</Link>}
                 {!edit && <Link className="ui-button" href={url + "/edit" + query}>정보 수정</Link>}
             </div>
         </div>}
-        {edit && sake && <SakeImageEditor no={sake.no} />}
-        {create && imageCapability.data && <section className="ui-panel space-y-3 p-5">
-            <h2 className="font-semibold">대표 이미지 (선택)</h2>
-            <p className="text-sm text-stone-600">상품 등록 후 이미지 업로드와 공개 권리 검수를 이어갑니다.</p>
-            <SakeImageFile draft={imageDraft} onChange={setImageDraft} disabled={busy}/>
-        </section>}
+        {sake && <div role="tablist" aria-label="상품 관리" className="flex flex-wrap gap-1 border-b border-stone-200"
+            onKeyDown={event => {
+                const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+                if (!offset && event.key !== "Home" && event.key !== "End") return;
+                event.preventDefault();
+                const index = tabs.findIndex(([key]) => key === tab);
+                const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+                    : (index + offset + tabs.length) % tabs.length;
+                const next = tabs[nextIndex][0];
+                setTab(next);
+                document.getElementById("tab-" + next)?.focus();
+            }}>
+            {tabs.map(([key, label]) => <button key={key} id={"tab-" + key} type="button" role="tab"
+                tabIndex={tab === key ? 0 : -1} aria-controls={"panel-" + key} aria-selected={tab === key}
+                onClick={() => setTab(key)}
+                className={"min-h-11 border-b-2 px-3 text-sm focus-visible:outline-2 focus-visible:outline-teal-700 " +
+                    (tab === key ? "border-teal-700 font-semibold text-teal-800" : "border-transparent text-stone-600")}>{label}</button>)}
+        </div>}
+        {sake && <div id="panel-image" role="tabpanel" aria-labelledby="tab-image" hidden={tab !== "image"}>
+            <SakeImageEditor no={sake.no} title={sake.nameKo || sake.nameJa} readOnly={!edit} visible={tab === "image"}
+                rightsHref={rightsRoot + "/" + sake.no + (rightsQuery.size ? "?" + rightsQuery : "")} />
+        </div>}
+        {sake && <div id="panel-history" role="tabpanel" aria-labelledby="tab-history" hidden={tab !== "history"}>
+            {tab === "history" && <SakeHistory sakeNo={sake.no} labels={sakeFieldLabels} />}
+        </div>}
+        <div id={sake ? "panel-info" : undefined} role={sake ? "tabpanel" : undefined}
+            aria-labelledby={sake ? "tab-info" : undefined} hidden={tab !== "info"} className="space-y-4">
+
         {groups.map(([group, entries]) => <section key={group} className="ui-panel space-y-4 p-5">
             <h2 className="font-semibold">{group}</h2>
-            {edit && group === "양조 정보" && <p className="text-sm text-stone-600">
+            {edit && group === "도수 및 맛" && <p className="text-sm text-stone-600">
                 수치는 단일값 또는 범위(예: 1.2 ~ 1.5)로 입력하세요. {!create && "선택 항목을 비우면 기존 값이 삭제됩니다."}
                 {sake && !sake.hasProfile && " 추천 프로필이 없어 일본주도·정미율·산도는 수정할 수 없습니다."}
             </p>}
@@ -251,7 +286,11 @@ function RecordView({ product, edit, query, types }: { product?: Product; edit: 
             {product?.sources.length === 0 && <p>등록된 출처가 없습니다.</p>}
             {product?.sources.map((s, i) => <p key={i}>{s.system} · {s.status} · {s.url || "URL 미등록"}</p>)}
         </section>}
-        {!edit && sake && <SakeHistory sakeNo={sake.no} labels={sakeFieldLabels} />}
+        {create && imageCapability.data && <section className="ui-panel space-y-3 p-5">
+            <h2 className="font-semibold">대표 이미지 (선택)</h2>
+            <p className="text-sm text-stone-600">상품 등록 후 이미지 업로드와 공개 권리 검수를 이어갑니다.</p>
+            <SakeImageFile draft={imageDraft} onChange={setImageDraft} disabled={busy}/>
+        </section>}
         {edit && <>
             {error && <p role="alert" className="text-red-700">{error} {!create && <Link className="underline" href={url + query}>다시 조회</Link>}</p>}
             <div className="flex flex-wrap justify-end gap-3">
@@ -276,6 +315,7 @@ function RecordView({ product, edit, query, types }: { product?: Product; edit: 
                 </div>
             </dialog>
         </>}
+        </div>
     </>;
 }
 

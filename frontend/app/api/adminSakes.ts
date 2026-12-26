@@ -87,3 +87,28 @@ export async function removeSakeImage(no: number, key: string, expectedVersion: 
     await api.post(imageRoot(no) + "/remove", { expectedVersion, reason },
         { headers: { "Idempotency-Key": key } });
 }
+
+export const rightsRoot = "/admin/image-rights";
+export const rightsStates = {
+    PUBLIC: "공개 허용", STOPPED: "공개 중단", NOT_PUBLIC: "공개 요건 미충족",
+    PRIVATE: "비공개 자산", UNKNOWN: "권리 정보 없음", NONE: "이미지 없음",
+} as const;
+export const imageSources = {
+    ADMIN: "관리자 등록", USER_SUBMISSION: "회원 제보", BREWERY_OFFICIAL: "양조장 공식",
+    SAKE_GUIDE: "Sake Guide", LEGACY: "기존 카탈로그", NONE: "출처 없음",
+} as const;
+export type RightsItem = Item & { publicState: keyof typeof rightsStates; sourceType: keyof typeof imageSources };
+export type RightsDetail = {
+    item: RightsItem; sourceHost: string | null;
+    events: { decision: string; scope: string; policy: string | null; reason: string | null; hasEvidence: boolean;
+        occurredAt: string; validFrom: string | null; validUntil: string | null }[];
+};
+
+export async function listImageRights(params: URLSearchParams, signal: AbortSignal) {
+    return (await api.get<Omit<Page, "types" | "items"> & { items: RightsItem[] }>(
+        root + "/image-rights", { params, signal })).data;
+}
+
+export async function readImageRights(no: string, signal: AbortSignal) {
+    return (await api.get<RightsDetail>(root + "/" + encodeURIComponent(no) + "/image-rights", { signal })).data;
+}

@@ -108,7 +108,13 @@ test("oriented crop, retry, server preview identity and selected-asset approval 
     expect(fixture.edits[2].key).not.toBe(fixture.edits[1].key);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
     await page.getByRole("heading",{name:"이미지 편집과 선택"}).evaluate(element=>element.scrollIntoView({block:"start"}));
-    await page.screenshot({path:info.outputPath("admin-edit-1440.png")});
+    for (const width of [1440,768,390]) {
+        await page.setViewportSize({width,height:950});
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.getByRole("heading",{name:"이미지 편집과 선택"}).evaluate(element=>element.scrollIntoView({block:"start"}));
+        await page.screenshot({path:info.outputPath(`ugc-review-${width}.png`)});
+    }
+    await page.setViewportSize({width:1440,height:1050});
     await page.getByLabel("병과 라벨 전체가 보이는지 확인했습니다.").check();
     await button(page,"중복 후보 확인").click();
     await button(page,"이 이미지 선택").click();
@@ -279,9 +285,76 @@ test("product-only stop and source-wide withdrawal use distinct trusted targets"
         if (body.sakeNo) isPublic=false; else rootStopped=true;
         return route.fulfill({status:204});
     });
+    const item = {
+        no: 191, nameJa: "雪灯り 純米", nameKo: "유키아카리 준마이", breweryJa: "雪灯り酒造",
+        breweryKo: "유키아카리 주조", prefecture: "北海道", sakeType: "純米酒",
+        imageUrl: "/api/images/sakes/191/" + asset, publicState: "PUBLIC", sourceType: "USER_SUBMISSION",
+    };
+    const {output} = await synthetic();
+    await page.route("**" + item.imageUrl, route => route.fulfill({contentType:"image/jpeg",body:output}));
+    let listUnavailable = true;
+    await page.route(url => url.pathname === "/api/admin/sakes/image-rights", route => {
+        const url = new URL(route.request().url());
+        if (listUnavailable) return route.fulfill({status:503});
+        if (url.searchParams.get("q") === "일치 없음") {
+            return route.fulfill({json: {items: [], next: null, regions: ["北海道"]}});
+        }
+        if (url.searchParams.has("q")) {
+            expect(url.searchParams.get("q")).toBe("雪灯り");
+            expect(url.searchParams.get("state")).toBe("PUBLIC");
+        }
+        return route.fulfill({json: {items: [item], next: null, regions: ["北海道"]}});
+    });
+    await page.route("**/api/admin/sakes/191/image-rights", route => route.fulfill({json: {
+        item: isPublic ? item : {...item, publicState: "STOPPED", imageUrl: null},
+        events: [{decision: "GRANTED", scope: "PUBLIC_WEB", policy: policyVersion,
+            hasEvidence: true, occurredAt: now, validFrom: now, validUntil: null}],
+    }}));
+    await page.route("**/api/admin/sakes/191", route => route.fulfill({json: {sake: item, sources: [], types: []}}));
+    await page.route("**/api/admin/sakes/191/image", route => route.fulfill({json: {
+        enabled: true, removalEnabled: true, version: "fixture", imageUrl: item.imageUrl,
+        sourceType: item.sourceType, rightsState: "PUBLIC_WEB", pending: null,
+    }}));
     await page.goto("/admin/image-rights");
-    await page.getByLabel("상품 번호").fill("191");
-    await button(page,"공개 이미지 조회").click();
+    const listError = page.getByRole("alert").filter({hasText:"목록을 불러오지 못했습니다"});
+    await expect(listError).toBeVisible();
+    listUnavailable = false;
+    await listError.getByRole("button",{name:"다시 조회"}).click();
+    await expect(page.getByRole("link",{name:"권리 상세"})).toBeVisible();
+    await page.getByLabel("상품명 또는 양조장").fill("일치 없음");
+    await button(page,"검색").click();
+    await expect(page.getByText("조건에 맞는 상품이 없습니다.")).toBeVisible();
+    await page.getByLabel("상품명 또는 양조장").fill("雪灯り");
+    await page.getByLabel("공개 권리 상태").selectOption("PUBLIC");
+    await button(page,"검색").click();
+    await expect(page).toHaveURL(/state=PUBLIC/);
+    for (const width of [390,768,1440]) {
+        await page.setViewportSize({width,height:900});
+        await expect(page.getByText("유키아카리 주조", {exact:false})).toBeVisible();
+        await expect(page.getByRole("img", {name:item.nameKo})).toHaveAttribute("src", /^blob:/);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({path:info.outputPath(`rights-list-${width}.png`)});
+    }
+    await page.getByRole("link",{name:"권리 상세"}).click();
+    await expect(page.getByText("권리 증빙 기록 있음",{exact:false})).toBeVisible();
+    for (const width of [390,768,1440]) {
+        await page.setViewportSize({width,height:900});
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({path:info.outputPath(`rights-detail-${width}.png`)});
+    }
+    await page.getByRole("link",{name:"사케 수정",exact:true}).click();
+    await expect(page.getByRole("tab",{name:"이미지 관리"})).toHaveAttribute("aria-selected","true");
+    await expect(page.getByRole("link",{name:"이미지 공개 권리 관리",exact:true})).toBeVisible();
+    for (const width of [390,768,1440]) {
+        await page.setViewportSize({width,height:900});
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({path:info.outputPath(`sake-image-tab-${width}.png`)});
+    }
+    await page.locator('a[href^="/admin/image-rights/191?"]').first().click();
+    await page.getByRole("link",{name:"권리 목록"}).click();
+    await expect(page.getByLabel("상품명 또는 양조장")).toHaveValue("雪灯り");
+    await expect(page.getByLabel("공개 권리 상태")).toHaveValue("PUBLIC");
+    await page.getByRole("link",{name:"권리 상세"}).click();
     await button(page,"이 상품에서 공개 중단").click();
     const dialog=page.getByRole("dialog");
     await expect(dialog.getByRole("button",{name:"돌아가기"})).toBeFocused();

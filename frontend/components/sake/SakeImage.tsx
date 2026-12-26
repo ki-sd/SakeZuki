@@ -15,26 +15,27 @@ interface SakeImageProps {
     src: string | null;
     alt: string;
     fill?: boolean;
+    onUnavailable?: () => void;
 }
 
-type ImageProps = Required<Omit<SakeImageProps, "src">> & {src: string};
+type ImageProps = Omit<SakeImageProps, "src" | "fill"> & {src: string; fill: boolean};
 
-export default function SakeImage({src, alt, fill = true}: SakeImageProps) {
+export default function SakeImage({src, alt, fill = true, onUnavailable}: SakeImageProps) {
     const source = src || placeholder;
     const route = managedImage.exec(source)?.[1];
-    if (route === "user/catalog-images") return <PrivateImage src={source} alt={alt} fill={fill}/>;
-    if (route === "images/sakes") return <ManagedImage key={source} src={source} alt={alt} fill={fill}/>;
+    if (route === "user/catalog-images") return <PrivateImage src={source} alt={alt} fill={fill} onUnavailable={onUnavailable}/>;
+    if (route === "images/sakes") return <ManagedImage key={source} src={source} alt={alt} fill={fill} onUnavailable={onUnavailable}/>;
     // Keep native browser loading for legacy images and fallback assets.
-    return <ImageRequest key={source} src={source} alt={alt} fill={fill}/>;
+    return <ImageRequest key={source} src={source} alt={alt} fill={fill} onUnavailable={onUnavailable}/>;
 }
 
-function PrivateImage({src, alt, fill}: ImageProps) {
+function PrivateImage({src, alt, fill, onUnavailable}: ImageProps) {
     const {status, generation} = useAuth();
-    if (status !== "authenticated") return <ImageRequest src={placeholder} alt={alt} fill={fill}/>;
-    return <ManagedImage key={`${generation}:${src}`} src={src} alt={alt} fill={fill} generation={generation}/>;
+    if (status !== "authenticated") return <ImageRequest src={placeholder} alt={alt} fill={fill} onUnavailable={onUnavailable}/>;
+    return <ManagedImage key={`${generation}:${src}`} src={src} alt={alt} fill={fill} generation={generation} onUnavailable={onUnavailable}/>;
 }
 
-function ManagedImage({src, alt, fill, generation}: ImageProps & {generation?: number}) {
+function ManagedImage({src, alt, fill, generation, onUnavailable}: ImageProps & {generation?: number}) {
     const [url, setUrl] = useState<string | null>(null);
     useEffect(() => {
         const session = generation === undefined ? null : captureSession();
@@ -74,20 +75,21 @@ function ManagedImage({src, alt, fill, generation}: ImageProps & {generation?: n
                 retry: response.headers.get("x-image-retry") !== "no"};
         }).then(blob => {
             checkSession();
-            if (!blob || controller.signal.aborted) return;
+            if (controller.signal.aborted) return;
+            if (!blob) { onUnavailable?.(); return; }
             objectUrl = URL.createObjectURL(blob);
             setUrl(objectUrl);
-        }).catch(() => { /* Unavailable or retired media leaves the placeholder. */ });
+        }).catch(() => { if (!controller.signal.aborted) onUnavailable?.(); });
         return () => {
             unsubscribe?.();
             dispose();
         };
-    }, [src, generation]);
+    }, [src, generation, onUnavailable]);
 
-    return <ImageRequest key={url ?? placeholder} src={url ?? placeholder} alt={alt} fill={fill}/>;
+    return <ImageRequest key={url ?? placeholder} src={url ?? placeholder} alt={alt} fill={fill} onUnavailable={onUnavailable}/>;
 }
 
-function ImageRequest({src, alt, fill}: ImageProps) {
+function ImageRequest({src, alt, fill, onUnavailable}: ImageProps) {
     const [failed, setFailed] = useState(false);
     const usingPlaceholder = failed || src === placeholder;
     const dimensions = fill ? {fill: true} : {width: 280, height: 350};
@@ -96,7 +98,7 @@ function ImageRequest({src, alt, fill}: ImageProps) {
                alt={alt}
                {...dimensions}
                unoptimized
-               onError={usingPlaceholder ? undefined : () => setFailed(true)}
+               onError={usingPlaceholder ? undefined : () => { setFailed(true); onUnavailable?.(); }}
                className={fill ? "object-contain" : "h-full w-full object-contain"}/>
     );
 }

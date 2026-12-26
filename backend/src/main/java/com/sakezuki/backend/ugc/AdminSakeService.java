@@ -30,11 +30,20 @@ class AdminSakeService {
     record Create(Map<String, JsonNode> fields) {}
     record Patch(String version, Map<String, JsonNode> changes) {}
 
+    static Long searchNumber(String input) {
+        String query = input.strip();
+        if (query.matches("#?[1-9][0-9]{0,18}")) {
+            try { return Long.valueOf(query.startsWith("#") ? query.substring(1) : query); }
+            catch (NumberFormatException invalid) { throw SubmissionInput.invalid("q"); }
+        }
+        return null;
+    }
+
     @Transactional(readOnly = true)
     public Page list(long actor, String q, String region, String type, Boolean image, long after) {
         access.requireCurrent(actor);
         if (after < 0 || q.length() > 100 || region.length() > 100 || type.length() > 100) throw invalid("filter");
-        var rows = mapper.list(q.strip(), region, type, image, after);
+        var rows = mapper.list(q.strip(), searchNumber(q), region, type, image, after);
         return new Page(rows.stream().limit(20).toList(), rows.size() > 20 ? rows.get(19).no() : null,
                 mapper.regions(), mapper.types());
     }

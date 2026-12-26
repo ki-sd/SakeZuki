@@ -20,8 +20,7 @@ export function useAdminImagePolicy(){
 export default function ImageRightsPanel({initialSakeNo,pendingTarget,onStopped}:
     {initialSakeNo?:number;pendingTarget?:RightsTarget;onStopped?:()=>Promise<unknown>}) {
     const policy=useAdminImagePolicy();
-    const [number,setNumber]=useState(initialSakeNo===undefined ? "" : String(initialSakeNo));
-    const [search,setSearch]=useState(number);
+    const search=initialSakeNo===undefined ? "" : String(initialSakeNo);
     const [confirmation,setConfirmation]=useState<{target:RightsTarget;scope:"link"|"root"}>();
     const [busy,setBusy]=useState(false);
     const [message,setMessage]=useState("");
@@ -74,22 +73,16 @@ export default function ImageRightsPanel({initialSakeNo,pendingTarget,onStopped}
     if (!policy.data.enabled) return initialSakeNo===undefined ? <p className="ui-state">이미지 공개 권리 기능은 현재 사용할 수 없습니다.</p> : null;
 
     return <section className="ui-panel min-w-0 space-y-4 p-4 sm:p-6" aria-labelledby="rights-title">
-        <h2 id="rights-title" className="text-xl font-semibold">이미지 공개 권리</h2>
-        {!initialSakeNo && !pendingTarget && <form className="flex flex-wrap items-end gap-2" onSubmit={event=>{
-            event.preventDefault();setMessage("");setError("");
-            const clean=number.trim();
-            if (!/^[1-9][0-9]{0,17}$/.test(clean)) {setError("올바른 상품 번호를 입력해 주세요.");return;}
-            setSearch(clean);if (clean===search) void targets.refetch();
-        }}>
-            <label className="grid gap-1 text-sm">상품 번호<input className="ui-input" inputMode="numeric" value={number} onChange={event=>setNumber(event.target.value)}/></label>
-            <button className="ui-button-secondary" type="submit">공개 이미지 조회</button>
-        </form>}
+        <h2 id="rights-title" className="text-lg font-semibold">공개 중단과 권리 철회</h2>
         {search && targets.isPending && <p role="status">상품의 이미지 연결을 조회하는 중…</p>}
         {targets.isError && <p role="alert">{reviewError(targets.error)}{" "}<button className="underline" onClick={()=>void targets.refetch()}>다시 조회</button></p>}
         {!!search && targets.data?.length===0 && <p className="ui-state">상품에 연결된 관리 이미지가 없습니다.</p>}
         {(pendingTarget ? [pendingTarget] : targets.data)?.map(target=><div key={target.asset} className="space-y-2 border-t border-stone-200 pt-3">
             <p className="font-medium">{target.sakeNo ? `상품 #${target.sakeNo} · ${target.publiclyAvailable ? "공개 중" : "공개되지 않음"}` : "진행 중인 승인 이미지"}</p>
-            <p className="break-all text-sm">자산 {target.asset}</p>
+            <details className="text-sm text-stone-600">
+                <summary className="cursor-pointer">이미지 식별 정보</summary>
+                <p className="break-all">이미지 자산 {target.asset}</p>
+            </details>
             <div className="flex flex-wrap gap-2">
                 {target.sakeNo && <button className="ui-button-secondary" type="button" disabled={!target.publiclyAvailable || busy}
                     onClick={()=>open(target,"link")}>이 상품에서 공개 중단</button>}
@@ -99,7 +92,7 @@ export default function ImageRightsPanel({initialSakeNo,pendingTarget,onStopped}
         </div>)}
         {message && <p role="status">{message}</p>}
         {!confirmation && error && <p role="alert">{error}</p>}
-        <dialog ref={dialog} aria-labelledby="rights-confirm" className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-xl bg-white p-5 backdrop:bg-black/40"
+        <dialog ref={dialog} aria-labelledby="rights-confirm" className="m-auto w-[calc(100%-2rem)] max-h-[85dvh] max-w-lg overflow-y-auto rounded-xl bg-white p-5 backdrop:bg-black/40"
             onClose={()=>{setConfirmation(undefined);setError("");}} onCancel={event=>{if (busy) event.preventDefault();}}>
             <form ref={form} className="space-y-3" onSubmit={apply}>
                 <h3 id="rights-confirm" className="text-lg font-semibold">{confirmation?.scope==="link" ? "이 상품에서 공개를 중단할까요?" : "원천과 파생본 권리를 철회할까요?"}</h3>

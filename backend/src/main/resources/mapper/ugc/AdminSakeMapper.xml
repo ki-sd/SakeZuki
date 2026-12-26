@@ -6,15 +6,59 @@
         s.no, s.name_ja, s.name_ko, b.name_ja breweryJa, b.name_ko breweryKo,
         b.prefecture, s.sake_type, <include refid="image"/> imageUrl
     </sql>
+    <sql id="search">
+        <choose>
+        <when test="number != null">AND s.no=#{number}</when>
+        <when test="q != ''">
+            AND (LOCATE(#{q},s.name_ja) OR LOCATE(#{q},s.name_ko) OR LOCATE(#{q},s.name_kana)
+                OR LOCATE(#{q},b.name_ko) OR LOCATE(#{q},b.name_ja) OR LOCATE(#{q},b.name_kana))
+        </when>
+        </choose>
+        <if test="region != ''">AND b.prefecture=#{region}</if>
+    </sql>
+    <!-- 현재 링크가 있으면 우선하고, 없으면 최신 링크 이력을 보존한다. 공개 URL은 기존 뷰 계약을 따른다. -->
+    <sql id="rightsProjection">
+        SELECT <include refid="names"/>,
+            COALESCE(a.source_type, CASE WHEN pi.asset_id IS NOT NULL THEN 'SAKE_GUIDE'
+                WHEN NULLIF(TRIM(s.image_url),'') IS NOT NULL AND p.id IS NULL
+                  AND NOT EXISTS(SELECT 1 FROM SAKE_IMAGE_CHANGE_JOB x WHERE x.sake_no=s.no AND x.state='REMOVED')
+                THEN 'LEGACY' ELSE 'NONE' END) AS sourceType,
+            CASE WHEN EXISTS(SELECT 1 FROM PUBLIC_SAKE_IMAGE v WHERE v.active_primary_sake=s.no) THEN 'PUBLIC'
+                WHEN p.withdrawn_at IS NOT NULL OR EXISTS(SELECT 1 FROM UGC_IMAGE_STOP x
+                        WHERE (x.root_or_asset=p.asset_id AND x.sake_no=s.no)
+                        OR (x.root_or_asset=COALESCE(a.ugc_root_asset_id,a.id) AND x.sake_no=0))
+                    OR (p.id IS NULL AND EXISTS(SELECT 1 FROM SAKE_IMAGE_CHANGE_JOB x WHERE x.sake_no=s.no AND x.state='REMOVED'))
+                    THEN 'STOPPED'
+                WHEN p.id IS NOT NULL THEN 'NOT_PUBLIC'
+                WHEN pi.asset_id IS NOT NULL THEN 'PRIVATE'
+                WHEN NULLIF(TRIM(s.image_url),'') IS NOT NULL THEN 'UNKNOWN'
+                ELSE 'NONE' END AS publicState
+        FROM SAKE s JOIN BREWERY b ON b.no=s.brewery_no
+        LEFT JOIN SAKE_IMAGE p ON p.id=COALESCE(
+            (SELECT active.id FROM SAKE_IMAGE active WHERE active.active_primary_sake=s.no),
+            (SELECT MAX(h.id) FROM SAKE_IMAGE h WHERE h.sake_no=s.no AND h.is_primary=TRUE))
+        LEFT JOIN IMAGE_ASSET a ON a.id=p.asset_id
+        LEFT JOIN CATALOG_IMAGE_JOB pi ON pi.active_sake=s.no AND pi.state='SUCCEEDED' AND p.id IS NULL
+    </sql>
+    <select id="rightsList" resultType="com.sakezuki.backend.ugc.AdminSakeMapper$RightsItem">
+        <include refid="rightsProjection"/>
+        WHERE s.no &gt; #{after}
+        <include refid="search"/>
+        HAVING 1=1
+        <if test="image != null">AND (NULLIF(TRIM(imageUrl),'') IS NOT NULL) = #{image}</if>
+        <if test="source != ''">AND sourceType=#{source}</if>
+        <if test="state != ''">AND publicState=#{state}</if>
+        ORDER BY s.no LIMIT 21
+    </select>
+    <select id="rightsItem" resultType="com.sakezuki.backend.ugc.AdminSakeMapper$RightsItem">
+        <include refid="rightsProjection"/>
+        WHERE s.no=#{number}
+    </select>
     <select id="list" resultType="com.sakezuki.backend.ugc.AdminSakeMapper$Item">
         SELECT <include refid="names"/>
         FROM SAKE s JOIN BREWERY b ON b.no=s.brewery_no
         WHERE s.no > #{after}
-        <if test="q != ''">
-            AND (LOCATE(#{q},s.name_ja) OR LOCATE(#{q},s.name_ko) OR LOCATE(#{q},s.name_kana)
-                OR LOCATE(#{q},b.name_ko) OR LOCATE(#{q},b.name_ja) OR LOCATE(#{q},b.name_kana))
-        </if>
-        <if test="region != ''">AND b.prefecture=#{region}</if>
+        <include refid="search"/>
         <if test="type != ''">AND s.sake_type=#{type}</if>
         <if test="image != null">HAVING (NULLIF(TRIM(imageUrl),'') IS NOT NULL) = #{image}</if>
         ORDER BY s.no LIMIT 21
