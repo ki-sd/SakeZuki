@@ -11,7 +11,7 @@ import ImageRightsPanel from "./ImageRightsPanel";
 import { RightsSummary, SakeLabel } from "./SakeDirectory";
 
 const decisions: Record<string, string> = {
-    GRANTED: "이용 허가", DENIED: "이용 불허", REVOKED: "권리 철회", STOPPED: "공개 중단",
+    GRANTED: "이용 허가", DENIED: "이용 불허", REVOKED: "권리 철회", STOPPED: "공개 중단", REMOVED: "대표 이미지 제거",
 };
 const scopes: Record<string, string> = { PUBLIC_WEB: "웹 공개", INTERNAL: "내부 사용", PRODUCT: "이 상품", ROOT: "원천과 파생본" };
 const reasons: Record<string, string> = { RIGHTS: "이용 권리", PRIVACY: "개인정보 노출", REPORT: "신고 접수" };
@@ -63,7 +63,7 @@ export default function ImageRightsDetail() {
                                 <time className="text-stone-600" dateTime={event.occurredAt + "Z"}>{displayTime(event.occurredAt)}</time>
                             </div>
                             {event.reason && reasons[event.reason] && <p>중단 사유 · {reasons[event.reason]}</p>}
-                            {event.decision !== "STOPPED" && <p>{event.policy && "정책 " + event.policy + " · "}
+                            {event.scope === "PUBLIC_WEB" && <p>{event.policy && "정책 " + event.policy + " · "}
                                 {event.hasEvidence ? "권리 증빙 기록 있음" : "권리 증빙 기록 없음"}</p>}
                             {event.validFrom && <p>유효 기간 {displayTime(event.validFrom)} ~ {event.validUntil ? displayTime(event.validUntil) : "종료 일시 미등록"}</p>}
                         </li>)}

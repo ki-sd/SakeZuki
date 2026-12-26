@@ -184,7 +184,7 @@ function RecordView({ product, edit, query: search, types }: { product?: Product
             <p role="status">상품이 등록되었습니다. 아래에서 이미지를 업로드하고 검수할 수 있습니다.</p>
             <Link className="underline" href={root + "/" + registeredNo + query}>등록한 상품 상세</Link>
         </div>
-        <SakeImageEditor no={registeredNo} initial={imageDraft} />
+        <SakeImageEditor no={registeredNo} title={value("nameKo") || value("nameJa")} initial={imageDraft} />
     </>;
     if (saved && create) return <p role="status">등록한 상품으로 이동 중…</p>;
     if (saved) return <div className="ui-panel space-y-4 p-5">
@@ -231,11 +231,6 @@ function RecordView({ product, edit, query: search, types }: { product?: Product
         <div id={sake ? "panel-info" : undefined} role={sake ? "tabpanel" : undefined}
             aria-labelledby={sake ? "tab-info" : undefined} hidden={tab !== "info"} className="space-y-4">
 
-        {create && imageCapability.data && <section className="ui-panel space-y-3 p-5">
-            <h2 className="font-semibold">대표 이미지 (선택)</h2>
-            <p className="text-sm text-stone-600">상품 등록 후 이미지 업로드와 공개 권리 검수를 이어갑니다.</p>
-            <SakeImageFile draft={imageDraft} onChange={setImageDraft} disabled={busy}/>
-        </section>}
         {groups.map(([group, entries]) => <section key={group} className="ui-panel space-y-4 p-5">
             <h2 className="font-semibold">{group}</h2>
             {edit && group === "도수 및 맛" && <p className="text-sm text-stone-600">
@@ -290,6 +285,11 @@ function RecordView({ product, edit, query: search, types }: { product?: Product
             <h2 className="font-semibold">출처 · 읽기 전용</h2>
             {product?.sources.length === 0 && <p>등록된 출처가 없습니다.</p>}
             {product?.sources.map((s, i) => <p key={i}>{s.system} · {s.status} · {s.url || "URL 미등록"}</p>)}
+        </section>}
+        {create && imageCapability.data && <section className="ui-panel space-y-3 p-5">
+            <h2 className="font-semibold">대표 이미지 (선택)</h2>
+            <p className="text-sm text-stone-600">상품 등록 후 이미지 업로드와 공개 권리 검수를 이어갑니다.</p>
+            <SakeImageFile draft={imageDraft} onChange={setImageDraft} disabled={busy}/>
         </section>}
         {edit && <>
             {error && <p role="alert" className="text-red-700">{error} {!create && <Link className="underline" href={url + query}>다시 조회</Link>}</p>}

@@ -1508,6 +1508,9 @@ class UgcMySqlTests {
         assertEquals(200,get(null,"/api/images/sakes/"+other+"/"+job).statusCode());
         sakeImages.reap();
         assertEquals(200,get(null,"/api/images/sakes/"+other+"/"+job).statusCode());
+        var removed = node(get(admin, SAKES + "/" + sake + "/image-rights"));
+        assertEquals("STOPPED", removed.get("item").get("publicState").asString());
+        assertEquals("REMOVED", removed.get("events").get(0).get("decision").asString());
         var history = node(get(admin,SAKES+"/"+sake+"/history")).get("entries");
         assertEquals(2,history.size());
         assertEquals("ADMIN_IMAGE",history.get(0).get("origin").asString());

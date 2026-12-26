@@ -74,6 +74,9 @@ class AdminImageRightsReadController {
                     FROM UGC_IMAGE_STOP x WHERE x.sake_no=0 AND EXISTS (
                         SELECT 1 FROM SAKE_IMAGE h JOIN IMAGE_ASSET a ON a.id=h.asset_id
                         WHERE h.sake_no=:no AND x.root_or_asset=COALESCE(a.ugc_root_asset_id,a.id))
+                    UNION ALL
+                    SELECT 'REMOVED','PRODUCT',NULL,NULL,FALSE,j.created_at,NULL,NULL,0
+                    FROM SAKE_IMAGE_CHANGE_JOB j WHERE j.sake_no=:no AND j.state='REMOVED'
                 ) events ORDER BY occurred_at DESC,seq DESC,scope,decision LIMIT 30
                 """).param("no", no).query((rs,n) -> new Event(rs.getString(1),rs.getString(2),rs.getString(3),
                 rs.getString(4),rs.getBoolean(5),rs.getObject(6,LocalDateTime.class),rs.getObject(7,LocalDateTime.class),

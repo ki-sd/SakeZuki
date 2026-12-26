@@ -11,8 +11,8 @@ import SakeImage from "@/components/sake/SakeImage";
 
 export function SakeLabel({ item }: { item: Item }) {
     return <div className="flex min-w-0 items-center gap-3 [overflow-wrap:anywhere]">
-        <div className="relative flex h-20 w-14 shrink-0 items-center justify-center rounded bg-stone-50 text-center text-xs text-stone-500">
-            {item.imageUrl ? <SakeImage src={item.imageUrl} alt={item.nameKo || item.nameJa} /> : "이미지 없음"}
+        <div className="relative h-20 w-14 shrink-0 overflow-hidden rounded bg-stone-50">
+            <SakeImage src={item.imageUrl} alt={item.imageUrl ? item.nameKo || item.nameJa : "대표 이미지 미표시"} />
         </div>
         <div className="min-w-0 space-y-1">
             <p className="font-semibold">{item.nameKo || "한국어 이름 없음"}</p>
@@ -53,7 +53,7 @@ export default function SakeDirectory({ rights = false }: { rights?: boolean }) 
             { key: "state", label: "공개 권리 상태", options: Object.keys(rightsStates), text: (v: string) => rightsStates[v as keyof typeof rightsStates] },
             { key: "source", label: "이미지 출처", options: Object.keys(imageSources), text: (v: string) => imageSources[v as keyof typeof imageSources] },
         ] : [{ key: "type", label: "등급", options: data && "types" in data ? data.types : undefined, text: getSakeTypeLabel }]),
-        { key: "image", label: "이미지", options: ["true", "false"], text: (v: string) => v === "true" ? "있음" : "없음" },
+        { key: "image", label: "대표 이미지 표시", options: ["true", "false"], text: (v: string) => v === "true" ? "있음" : "없음" },
     ];
     function page(next?: number) {
         const url = new URLSearchParams(query);
@@ -64,7 +64,7 @@ export default function SakeDirectory({ rights = false }: { rights?: boolean }) 
         <AdminPageHeading title={rights ? "이미지 공개 권리" : "사케 관리"}
             description={rights ? "상품을 찾아 현재 공개 상태와 권리 이력을 확인하세요." : undefined}
             action={!rights && <Link href={root + "/new?" + query} className="ui-button">신규 등록</Link>} />
-        <form key={query} className="ui-panel grid gap-3 p-4 text-sm sm:grid-cols-3" onSubmit={event => {
+        <form key={query} className={"ui-panel grid grid-cols-2 gap-3 p-4 text-sm sm:grid-cols-3" + (rights ? " lg:grid-cols-4" : "")} onSubmit={event => {
             event.preventDefault();
             const filters = new URLSearchParams();
             new FormData(event.currentTarget).forEach((value, key) => {
@@ -72,7 +72,7 @@ export default function SakeDirectory({ rights = false }: { rights?: boolean }) 
             });
             router.push(directory + "?" + filters);
         }}>
-            <label className="grid min-w-0 gap-1 sm:col-span-3">상품명 또는 양조장
+            <label className="grid min-w-0 gap-1 col-span-full">상품명 또는 양조장
                 <input className="ui-input" name="q" maxLength={100} placeholder="한국어·일본어 상품명, 양조장, 상품번호" defaultValue={params.get("q") ?? ""} />
             </label>
             {filters.map(({ key, label, options, text }) =>
@@ -82,7 +82,7 @@ export default function SakeDirectory({ rights = false }: { rights?: boolean }) 
                         {options?.map(value => <option key={value} value={value}>{text(value)}</option>)}
                     </select>
                 </label>)}
-            <div className="flex items-center justify-end gap-5 sm:col-span-3">
+            <div className="flex items-center justify-end gap-5 col-span-full">
                 <button type="button" className="h-11 underline" onClick={event => {
                     event.currentTarget.form?.reset();
                     router.push(directory);
@@ -95,15 +95,15 @@ export default function SakeDirectory({ rights = false }: { rights?: boolean }) 
             onClick={() => void result.refetch()}>다시 조회</button></p>}
         {data && !result.isPlaceholderData && !result.isError && <>
             {data.items.length ? <ul className="ui-panel divide-y divide-stone-200 px-4" aria-label="사케 목록">
-                {data.items.map(item => <li key={item.no} id={`sake-${item.no}`} className="grid items-center gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+                {data.items.map(item => <li key={item.no} id={`sake-${item.no}`} className="grid scroll-mt-4 items-center gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
                     <SakeLabel item={item} />
                     <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
                         {rights && "publicState" in item ? <>
                             <RightsSummary item={item as RightsItem} />
                             <Link className="ui-button-secondary" href={directory + "/" + item.no + "?" + query}>권리 상세</Link>
                         </> : <>
-                        <Link className="ui-button-secondary" href={root + "/" + item.no + "?" + query}>상세</Link>
-                        <Link className="ui-button-secondary" href={root + "/" + item.no + "/edit?" + query}>수정</Link>
+                            <Link className="ui-button-secondary" href={root + "/" + item.no + "?" + query}>상세</Link>
+                            <Link className="ui-button-secondary" href={root + "/" + item.no + "/edit?" + query}>수정</Link>
                         </>}
                     </div>
                 </li>)}

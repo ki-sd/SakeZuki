@@ -1,10 +1,21 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import sharp from "sharp";
 import type { AdminMember } from "../../app/api/adminMembers";
 import type { LoginSession } from "../../app/api/loginSessions";
 
 const id = "8c206ddd-45f2-48e3-a4f8-b58489967418";
 const receipt = "x".repeat(43);
+
+async function captureAdmin(page: Page, info: TestInfo, name: string, fullPage = false) {
+    const viewport = page.viewportSize();
+    for (const width of [1440, 768, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({ path: info.outputPath(`${name}-${width}.png`), fullPage });
+    }
+    if (viewport) await page.setViewportSize(viewport);
+}
+
 
 async function session(page: Page, options = { admin: false, enabled: true }) {
     let refreshes = 0;
@@ -273,12 +284,8 @@ test("dashboard separates loading, failure and empty periods on manual refresh",
     await expect(page.getByText("해당 기간 기록이 없습니다.")).toHaveCount(2);
     await page.getByText("일별 수치 보기").click();
     await expect(page.locator("tbody tr")).toHaveCount(30);
-    for (const width of [390, 1440]) {
-        await page.setViewportSize({ width, height: 900 });
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    }
     expect(refreshes).toBe(1);
-    await page.screenshot({ path: info.outputPath("dashboard-1440.png") });
+    await captureAdmin(page, info, "dashboard");
 });
 
 test("catalog filters survive detail, conflict and reviewed patch", async ({ page }, info) => {
@@ -313,9 +320,10 @@ test("catalog filters survive detail, conflict and reviewed patch", async ({ pag
     await main.getByRole("button", { name: "검색", exact: true }).click();
     await expect(page).toHaveURL(/image=false/);
     expect(page.url()).not.toContain("after=");
-    await page.screenshot({ path: info.outputPath("sake-directory.png") });
+    await captureAdmin(page, info, "sake-directory");
     await main.getByRole("link", { name: "상세", exact: true }).click();
     await expect(page.getByRole("heading", { name: "사케 상세" })).toBeVisible();
+    await captureAdmin(page, info, "sake-detail");
     for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         await main.getByRole("link", { name: "정보 수정" }).click();
@@ -332,7 +340,7 @@ test("catalog filters survive detail, conflict and reviewed patch", async ({ pag
         await expect(page.getByRole("tab", { name: "변경 이력" })).toHaveAttribute("aria-selected", "true");
         await page.keyboard.press("Home");
         await expect(acidity).toHaveValue("1.4");
-        await page.screenshot({ path: info.outputPath(`sake-edit-${width}.png`) });
+        if (width === 390) await captureAdmin(page, info, "sake-edit");
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await confirm.click();
         await expect(page.getByRole("dialog")).toContainText("변경 전 · 1.3");
@@ -389,7 +397,7 @@ test("registers a sake after review and reads its paged history", async ({ page 
     await page.getByRole("button", { name: "양조장 선택" }).click();
     await page.getByRole("button", { name: /검증 양조장/ }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: info.outputPath("sake-create-390.png"), fullPage: true });
+    await captureAdmin(page, info, "sake-create", true);
     await page.getByRole("button", { name: "등록 내용 확인" }).click();
     await page.getByRole("button", { name: "등록 확정" }).click();
     await expect(page.getByRole("main").getByRole("alert")).toContainText("동일 상품");
@@ -401,7 +409,7 @@ test("registers a sake after review and reads its paged history", async ({ page 
     await page.getByRole("tab", { name: "변경 이력" }).click();
     await expect(page.getByText("변경 후 · 검증 사케")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: info.outputPath("sake-history-1440.png"), fullPage: true });
+    await captureAdmin(page, info, "sake-history");
     await page.getByRole("button", { name: "이전 이력" }).click();
     await expect(page.getByText("기록된 변경 이력이 없습니다.")).toBeVisible();
     expect(writes).toBe(2);
@@ -431,8 +439,9 @@ test("keeps the registered sake while retrying its optional image", async ({ pag
             publicState: state === "PUBLISHED" ? "PUBLIC" : state === "REMOVED" ? "STOPPED" : "NONE" },
         sourceHost: null, events: [],
     } }));
+    await page.route("**/api/images/sakes/47/" + job, route => route.fulfill({ contentType: "image/png", body: bytes }));
     await page.route("**/api/admin/sakes/47/image", route => route.fulfill({ json: {
-        enabled: true, removalEnabled: true, version: "before", imageUrl: state === "PUBLISHED" ? "/images/sake-placeholder.png" : null,
+        enabled: true, removalEnabled: true, version: "before", imageUrl: state === "PUBLISHED" ? "/api/images/sakes/47/" + job : null,
         sourceType: state === "PUBLISHED" ? "ADMIN" : null,
         rightsState: state === "PUBLISHED" ? "PUBLIC_WEB" : null,
         pending: state === "UPLOAD" || state === "REVIEW" ? { id: job, state, expired: false } : null,
@@ -465,7 +474,16 @@ test("keeps the registered sake while retrying its optional image", async ({ pag
     await page.getByRole("button", { name: "양조장 선택" }).click();
     await page.getByRole("button", { name: /검증 양조장/ }).click();
     const upload = page.getByLabel(/JPEG 또는 PNG 파일/);
-    await upload.setInputFiles({ name: "fixture.png", mimeType: "image/png", buffer: bytes });
+    await upload.setInputFiles({ name: "fixture.txt", mimeType: "text/plain", buffer: Buffer.from("not an image") });
+    await expect(page.getByRole("alert").filter({ hasText: "10 MiB 이하" })).toBeVisible();
+    const transfer = await page.evaluateHandle(base64 => {
+        const data = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+        const files = new DataTransfer();
+        files.items.add(new File([data], "fixture.png", { type: "image/png" }));
+        return files;
+    }, bytes.toString("base64"));
+    await page.getByText("파일을 여기에 놓거나 아래에서 선택하세요.").dispatchEvent("drop", { dataTransfer: transfer });
+    await transfer.dispose();
     await expect(page.getByText("선택한 파일 미리보기", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "파일 선택 취소" }).click();
     await expect(page.getByText("선택한 파일 미리보기", { exact: true })).toHaveCount(0);
@@ -487,7 +505,7 @@ test("keeps the registered sake while retrying its optional image", async ({ pag
     await expect(panel.getByText("검수용 이미지", { exact: true })).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(panel.getByRole("img", { name: "검수용 이미지" })).toHaveAttribute("src", /^blob:/);
-    await page.screenshot({ path: info.outputPath("sake-image-1440.png"), fullPage: true });
+    await captureAdmin(page, info, "sake-image-review", true);
     await panel.getByLabel("공개 이용 권리 근거").fill("합성 권리 근거");
     await panel.getByRole("button", { name: "대표 이미지 공개 승인" }).click();
     await dialog.getByRole("button", { name: "확정", exact: true }).click();
@@ -498,7 +516,7 @@ test("keeps the registered sake while retrying its optional image", async ({ pag
     await expect(panel.getByText("공개 허용", { exact: true })).toBeVisible();
     await panel.getByRole("button", { name: "대표 이미지 제거" }).click();
     await dialog.getByLabel("대표 이미지 제거 사유").fill("테스트 이미지 제거");
-    await page.screenshot({ path: info.outputPath("sake-image-remove-1440.png") });
+    await captureAdmin(page, info, "sake-image-remove");
     await dialog.getByRole("button", { name: "확정", exact: true }).click();
     await expect(panel.getByText("공개 중단된 대표 이미지", { exact: true })).toBeVisible();
     expect(creates).toBe(1);
