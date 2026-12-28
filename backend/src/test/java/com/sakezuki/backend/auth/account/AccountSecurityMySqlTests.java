@@ -195,7 +195,7 @@ class AccountSecurityMySqlTests {
         db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES (?,'ROLE_ADMIN')", admin.session.member());
         db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES (?,'ROLE_USER')", target.session.member());
         long no = target.session.member();
-        String nickname = "검증-" + UUID.randomUUID();
+        String nickname = "검증-" + no;
         db.update("INSERT INTO MEMBER_ONBOARDING(member_no,display_name,stage,taste) VALUES(?,?,'PREFERENCES','DRY')", no, nickname);
         db.update("INSERT INTO SOCIAL_ACCOUNT(member_no,provider,provider_user_id) VALUES(?,'GOOGLE',UUID()),(?,'NAVER',UUID())", no, no);
         var jwt = decoder.decode(token(admin));
