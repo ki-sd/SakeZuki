@@ -358,7 +358,7 @@ class Driver:
         identifier(release["frontend"], DIGEST)
         require(hashlib.sha1(f"tree {len(tree)}\0".encode() + tree).hexdigest() == release["migration"],
                 "SQL directory differs from approved Git tree")
-        require(list(sorted(new)) == list(range(1, len(new) + 1)) and 25 <= len(old) < len(new) <= 31 and
+        require(list(sorted(new)) == list(range(1, len(new) + 1)) and 25 <= len(old) < len(new) <= 32 and
                 pending_migrations(old, new, baseline["history"]) == request["pending"],
                 "Unsupported cutover or staged SQL differs from approved plan")
         return path, [[n, str(n), new[n][0], new[n][2], 1] for n in sorted(new)]
@@ -370,7 +370,7 @@ class Driver:
 
     @staticmethod
     def schema_columns(query, version):
-        require(25 <= version <= 31, "Unsupported reconciliation schema")
+        require(25 <= version <= 32, "Unsupported reconciliation schema")
         manifest = read_json(SCHEMA_MANIFEST)
         expected = {}
         for revision in range(25, version + 1):
@@ -463,6 +463,8 @@ class Driver:
             29: ["SELECT NOT EXISTS(SELECT 1 FROM RECOMMEND_CANDIDATE_EVALUATION)"],
             30: ["SELECT NOT EXISTS(SELECT 1 FROM SAKE_CHANGE_HISTORY)"],
             31: ["SELECT NOT EXISTS(SELECT 1 FROM SAKE_IMAGE_CHANGE_JOB)"],
+            32: ["SELECT NOT EXISTS(SELECT 1 FROM MEMBER WHERE account_class<>'UNCLASSIFIED' OR admin_revision<>0 "
+                 "UNION ALL SELECT 1 FROM MEMBER_ADMIN_AUDIT WHERE before_class IS NOT NULL OR after_class IS NOT NULL)"],
         }
         statements = [statement for version in range(before + 1, after + 1) for statement in checks[version]]
         if statements:
@@ -474,8 +476,14 @@ class Driver:
         result = query("""
 SELECT COUNT(*) FROM AUTH_REFRESH_TOKEN t LEFT JOIN AUTH_TOKEN_FAMILY f ON t.family_id=f.id WHERE f.id IS NULL;
 SELECT COUNT(*) FROM RECOMMEND_REQUEST r LEFT JOIN CREDIT_GRANT g ON r.credit_grant_id=g.id
-WHERE r.status='RESERVED' AND (g.id IS NULL OR g.member_no<>r.member_no);
-SELECT COUNT(*) FROM RECOMMEND_REQUEST WHERE status='COMPLETED' AND result_snapshot IS NULL;
+WHERE r.status='RESERVED' AND (g.id IS NULL OR g.member_no<>r.member_no)
+  AND (r.credit_grant_id IS NOT NULL OR r.credit_service_date IS NOT NULL OR r.debit_category IS NOT NULL
+       OR r.debit_cost IS NOT NULL OR EXISTS (SELECT 1 FROM CREDIT_LEDGER l WHERE l.member_no=r.member_no
+                                             AND l.reference_id=r.id AND l.kind='RESERVE'));
+SELECT COUNT(*) FROM RECOMMEND_REQUEST r JOIN MEMBER m ON m.no=r.member_no
+WHERE r.status='COMPLETED' AND r.result_snapshot IS NULL AND
+      (r.input_value IS NOT NULL OR (m.status<>'WITHDRAWN' AND
+       (r.expires_at_epoch IS NULL OR r.expires_at_epoch>UNIX_TIMESTAMP())));
 SELECT COUNT(*) FROM IMAGE_RIGHTS_EVENT e LEFT JOIN IMAGE_ASSET a ON e.asset_id=a.id WHERE a.id IS NULL;
 SELECT COUNT(*) FROM CATALOG_SUBMISSION s LEFT JOIN SUBMISSION_REVISION r
 ON r.submission_id=s.id AND r.revision_no=s.current_revision_no

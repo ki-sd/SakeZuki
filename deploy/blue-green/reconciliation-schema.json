@@ -83,5 +83,9 @@
   },
   "31": {
     "SAKE_IMAGE_CHANGE_JOB": "17d37111eabc5cd1acbb5724a9b4be3d696fe46a9fd47391dae9cf6f9c179a02"
+  },
+  "32": {
+    "MEMBER": "60056733f7bbc8d4af69eb0f9a7c0c34c1c53350cc69853ad5bc66a08928cc0b",
+    "MEMBER_ADMIN_AUDIT": "0b675d6bab3a3416386931933ea85b008abcad04e37dc63feb18eced490fb9be"
   }
 }

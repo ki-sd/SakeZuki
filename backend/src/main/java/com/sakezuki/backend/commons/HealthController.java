@@ -72,6 +72,8 @@ public class HealthController {
             database.queryForList("SELECT evaluation_namespace,food_key,generation,payload,expires_at FROM RECOMMEND_CANDIDATE_EVALUATION LIMIT 0");
             database.queryForList("SELECT id,sake_no,actor_no,origin,submission_id,changes,occurred_at FROM SAKE_CHANGE_HISTORY LIMIT 0");
             database.queryForList("SELECT id,state,generation FROM SAKE_IMAGE_CHANGE_JOB LIMIT 0");
+            database.queryForList("SELECT account_class,admin_revision FROM MEMBER LIMIT 0");
+            database.queryForList("SELECT before_class,after_class FROM MEMBER_ADMIN_AUDIT LIMIT 0");
             if (lifecycle.isWithdrawalEnabled() && !cleanup.enabled())
                 throw new IllegalStateException("Withdrawal intake requires cleanup");
             if (!Integer.valueOf(1).equals(database.queryForObject(

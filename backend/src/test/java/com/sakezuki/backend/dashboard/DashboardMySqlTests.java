@@ -39,6 +39,8 @@ class DashboardMySqlTests {
         assertEquals(new DashboardService.Period(0,0,0), before.requests());
         assertEquals(30, before.days().size());
         long user = insertMember(now, "ACTIVE");
+        db.update("UPDATE MEMBER SET account_class='GENERAL' WHERE no=?", user);
+        db.update("UPDATE MEMBER SET account_class='OPERATIONS' WHERE no=?", admin);
         insertMember(now - 1, "SUSPENDED");
         insertMember(now - 6 * 86400, "WITHDRAWN");
         insertMember(now - 6 * 86400 - 1, "ACTIVE");
@@ -77,6 +79,16 @@ class DashboardMySqlTests {
         assertEquals(new DashboardService.Period(1,3,4), report.requests());
         assertEquals(2, report.completed30());
         assertEquals(2, report.failed30());
+        assertEquals(new DashboardService.Period(1,1,1), report.service().signups());
+        assertEquals(new DashboardService.Period(0,2,3), report.service().requests());
+        assertEquals(new DashboardService.Period(1,1,1), report.internalRequests());
+        assertEquals(1, report.service().credits().spent());
+        db.update("UPDATE MEMBER SET account_class='TEST' WHERE no=?", user);
+        session.clearCache();
+        var reclassified = service.read(admin);
+        assertEquals(new DashboardService.Period(0,0,0), reclassified.service().requests());
+        assertEquals(report.requests(), reclassified.requests());
+        db.update("UPDATE MEMBER SET account_class='GENERAL' WHERE no=?", user);
         assertEquals("2035-04-01", report.days().getLast().date().toString());
         var m = before.members();
         assertEquals(new DashboardMapper.Members(m.total()+6,m.active()+4,m.onboarded()+1), report.members());

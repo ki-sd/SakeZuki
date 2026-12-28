@@ -45,7 +45,8 @@
             phone,
             password,
             demo_expires_at_epoch,
-            onboarding_signup
+            onboarding_signup,
+            account_class
         )
         VALUES (
             #{email,jdbcType=VARCHAR},
@@ -53,7 +54,8 @@
             #{phone},
             #{password,jdbcType=VARCHAR},
             #{demoExpiresAtEpoch,jdbcType=BIGINT},
-            #{onboardingSignup}
+            #{onboardingSignup},
+            #{accountClass}
         )
     </insert>
 

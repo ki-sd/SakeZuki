@@ -348,6 +348,19 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
                   "backend": "sha256:" + "a" * 64, "frontend": "sha256:" + "b" * 64}
         check_candidate_tls(driver, state, env, store, release_config, target, baseline)
         check_reconciliation_types(root_query)
+        # 정상 보존 만료와 미차감 예약은 허용하되 미만료 스냅샷 소실은 차단한다.
+        root_query("""
+            INSERT INTO RECOMMEND_REQUEST(id,member_no,idempotency_key,payload_hash,kind,status,created_at_epoch,expires_at_epoch)
+            VALUES('00000000-0000-0000-0000-000000000091',99002,UUID(),REPEAT('a',64),'SAKE','COMPLETED',1,2),
+                  ('00000000-0000-0000-0000-000000000092',99002,UUID(),REPEAT('a',64),'SAKE','RESERVED',1,NULL);
+            """)
+        Driver.invariant(root_query)
+        root_query("UPDATE RECOMMEND_REQUEST SET expires_at_epoch=UNIX_TIMESTAMP()+3600 "
+                   "WHERE id='00000000-0000-0000-0000-000000000091'")
+        expect_failure(lambda: Driver.invariant(root_query), "Database domain invariant failed")
+        root_query("DELETE FROM RECOMMEND_REQUEST WHERE id IN "
+                   "('00000000-0000-0000-0000-000000000091','00000000-0000-0000-0000-000000000092')")
+
         root_query("INSERT INTO ACCOUNT_SECURITY_RATE(member_no,operation,window_epoch,hits) VALUES(99001,'QA',1,1);")
         root_query("UPDATE SAKE_RECOMMEND_PROFILE SET acidity_min=1.2 ORDER BY sake_no LIMIT 1;")
         pending = pending_migrations({n: files[n] for n in range(1, 26)}, files, baseline["history"])
@@ -359,7 +372,7 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
         replace(alter, original)
         evidence = driver.execute("rehearse", request)
         assert len(evidence) == 5
-        print("PASS: no external recovery file, legacy config compatibility, local backup/restore, V25–V31 and readiness",
+        print("PASS: no external recovery file, legacy config compatibility, local backup/restore, V25–V32 and readiness",
               flush=True)
 
         plan = hashlib.sha256(b"isolated-cutover-plan").hexdigest()
@@ -417,10 +430,11 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
             raise AssertionError("Protected candidate smoke did not succeed")
         check_authenticated_history(driver, candidate)
         assert root_query("SELECT COUNT(*) FROM SAKE_CHANGE_HISTORY") == b"0\n"
-        assert "SAKE_IMAGE_CHANGE_JOB" in Driver.schema_columns(root_query, 31)
+        assert "SAKE_IMAGE_CHANGE_JOB" in Driver.schema_columns(root_query, 32)
         assert root_query("SELECT COUNT(*) FROM SAKE_IMAGE_CHANGE_JOB")==b"0\n"
+        assert root_query("SELECT COUNT(*) FROM MEMBER WHERE account_class<>'UNCLASSIFIED' OR admin_revision<>0")==b"0\n"
 
-        # 격리 V31에서 만든 정기 백업을 네트워크가 없는 다른 MySQL에 복원한다.
+        # 격리 V32에서 만든 정기 백업을 네트워크가 없는 다른 MySQL에 복원한다.
         expect_failure(lambda: retention.execute(driver, "run"), "Transition or recovery")
         replace(state / "state.json", encoded({"active": target}))
         (state / "proxy" / "maintenance.flag").unlink()
@@ -430,12 +444,12 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
         driver.work = root
         try:
             _, query, _, _ = driver.restore_mysql(paths[0], meta)
-            assert len(driver.history(query)) == 31
+            assert len(driver.history(query)) == 32
             assert query("SELECT balance FROM CREDIT_ACCOUNT WHERE member_no=99002").strip() == b"7"
         finally:
             for container in driver.containers.copy():
                 driver.remove_container(container)
-        print("PASS: V31 scheduled backup and offline MySQL restore", flush=True)
+        print("PASS: V32 scheduled backup and offline MySQL restore", flush=True)
         print("PASS: writer and backup gates, migration, login, session refresh, unchanged credit and recommendation replay")
 
 

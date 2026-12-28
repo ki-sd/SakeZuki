@@ -84,7 +84,7 @@ class WithdrawalCleanup {
         db.update("""
                 INSERT INTO MEMBER_WITHDRAWAL_EVIDENCE(lifecycle_id,category,evidence_id,facts,expires_epoch)
                 SELECT ?,'ADMIN',CAST(id AS CHAR),JSON_OBJECT('operation',operation,'reason',reason,'before',before_status,
-                    'after',after_status,'revoked',revoked_count,'at',occurred_epoch),?
+                    'after',after_status,'beforeClass',before_class,'afterClass',after_class,'revoked',revoked_count,'at',occurred_epoch),?
                 FROM MEMBER_ADMIN_AUDIT WHERE actor_no=? OR target_no=?
                 """, id, until, member, member);
         db.update("""

@@ -8,6 +8,7 @@ import java.util.List;
 
 @Data
 public class MemberVO {
+    private String accountClass = "UNCLASSIFIED";
     private Long no, demoExpiresAtEpoch;
     private boolean onboardingSignup;
     private String email,password,name,address1,address2,phone,status;

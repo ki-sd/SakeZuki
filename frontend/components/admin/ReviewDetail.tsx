@@ -319,7 +319,7 @@ function DetailWorkspace({ detail, commit, stored, busy, clear }: {
     </>;
 }
 
-export default function ReviewDetail({ id }: { id: string }) {
+export default function ReviewDetail({ id, returnMember, classification }: { id: string; returnMember?: string; classification?: string }) {
     const deny = useAdminDenied();
     const guard = useSessionGuard();
     const cache = useQueryClient();
@@ -403,6 +403,8 @@ export default function ReviewDetail({ id }: { id: string }) {
     const visibleNotice = stored && !currentScope ? "" : notice;
     return <>
         {visibleNotice && <p role="status" className="ui-panel p-4">{visibleNotice}</p>}
+        {String(head.owner) === returnMember && <Link className="inline-flex min-h-11 items-center underline"
+            href={`/admin/members/${returnMember}?tab=submissions${classification ? "&class=" + classification : ""}`}>회원 제보 목록으로</Link>}
         <DetailWorkspace key={`${head.version}:${head.approvalJob?.id}:${head.approvalJob?.active}`} detail={detail.data}
             commit={value => void commit(value)} stored={uncertain} busy={busy} clear={() => void clear()} />
     </>;

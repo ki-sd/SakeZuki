@@ -217,6 +217,15 @@ def main(legacy_ref, rehearse_restore=False):
         assert query(SNAPSHOT) == before
         assert query("SELECT COUNT(*) FROM RECOMMEND_CANDIDATE_EVALUATION;") == "0"
 
+        query("INSERT INTO MEMBER_ADMIN_AUDIT(actor_no,target_no,operation,reason,before_status,after_status,"
+              "revoked_count,occurred_epoch) VALUES(99001,99002,'REVOKE_SESSIONS','SECURITY','ACTIVE','ACTIVE',1,1);")
+        flyway("upgrade-v32")
+        assert query("SELECT version FROM flyway_schema_history WHERE installed_rank=32 AND success;") == "32"
+        assert query("SELECT COUNT(*) FROM MEMBER_ADMIN_AUDIT WHERE actor_no=99001 AND target_no=99002 "
+                     "AND reason='SECURITY' AND before_class IS NULL AND after_class IS NULL;") == "1"
+        assert query("SELECT COUNT(*) FROM MEMBER WHERE account_class<>'UNCLASSIFIED' OR admin_revision<>0;") == "0"
+        assert query(SNAPSHOT) == before
+
         query(f"CREATE USER 'cutover_runtime'@'%' IDENTIFIED BY '{runtime_password}';"
               f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{SCHEMA}`.* TO 'cutover_runtime'@'%';")
         check_or_apply(mysql)
@@ -322,7 +331,7 @@ def main(legacy_ref, rehearse_restore=False):
         if rehearse_restore:
             for sql in (ROOT / MIGRATIONS).glob("V*__*.sql"):
                 shutil.copyfile(sql, temp / sql.name)
-            (temp / "V32__synthetic_partial_failure.sql").write_text(
+            (temp / "V33__synthetic_partial_failure.sql").write_text(
                 "CREATE TABLE PARTIAL_DDL_PROBE(id INT PRIMARY KEY);\n"
                 "INSERT INTO TABLE_THAT_MUST_NOT_EXIST VALUES (1);\n")
             try:
@@ -331,10 +340,10 @@ def main(legacy_ref, rehearse_restore=False):
                 pass
             else:
                 raise AssertionError("Flyway accepted a deliberately broken migration")
-            assert query("SELECT version,success FROM flyway_schema_history WHERE version='32';") == "32\t0"
+            assert query("SELECT version,success FROM flyway_schema_history WHERE version='33';") == "33\t0"
             assert query("SELECT COUNT(*) FROM PARTIAL_DDL_PROBE;") == "0"
             print("PASS: failed Flyway history and committed partial DDL are both observable", flush=True)
-        print(f"PASS: MySQL {query('SELECT VERSION();')}, Flyway V18 → V25 → V26 → V27 → V28 → V29 → V30 → V31, data preserved, V31 readiness and offline withdrawal replay")
+        print(f"PASS: MySQL {query('SELECT VERSION();')}, Flyway V18 → V25 → V26 → V27 → V28 → V29 → V30 → V31 → V32, data preserved, V32 readiness and offline withdrawal replay")
 
 
 if __name__ == "__main__":
