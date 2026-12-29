@@ -17,6 +17,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 import github_gate
+import migration_contract
 from release import SHA, DeployError, command, replace, require
 
 INSTALL = Path("/etc/sakezuki/migration")
@@ -62,19 +63,16 @@ def release_policy(raw):
     require(isinstance(policy, dict) and len(policy) <= 128 and
             set(policy) == {str(i) for i in range(BASE_VERSION + 1, BASE_VERSION + 1 + len(policy))},
             "Expected a contiguous reconciliation policy")
-    for rule in policy.values():
-        require(isinstance(rule, dict) and set(rule) == {"sql_sha256", "tables"}
-                and isinstance(rule["sql_sha256"], str) and HEX256.fullmatch(rule["sql_sha256"])
-                and isinstance(rule["tables"], dict), "Invalid version reconciliation rule")
-        for name, table in rule["tables"].items():
-            require(SQL_NAME.fullmatch(name) and isinstance(table, dict) and set(table) == {"schema", "initial"}
-                    and isinstance(table["schema"], str) and HEX256.fullmatch(table["schema"]),
-                    "Invalid table reconciliation rule")
-            initial = table["initial"]
-            require(initial == "empty" or isinstance(initial, dict) and initial and
-                    all(SQL_NAME.fullmatch(col) and
-                        (value is None or isinstance(value, str) and re.fullmatch(r"(?:[0-9A-F]{2}){0,512}", value))
-                        for col, value in initial.items()), "Invalid initial data reconciliation rule")
+    previous = None
+    for version in range(BASE_VERSION + 1, BASE_VERSION + 1 + len(policy)):
+        rule = policy[str(version)]
+        require(isinstance(rule, dict) and set(rule) == {"sql_sha256", "contract"}
+                and isinstance(rule["sql_sha256"], str) and HEX256.fullmatch(rule["sql_sha256"]),
+                "Invalid version reconciliation rule")
+        contract = rule["contract"]
+        migration_contract.validate(contract)
+        require(previous is None or previous == contract["before"], "Reconciliation schema chain is broken")
+        previous = contract["after"]
     return policy
 
 
@@ -320,9 +318,13 @@ class HostMigration:
                 "Candidate TLS was not verified")
         with tempfile.TemporaryDirectory(prefix="sql-", dir=self.directory) as scratch:
             self.write_sql(new_files, Path(scratch))
-            evidence = self.evidence(self.step("rehearse", {"sql": scratch, "baseline": baseline,
-                                                            "release": candidate, "pending": pending}),
-                                     ("backup", "restore", "rehearsal", "reconciliation", "readiness"))
+            result = self.step("rehearse", {"sql": scratch, "baseline": baseline,
+                                             "release": candidate, "pending": pending})
+            review = result.pop("review", None)
+            evidence = self.evidence(result, ("backup", "restore", "rehearsal", "reconciliation", "readiness"))
+            if len(new_files) > BASE_VERSION:
+                require(isinstance(review, list) and len(review) == len(pending) and len(encoded(review)) <= 16384,
+                        "Missing protected migration risk review")
         require(self.history() == baseline, "Database changed during migration rehearsal")
         plan = {"active": active, "target": candidate, "high_water": self.deployment.state["high_water"],
                 "database": baseline["database"], "history": fingerprint(baseline["history"]),
@@ -330,6 +332,8 @@ class HostMigration:
                 "from": len(old_files), "to": len(new_files), "evidence": evidence, "publication": provenance,
                 "maintenance": True, "rollback": "compatible application only; no automatic database restore",
                 "expires": int(time.time()) + PLAN_SECONDS, "nonce": os.urandom(16).hex()}
+        if review is not None:
+            plan["risk_review"] = review
         if self.managed:
             plan["signup_policy"] = self.deployment.slot_policy(active)[0]
         plan["id"] = fingerprint(plan)
@@ -379,6 +383,9 @@ class HostMigration:
         scope = {"plan": plan_id, "active": active, "release": target, "baseline": current,
                  "sql": scratch, "evidence": plan["evidence"], "pending": plan["pending"]}
 
+        if "risk_review" in plan:
+            scope["risk_review"] = plan["risk_review"]
+
         def advance(phase):
             journal["phase"] = phase
             deployment.save()
@@ -397,7 +404,7 @@ class HostMigration:
                         "Application and external writers are not quiescent")
                 require(self.history() == current, "Database baseline changed before final backup")
                 advance("final-backup")
-                scope["final"] = self.evidence(self.step("final-backup", scope), ("backup", "reconciliation"))
+                scope["final"] = self.evidence(self.step("final-backup", scope, timeout=1500), ("backup", "reconciliation"))
                 journal["final_backup"] = scope["final"]["backup"]
                 require(scope["final"]["backup"] != plan["evidence"]["backup"],
                         "Final backup must have independent evidence")
@@ -406,7 +413,7 @@ class HostMigration:
                 require(int(time.time()) < plan["expires"], "Migration approval expired before DDL")
                 # MySQL DDL은 부분 적용될 수 있으므로 실행 전에 복구 차단 상태를 영속화한다.
                 advance("ddl-possibly-applied")
-                require(self.step("migrate", scope) == {"validated": True, "reconciled": True},
+                require(self.step("migrate", scope, timeout=1500) == {"validated": True, "reconciled": True},
                         "Target Flyway validation or reconciliation failed")
                 actual = self.history()
                 require(actual["database"] == current["database"] and actual["history"] ==

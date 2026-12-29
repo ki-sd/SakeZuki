@@ -17,6 +17,7 @@ from unittest.mock import patch
 from migration import HostMigration, MIGRATIONS, POLICY_PATH, encoded, fingerprint, pending_migrations, sql_files
 from migration_driver import Driver, DeployError, run
 from release import Deployment, replace
+import migration_contract as risk_contract
 import retention
 from test_v18_cutover import ROOT, SCHEMA, SEED, V25_SEED
 
@@ -88,18 +89,51 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
     host.git = git
     previous = {"slot": "green"}
     host.deployment.compose(previous, "stop")
-    for version, statement, fields, initial in (
-        (33, b"CREATE TABLE OPS_FIXTURE_LOG(id BIGINT PRIMARY KEY);\n",
-         {"id": ["bigint", "bigint"]}, "empty"),
-        (34, b"ALTER TABLE OPS_FIXTURE_LOG ADD COLUMN label VARCHAR(16) DEFAULT 'fixture';\n",
-         {"id": ["bigint", "bigint"], "label": ["varchar", "varchar(16)"]}, {"label": "66697874757265"}),
-    ):
-        if version == 34:
-            query("INSERT INTO OPS_FIXTURE_LOG(id) VALUES(7)")
-        path = repo / MIGRATIONS / f"V{version}__synthetic.sql"
-        path.write_bytes(statement)
-        policy[str(version)] = {"sql_sha256": hashlib.sha256(statement).hexdigest(),
-                                "tables": {"OPS_FIXTURE_LOG": {"schema": fingerprint(fields), "initial": initial}}}
+    query("CREATE DATABASE OPS_RISK_REFERENCE")
+    reference = lambda sql: query("USE OPS_RISK_REFERENCE; " + sql)
+    phases = {
+        33: ("CREATE TABLE OPS_FIXTURE_LOG(id INT PRIMARY KEY, label VARCHAR(16));"
+             "CREATE TABLE OPS_FIXTURE_DROP(id INT PRIMARY KEY);", "LOW",
+             {"OPS_FIXTURE_LOG": {"empty": True}, "OPS_FIXTURE_DROP": {"empty": True}}),
+        34: ("ALTER TABLE OPS_FIXTURE_LOG ADD note VARCHAR(16) DEFAULT 'fixture';"
+             "CREATE INDEX fixture_label ON OPS_FIXTURE_LOG(label);", "LOW",
+             {"OPS_FIXTURE_LOG": {"initial": {"note": "66697874757265"}}}),
+        35: ("UPDATE OPS_FIXTURE_LOG SET label='ready' WHERE id=7 AND label IS NULL;"
+             "ALTER TABLE OPS_FIXTURE_LOG ADD CONSTRAINT fixture_check CHECK (label IN ('ready','extra'));", "MEDIUM",
+             {"OPS_FIXTURE_LOG": {"backfill": {"column": "label", "where": "id", "equals": "37",
+                                               "value": "7265616479", "rows": 1}}}),
+        36: ("ALTER TABLE OPS_FIXTURE_LOG MODIFY id BIGINT NOT NULL, RENAME COLUMN note TO memo;"
+             "DROP TABLE OPS_FIXTURE_DROP;", "HIGH",
+             {"OPS_FIXTURE_LOG": {"rename_columns": {"note": "memo"}}, "OPS_FIXTURE_DROP": {"drop": 1}}),
+    }
+    for versions in ((33,), (34, 35, 36)):
+        before_version, version = versions[0] - 1, versions[-1]
+        if version == 36:
+            for fixture_query in (query, reference):
+                fixture_query("INSERT INTO OPS_FIXTURE_LOG(id) VALUES(7);"
+                              "INSERT INTO OPS_FIXTURE_DROP(id) VALUES(91)")
+            expect_failure(lambda: reference("ALTER TABLE OPS_FIXTURE_LOG ADD CHECK(id>7)"), "Protected command failed")
+            reference("CREATE TABLE OPS_CONVERSION_GUARD(value VARCHAR(12));"
+                      "INSERT INTO OPS_CONVERSION_GUARD VALUES('sample')")
+            expect_failure(lambda: reference("ALTER TABLE OPS_CONVERSION_GUARD MODIFY value VARCHAR(1)"),
+                           "Protected command failed")
+            assert reference("SELECT value FROM OPS_CONVERSION_GUARD") == b"sample\n"
+            reference("DROP TABLE OPS_CONVERSION_GUARD")
+        baseline_schema = risk_contract.schema(query)
+        before_schema = risk_contract.digest(baseline_schema)
+        for number in versions:
+            statement, risk, tables = phases[number]
+            reference(statement)
+            expected_schema = risk_contract.schema(reference)
+            schema_aside = {table: obj for table, obj in baseline_schema["tables"].items()
+                            if not table.startswith("OPS_FIXTURE_")}
+            after_schema = risk_contract.digest(baseline_schema | {"tables": schema_aside | expected_schema["tables"]})
+            raw = (statement + "\n").encode()
+            (repo / MIGRATIONS / f"V{number}__synthetic.sql").write_bytes(raw)
+            policy[str(number)] = {"sql_sha256": hashlib.sha256(raw).hexdigest(),
+                                   "contract": {"before": before_schema, "after": after_schema, "risk": risk,
+                                                "max_rows": 10, "max_seconds": 60, "tables": tables}}
+            before_schema = after_schema
         current, target_files = commit(policy)
         with patch("migration.protected", side_effect=fixture_path):
             host.prepare_inputs(old, current, files, target_files)
@@ -124,7 +158,7 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
                 docker("rm", "-v", container)
             cleanup.callback(docker, "image", "rm", driver.image_name)
         baseline = driver.execute("inspect", {})
-        assert len(baseline["history"]) == version - 1
+        assert len(baseline["history"]) == before_version
         assert driver.normal_env.read_bytes() == env.read_bytes() == normal
         assert b"AUTH_SIGNUP_MODE=CLOSED\n" in driver.cutover_env.read_bytes()
         assert b"MEMBER_ADMIN_ENABLED=false\n" in driver.cutover_env.read_bytes()
@@ -139,7 +173,9 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
         assert driver.execute("probe-candidate", {"baseline": baseline, "release": target}) == {"tls": "verified"}
         evidence = driver.execute("rehearse", request)
         plan = fingerprint(current)
-        scope = request | {"plan": plan, "active": previous, "evidence": evidence}
+        review = evidence.pop("review")
+        assert [e["risk"] for e in review] == [phases[n][1] for n in versions]
+        scope = request | {"plan": plan, "active": previous, "evidence": evidence, "risk_review": review}
 
         def journal(phase):
             replace(state / "state.json", encoded({"schema_change": {"target": target, "plan": plan,
@@ -149,9 +185,18 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
         journal("maintenance")
         assert driver.execute("quiesce", scope) == {"writes": "blocked", "workers": "drained"}
         assert driver.execute("restore-writers", {"plan": plan, "baseline": baseline}) == {"restored": True}
-        assert len(driver.execute("inspect", {})["history"]) == version - 1
+        assert len(driver.execute("inspect", {})["history"]) == before_version
         assert driver.execute("quiesce", scope) == {"writes": "blocked", "workers": "drained"}
         journal("final-backup")
+        if version == 36:
+            query("UPDATE OPS_FIXTURE_DROP SET id=92 WHERE id=91")
+            expect_failure(lambda: driver.execute("final-backup", scope), "affected data changed")
+            assert len(driver.execute("inspect", {})["history"]) == before_version
+            assert driver.execute("restore-writers", {"plan": plan, "baseline": baseline}) == {"restored": True}
+            query("UPDATE OPS_FIXTURE_DROP SET id=91 WHERE id=92")
+            journal("maintenance")
+            assert driver.execute("quiesce", scope) == {"writes": "blocked", "workers": "drained"}
+            journal("final-backup")
         full = scope | {"final": driver.execute("final-backup", scope)}
         journal("ddl-possibly-applied")
         expect_failure(lambda: driver.execute("restore-writers", {"plan": plan, "baseline": baseline}), "pre-DDL")
@@ -187,9 +232,11 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
         replace(directory / "reconciliation-current.json", driver.policy_path.read_bytes())
         (state / "proxy" / "maintenance.flag").unlink()
         old, files, previous = current, target_files, target
-    assert query("SELECT id,label FROM OPS_FIXTURE_LOG") == b"7\tfixture\n"
+    assert query("SELECT id,label,memo FROM OPS_FIXTURE_LOG") == b"7\tready\tfixture\n"
+    assert "OPS_FIXTURE_DROP" not in risk_contract.schema(query)["tables"]
     assert env.read_bytes() == normal
-    print("PASS: sequential fixture V32–V33–V34, writer recovery, isolated rehearsal and unchanged operating environment",
+    print("PASS: risk-checked V32–V36, constraint and truncation guards, consecutive changes, "
+          "affected-data drift, writer recovery and operating environment",
           flush=True)
 
 

@@ -17,6 +17,8 @@ import time
 import zlib
 from urllib.parse import parse_qs, urlsplit
 
+import migration_contract as risk_contract
+
 from migration import (BASE_VERSION, DISABLED, FILENAME, HEX256, IDENTITY, RECOVERABLE, SQL_NAME,
                        encoded, fingerprint, literal_env, pending_migrations, protected, release_policy)
 from release import DIGEST, HERE, SHA, DeployError, Deployment, replace, require
@@ -189,7 +191,7 @@ class Driver:
         inputs = [sha_file(self.verify(path)) for path in (self.credentials, self.ca, self.trust, self.connector,
                                              release_config, backend_env, Path(__file__).resolve(),
                                              HERE / 'slot.yaml', HERE / 'slot-tls.yaml', HERE / 'release.py',
-                                             HERE / 'migration.py', SCHEMA_MANIFEST)]
+                                             HERE / 'migration.py', HERE / 'migration_contract.py', SCHEMA_MANIFEST)]
         if self.managed:
             inputs += [sha_file(self.verify(path)) for path in (self.normal_env, self.cutover_env, self.policy_path)]
         return hmac.digest(key, encoded([self.config, inputs]), "sha256").hex()
@@ -272,7 +274,7 @@ class Driver:
                 "Database identity, role or TLS differs from approved configuration")
         return uuid
 
-    def flyway(self, network, sql, phase, *, url=None, credentials=None):
+    def flyway(self, network, sql, phase, *, url=None, credentials=None, seconds=630):
         require(phase in ("info", "validate", "migrate"), "Unexpected Flyway command")
         account = credentials or self.accounts["migrator"]
         if not url:
@@ -289,8 +291,8 @@ class Driver:
         mounts = ((sql, "/run/migration-sql"), (config, "/run/sakezuki.conf"), (self.trust, "/run/mysql-trust.p12"),
                   (self.connector, "/flyway/drivers/sakezuki-mysql-connector.jar"))
         return self.container(network, self.config["flyway_image"],
-                              ["630", "/flyway/flyway", "-configFiles=/run/sakezuki.conf", "-outputType=json", phase],
-                              mounts=mounts, entrypoint="/usr/bin/timeout", timeout=650)
+                              [str(seconds), "/flyway/flyway", "-configFiles=/run/sakezuki.conf", "-outputType=json", phase],
+                              mounts=mounts, entrypoint="/usr/bin/timeout", timeout=seconds + 20)
 
     def inspect(self):
         self.candidate_config(normal=not self.managed and self.deployment().config.get("managed_schema_cutover"))
@@ -310,6 +312,10 @@ class Driver:
         query = lambda q: self.mysql("inspect", q)
         history = self.history(query)
         self.schema_columns(query, len(history), self.policy)
+        if len(history) > BASE_VERSION:
+            schema = risk_contract.schema(lambda sql: self.mysql("backup", sql))
+            require(fingerprint(schema) == self.policy[str(len(history))]["contract"]["after"],
+                    "Unexpected deployed schema metadata")
         return {"database": database, "history": history, "preconditions": self.preconditions()}
 
     def account_sql(self, role):
@@ -372,9 +378,15 @@ class Driver:
                 (len(new) <= BASE_VERSION or len(old) >= BASE_VERSION) and
                 pending_migrations(old, new, baseline["history"]) == request["pending"],
                 "Unsupported cutover or staged SQL differs from approved plan")
+        if len(new) > BASE_VERSION:
+            require(len(new) - len(old) <= 8 and sum(self.policy[str(version)]["contract"]["max_seconds"]
+                    for version in range(len(old) + 1, len(new) + 1)) <= 900,
+                    "Pending risk contracts exceed the cutover time budget")
         for version in range(BASE_VERSION + 1, len(new) + 1):
             require(hashlib.sha256(new[version][3]).hexdigest() == self.policy[str(version)]["sql_sha256"],
                     "Staged migration SQL does not match reconciliation rule")
+            if version > len(old):
+                risk_contract.admit_sql(new[version][3])
         return path, [[n, str(n), new[n][0], new[n][2], 1] for n in sorted(new)]
 
     def baseline(self, request):
@@ -390,8 +402,6 @@ class Driver:
         expected = {}
         for revision in range(25, min(version, BASE_VERSION) + 1):
             expected.update(manifest[str(revision)])
-        for revision in range(BASE_VERSION + 1, version + 1):
-            expected.update({name: table["schema"] for name, table in policy[str(revision)]["tables"].items()})
         rows = query(
             "SELECT TABLE_NAME,COLUMN_NAME,DATA_TYPE,COLUMN_TYPE FROM information_schema.columns "
             "JOIN information_schema.tables USING (TABLE_SCHEMA,TABLE_NAME) WHERE TABLE_SCHEMA=DATABASE() "
@@ -402,9 +412,10 @@ class Driver:
         for line in rows:
             table, column, data_type, column_type = line.split("\t")
             columns.setdefault(identifier(table, SQL_NAME), {})[identifier(column, SQL_NAME)] = [data_type, column_type]
-        require(columns.keys() == expected.keys(), "Unexpected or missing reconciliation tables")
-        for table, metadata in columns.items():
-            require(fingerprint(metadata) == expected[table], f"Unexpected reconciliation columns for {table}")
+        if version <= BASE_VERSION:
+            require(columns.keys() == expected.keys(), "Unexpected or missing reconciliation tables")
+            for table, metadata in columns.items():
+                require(fingerprint(metadata) == expected[table], f"Unexpected reconciliation columns for {table}")
         return columns
 
     @staticmethod
@@ -451,7 +462,8 @@ class Driver:
         require(hashes.keys() == columns.keys(), "Incomplete reconciliation snapshot")
         return {"columns": columns, "hashes": {table: digest.hexdigest() for table, digest in hashes.items()}}
 
-    def migration_defaults(self, query, before, after, columns):
+    @staticmethod
+    def migration_defaults(query, before, after):
         checks = {
             26: ["SELECT COUNT(*) FROM MEMBER_LIFECYCLE_GUARD WHERE id=1",
                  "SELECT NOT EXISTS(SELECT 1 FROM MEMBER_WITHDRAWAL UNION ALL SELECT 1 FROM MEMBER_ADMIN_AUDIT)",
@@ -485,36 +497,6 @@ class Driver:
         if statements:
             require(query("SET SESSION time_zone='+00:00';" + ";".join(statements)).splitlines() ==
                     [b"1"] * len(statements), "Unexpected backfill or new migration data")
-        if after <= BASE_VERSION:
-            return
-        # 새 구조만 선언적으로 검사한다. 검증 쿼리는 root에 전달된 SQL을 실행하지 않는다.
-        old = columns
-        live = self.schema_columns(query, after, self.policy)
-        require(all(table in live and all(live[table].get(col) == metadata for col, metadata in fields.items())
-                    for table, fields in old.items()), "Existing column definitions changed")
-        declared = {}
-        for revision in range(max(before, BASE_VERSION) + 1, after + 1):
-            for table, rule in self.policy[str(revision)]["tables"].items():
-                initial = rule["initial"]
-                previous = declared.get(table)
-                require(previous != "empty" and (previous is None or initial != "empty" and
-                        not previous.keys() & initial.keys()), "Overlapping new data rules")
-                declared[table] = initial if previous is None else previous | initial
-        for table, initial in sorted(declared.items()):
-            if initial == "empty":
-                statement = f"SELECT NOT EXISTS(SELECT 1 FROM `{table}`)"
-            else:
-                mismatches = [f"`{col}` IS NOT NULL" if value is None else
-                              f"NOT (HEX(CAST(`{col}` AS BINARY)) <=> '{value}')" for col, value in initial.items()]
-                statement = f"SELECT NOT EXISTS(SELECT 1 FROM `{table}` WHERE " + " OR ".join(mismatches) + ")"
-            require(query("SET SESSION time_zone='+00:00';" + statement).strip() == b"1",
-                    "Unexpected new migration data")
-        additions = {table: ("empty" if table not in old else set(metadata) - set(old[table]))
-                     for table, metadata in live.items()}
-        require({table: value for table, value in additions.items() if value} ==
-                {table: "empty" if initial == "empty" else set(initial) for table, initial in declared.items()},
-                "New schema scope differs from declared rules")
-
     @staticmethod
     def invariant(query):
         result = query("""
@@ -670,38 +652,96 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
                 require(time.monotonic() < deadline, "Isolated candidate readiness or smoke failed")
                 time.sleep(2)
 
-    def rehearse(self, request, sql, expected):
-        self.baseline(request)
-        dump, meta, backup = self.backup("rehearsal")
+    @staticmethod
+    def migration_sql_mode(query):
+        mode, foreign, unique = query("SELECT @@GLOBAL.sql_mode, @@GLOBAL.foreign_key_checks, "
+                                      "@@GLOBAL.unique_checks").decode().strip().split("\t")
+        modes = set(mode.split(","))
+        require(foreign == unique == "1" and modes & {"STRICT_TRANS_TABLES", "STRICT_ALL_TABLES"} and
+                not modes & {"ANSI_QUOTES", "NO_BACKSLASH_ESCAPES"}, "Unsupported MySQL migration session policy")
+        return sorted(modes)
+
+    def risk_steps(self, query, metadata, sql, expected, version, flyway, *, final_proof=None):
+        mode = self.migration_sql_mode(query)
+        directory = Path(tempfile.mkdtemp(prefix="version-sql-", dir=self.work))
+        for row in expected[:version]:
+            replace(directory / row[2], (sql / row[2]).read_bytes())
+        review, proof = [], []
+        before = risk_contract.schema(metadata)
+        for number in range(version + 1, len(expected) + 1):
+            contract = self.policy[str(number)]["contract"]
+            prepared = risk_contract.prepare(query, before, contract)
+            if final_proof is not None:
+                require(prepared[1] == final_proof[number - version - 1]["all_rows"],
+                        "Operating rows changed before the next migration")
+            path = expected[number - 1][2]
+            replace(directory / path, (sql / path).read_bytes())
+            started = time.monotonic()
+            flyway(directory, "migrate", contract["max_seconds"])
+            elapsed = round(time.monotonic() - started, 2)
+            flyway(directory, "validate", 90)
+            require(self.history(query) == expected[:number], "Unexpected per-version Flyway history")
+            after = risk_contract.schema(metadata)
+            finding, affected = risk_contract.verify(query, before, after, contract, prepared)
+            review.append(finding | {"version": number, "contract_sha256": fingerprint(contract),
+                                     "ddl_seconds": elapsed, "max_seconds": contract["max_seconds"],
+                                     "locking": "writers fenced; MySQL metadata locks depend on DDL",
+                                     "recovery": "after DDL, maintenance and operator recovery only"})
+            proof.append({"scope": affected, "all_rows": prepared[1]})
+            for view in after["views"]:
+                metadata(f"SELECT 1 FROM {risk_contract.qname(view)} LIMIT 0")
+            self.invariant(query)
+            before = after
+        return review, proof, mode
+
+    @staticmethod
+    def reviewed_effects(review):
+        return [{key: value for key, value in entry.items() if key != "ddl_seconds"} for entry in review]
+
+    def isolated_migration(self, request, sql, expected, dump, meta, *, smoke):
         database, query, password, uuid = self.restore_mysql(dump, meta)
         require(self.history(query) == request["baseline"]["history"], "Restored Flyway history differs")
         self.invariant(query)
         version = len(request["baseline"]["history"])
-        before = self.snapshot(query, version)
-        before_schema = self.schema_columns(query, version, self.policy) if len(expected) > BASE_VERSION else {}
         network = f"container:{database}"
         # Flyway와 앱은 network=none인 복원 DB의 루프백만 공유한다.
         url = f"jdbc:mysql://127.0.0.1:3306/{self.db['schema']}?sslMode=DISABLED&allowPublicKeyRetrieval=true"
         account = {"user": "root", "password": password}
-        old_sql = self.work / "previous-sql"
-        old_sql.mkdir(mode=0o700)
+        old_sql = Path(tempfile.mkdtemp(prefix="previous-sql-", dir=self.work))
         for row in request["baseline"]["history"]:
             replace(old_sql / row[2], (sql / row[2]).read_bytes())
         self.flyway(network, old_sql, "validate", url=url, credentials=account)
-        self.flyway(network, sql, "migrate", url=url, credentials=account)
-        self.flyway(network, sql, "validate", url=url, credentials=account)
-        require(self.history(query) == expected and self.snapshot(query, len(expected), before["columns"]) == before,
-                "Isolated migration changed protected data or history")
-        self.migration_defaults(query, version, len(expected), before_schema)
-        self.invariant(query)
-        readiness = self.isolated_candidate(database, query, request["release"])
+        review, proof, mode = [], [], []
+        if len(expected) > BASE_VERSION:
+            review, proof, mode = self.risk_steps(
+                query, query, sql, expected, version,
+                lambda directory, phase, seconds: self.flyway(network, directory, phase, url=url,
+                                                               credentials=account, seconds=seconds))
+            live_mode = self.migration_sql_mode(lambda sql: self.mysql("inspect", sql))
+            require(mode == live_mode, "Operating and isolated MySQL session policies differ")
+        else:
+            before = self.snapshot(query, version)
+            self.flyway(network, sql, "migrate", url=url, credentials=account)
+            self.flyway(network, sql, "validate", url=url, credentials=account)
+            require(self.history(query) == expected and self.snapshot(query, len(expected), before["columns"]) == before,
+                    "Isolated migration changed protected data or history")
+            self.migration_defaults(query, version, len(expected))
+            self.invariant(query)
+        readiness = self.isolated_candidate(database, query, request["release"]) if smoke else None
+        return uuid, readiness, review, proof, mode
+
+    def rehearse(self, request, sql, expected):
+        self.baseline(request)
+        dump, meta, backup = self.backup("rehearsal")
+        uuid, readiness, review, proof, mode = self.isolated_migration(request, sql, expected, dump, meta, smoke=True)
+        scope = [item["scope"] for item in proof]
         receipt = {"backup": backup, "restore": fingerprint([uuid, meta["sha256"]]),
                    "rehearsal": fingerprint([expected, request["release"]]),
-                   "reconciliation": fingerprint(before), "readiness": readiness}
-        self.write_bundle(self.storage / f"{backup}-rehearsal.json", {"evidence": receipt, "backup": meta["name"],
-                                                                      "baseline": request["baseline"],
-                                                                      "release": request["release"]})
-        return receipt
+                   "reconciliation": fingerprint([review, scope, mode]), "readiness": readiness}
+        record = {"evidence": receipt, "backup": meta["name"], "baseline": request["baseline"],
+                  "release": request["release"], "review": review, "scope": scope, "mode": mode}
+        self.write_bundle(self.storage / f"{backup}-rehearsal.json", record)
+        return receipt | {"review": review} if review else receipt
 
     def migration_journal(self, request, phase):
         state = read_json(self.verify(self.root / "state.json"))
@@ -802,7 +842,7 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
                      (runtime["user"], runtime["host"])] == ["N"], "Unrecorded writer fence")
         return {"restored": True}
 
-    def final_backup(self, request):
+    def final_backup(self, request, sql, expected):
         self.migration_journal(request, "final-backup")
         rehearsal = request["evidence"]
         exact(rehearsal, "backup restore rehearsal reconciliation readiness")
@@ -817,7 +857,17 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         self.invariant(query)
         version = len(request["baseline"]["history"])
         before = self.snapshot(query, version)
-        _, metadata, digest = self.backup("final", before)
+        dump, metadata, digest = self.backup("final", before)
+        if len(expected) > BASE_VERSION:
+            require(record["review"] == request.get("risk_review") and
+                    fingerprint([record["review"], record["scope"], record["mode"]]) == rehearsal["reconciliation"],
+                    "Risk review differs from approved rehearsal")
+            _, _, review, proof, mode = self.isolated_migration(request, sql, expected, dump, metadata, smoke=False)
+            require(self.reviewed_effects(review) == self.reviewed_effects(record["review"]) and
+                    [item["scope"] for item in proof] == record["scope"] and mode == record["mode"],
+                    "Migration risk or affected data changed after rehearsal")
+            self.write_bundle(self.evidence_file(request["plan"], "risk-final"),
+                              {"backup": digest, "proof": proof, "review": review, "mode": mode})
         self.drained(request)
         self.write_bundle(self.evidence_file(request["plan"], "final"),
                           {"name": metadata["name"], "digest": digest, "reconciliation": fingerprint(before)})
@@ -837,16 +887,28 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         query = lambda q, **options: self.mysql("inspect", q, **options)
         version = len(request["baseline"]["history"])
         require(self.snapshot(query, version, before["columns"]) == before, "Protected data changed after final backup")
-        before_schema = self.schema_columns(query, version, self.policy) if len(expected) > BASE_VERSION else {}
         self.drained(request)
         # 실제 DDL 직전에 승인된 SQL tree와 기존 이력을 다시 확인한다.
         self.migration_inputs(request)
-        self.flyway(self.config["network"], sql, "migrate")
-        self.flyway(self.config["network"], sql, "validate")
-        require(self.db_identity("inspect") == metadata["database"] and self.history(query) == expected and
-                self.snapshot(query, len(expected), before["columns"]) == before, "Operating migration changed data or history")
-        self.migration_defaults(query, version, len(expected), before_schema)
-        self.invariant(query)
+        if len(expected) > BASE_VERSION:
+            approved = read_json(self.verify(self.evidence_file(request["plan"], "risk-final")))
+            require(approved["backup"] == final["digest"] and self.migration_sql_mode(query) == approved["mode"],
+                    "Missing final risk evidence or changed MySQL session policy")
+            review, proof, _ = self.risk_steps(
+                query, lambda sql: self.mysql("backup", sql), sql, expected, version,
+                lambda directory, phase, seconds: self.flyway(self.config["network"], directory, phase, seconds=seconds),
+                final_proof=approved["proof"])
+            require(self.reviewed_effects(review) == self.reviewed_effects(approved["review"]) and
+                    proof == approved["proof"], "Operating migration differs from final isolated verification")
+        else:
+            self.flyway(self.config["network"], sql, "migrate")
+            self.flyway(self.config["network"], sql, "validate")
+            require(self.snapshot(query, len(expected), before["columns"]) == before,
+                    "Operating migration changed protected data")
+            self.migration_defaults(query, version, len(expected))
+            self.invariant(query)
+        require(self.db_identity("inspect") == metadata["database"] and self.history(query) == expected,
+                "Operating migration changed identity or history")
         self.write_bundle(self.evidence_file(request["plan"], "applied"),
                           {"target": request["release"], "final": request["final"], "history": expected})
         return {"validated": True, "reconciled": True}
@@ -983,7 +1045,8 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
                         return self.restore_writers(request)
                     keys = "sql baseline release pending" if phase == "rehearse" else (
                         "sql baseline release pending plan active evidence" +
-                        (" final" if phase in ("migrate", "preflight-candidate", "check-candidate", "check-normal-candidate") else ""))
+                        (" final" if phase in ("migrate", "preflight-candidate", "check-candidate", "check-normal-candidate") else "") +
+                        (" risk_review" if "risk_review" in request else ""))
                     exact(request, keys)
                     sql, expected = self.migration_inputs(request)
                     if phase == "rehearse":
@@ -991,7 +1054,7 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
                     if phase == "quiesce":
                         return self.quiesce(request)
                     if phase == "final-backup":
-                        return self.final_backup(request)
+                        return self.final_backup(request, sql, expected)
                     if phase == "migrate":
                         return self.migrate(request, sql, expected)
                     return self.candidate(request, expected, running=phase != "preflight-candidate",

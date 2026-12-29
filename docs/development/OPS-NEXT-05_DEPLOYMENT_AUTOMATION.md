@@ -14,15 +14,25 @@
 
 호스트 설치본인 `release.py`, `migration.py`, `migration_driver.py`가 신뢰의 기준이다. Jenkins의 sudoers, forced SSH 명령, 제한된 GitHub 자격증명과 DB 역할을 재사용한다. 릴리스별로 가져오는 것은 고정 경로 `deploy/blue-green/reconciliation-releases.json`의 일반 Git blob과 기존 Flyway SQL이다. 가변 경로, Python, Compose 파일, hook을 릴리스 데이터로 받아 root에서 실행하는 기능은 없다.
 
-V25–V32 대사는 기존 설치 매니페스트와 규칙을 사용한다. V33 이후에는 버전마다 다음 계약을 적용한다.
+V25–V32의 기존 대사 경로는 보존한다. V33부터 `reconciliation-releases.json`은 각 버전의 `sql_sha256`과 `contract`를 가진다. 최초 운영 V32에는 과거 리스크 규칙을 다시 작성할 필요가 없다. 기존 파일의 128 KiB·연속 128개 제한과 적용된 규칙 불변 조건을 유지한다.
 
-- 규칙 키는 33부터 대상 버전까지 연속이며, 기존에 적용된 규칙은 보관된 활성 규칙 및 활성 SHA와 일치해야 한다. 문서 크기는 128 KiB, 항목은 128개까지다.
-- 각 규칙은 `sql_sha256`과 `tables`만 가진다. 용도에 맞게 새 빈 테이블, 기존 테이블의 새 열에 대한 초기값, 인덱스만 추가할 때 빈 `tables`를 선언한다. `tables`의 각 엔트리는 `schema`와 `initial`을 가진다.
-- `schema`는 열 이름을 키로, `[DATA_TYPE, COLUMN_TYPE]`을 값으로 하는 사전을 Python `json.dumps(..., sort_keys=True, separators=(",", ":"), ensure_ascii=True)`로 인코딩한 SHA-256이다. 운영 대상이 아닌 격리 리허설의 `information_schema.columns`에서 읽는다.
-- `initial`은 새 테이블에 대해 `"empty"`, 기존 테이블의 새 열에 대해 `{"column": null}` 또는 SQL `HEX(CAST(column AS BINARY))`의 대문자 결과를 갖는 사전이다. 예를 들어 문자열 `fixture`의 초기값은 `"66697874757265"`다. 기존 열 정의, 행 값 보존 및 새 구조 범위를 재검증한다.
-- 자동화의 검토 범위는 V32 이상에서의 추가형 변경이다. 데이터 백필, 기존 열 타입 변경, 데이터가 들어 있는 신규 테이블 등 선언 범위 밖의 변경은 실패로 처리하고 별도 검토한다. 두 보류 버전이 같은 새 테이블을 생성하고 다시 변경하는 경우 버전을 나눠 각각 검증한다.
+### 버전별 승인 계약
 
-규칙의 스키마 값은 예상안을 기술할 뿐이다. 실제 메타데이터와 행 대사 결과를 격리 리허설과 운영 적용에서 비교하고, 정책이나 SQL이 바뀌면 승인을 다시 받아야 한다. 실행기 자체 변경이 필요한 보안 수정과 선언 계약 확장은 최초 설치와 동일한 신뢰 절차로 별도 설치한다.
+- `before`와 `after`는 동일한 대상 스키마에서 취득한 정규화 메타데이터의 SHA-256이다. 격리 DB에서 변경 전과 예상 변경 후 각각 `migration_contract.schema(query)`를 실행하고 `migration_contract.digest(result)`로 생성한다. `query(sql)`는 기존 backup 역할과 같은 범위에서 `mysql --batch --skip-column-names --default-character-set=utf8mb4` 출력 바이트를 반환한다. 운영 DB에서 해시를 생성할 필요는 없다.
+- 메타데이터에는 열 위치·타입·길이·NULL·DEFAULT·AUTO_INCREMENT 속성·생성식·문자셋·collation, 인덱스의 열 순서·식·접두 길이·가시성, PK·UNIQUE·CHECK·FK와 참조 동작을 포함한다. 순서가 의미 없는 목록은 정렬하고 타임스탬프 기본값과 세션 시간대를 정규화한다. 고정 MySQL 버전의 표현을 사용하며 버전 간 DDL 문자열의 동등성은 추측하지 않는다. 런타임 통계 및 변화하는 AUTO_INCREMENT 카운터는 제외하고 카운터를 직접 재설정하는 SQL을 차단한다.
+- `risk`는 `LOW`, `MEDIUM`, `HIGH` 중 개발 PR에서 예상한 값이다. 실제 분류가 다르면 리허설을 실패 처리한다. `max_rows`는 변경된 기존 테이블 행 합계의 상한, `max_seconds`는 해당 버전 Flyway 적용 제한 시간이다. 전환 한 번에 최대 8개 버전, 선언된 적용 시간 합계 900초까지 허용한다. 제한 시간은 유지보수 종료 보장 시간이 아니다.
+- `tables`에는 선언이 필요한 효과만 적는다. 새 테이블은 `{"empty":true}`, 삭제는 정확한 기존 행 수를 가진 `{"drop":n}`이다. 새 열은 `initial`에 예상 초기값을, 이름 변경은 `rename` 또는 `rename_columns`에 매핑을 적는다. 열 삭제는 `drop_columns`와 `drop_rows`로 범위와 행 수를 함께 고정한다. `backfill`은 같은 테이블의 `where` 열이 `equals`인 행에서 `column`을 `value`로 바꾸는 연산 하나와 실제 변경 행 수인 `rows`를 선언한다. 모든 값은 SQL NULL 또는 MySQL `HEX(CAST(value AS BINARY))`의 대문자 문자열이다.
+- 예를 들어 `{"ITEM":{"backfill":{"where":"status","equals":null,"column":"status","value":"5245414459","rows":40}}}`은 상태가 NULL인 정확히 40행의 값을 `READY`로 만드는 계약이다. 원본에서 예상 행 집합을 계산하고 적용 후 모든 테이블의 행 집합과 비교한다. 지정되지 않은 데이터는 전부 보존해야 한다. 삭제가 선언된 열만 비교 투영에서 빠진다.
+
+| 위험도 | 자동 검증 범위 |
+| --- | --- |
+| LOW | 빈 테이블·초기값이 선언된 열·일반 인덱스 추가 |
+| MEDIUM | 단일 조건의 상수 백필, NULL·DEFAULT, UNIQUE·CHECK·FK 및 인덱스 변경. 10만 행 이상의 기존 테이블을 바꾸는 일반 인덱스 추가도 최소 MEDIUM |
+| HIGH | 값이 그대로 보존되는 정수 타입 변환, 동일 문자셋의 문자열·바이너리 길이 변경, 명시적 테이블·열 이름 변경과 삭제 |
+
+데이터 변환 스크립트의 의미를 SQL 문자열만으로 판정하지 않는다. SQL 허용 목록은 사용자 정의 프로시저·트리거·검증 우회 세션 설정 등을 걸러내고, 실제 영향은 격리 MySQL의 정규화 스키마와 행 대사로 확인한다. 엄격 모드 등을 운영과 복원에서 일치시킨다. 뷰 변경, 파티션, 다른 스키마 참조, 표현식·조인 백필, 기존 문자셋 전환, 기존 생성식·AUTO_INCREMENT 속성 변경, 값 손실을 허용하는 타입 변환, 개별 행 삭제는 자동화 범위 밖이다.
+
+리허설은 보류 중인 각 버전을 순서대로 실제 Flyway에 적용한다. Jenkins 계획에 버전별 위험, 작업 유형, 영향 행 수, 리허설 시간, 제한 시간 및 복구 제약을 담고 기존 계획 ID와 HMAC 승인에 결합한다. 영향 데이터의 해시는 비공개 증적으로 유지한다. 최종 쓰기 차단 직후 생성한 백업을 다른 격리 DB에 복원하고 모든 버전을 다시 검증한다. 승인 이후 위험, 대상 행 수 또는 MEDIUM/HIGH 영향 테이블의 데이터가 달라졌으면 운영 DDL에 도달하기 전 자동 복구한다. 실제 적용에서도 버전마다 최종 복원에서 검증한 행과 스키마를 재확인한다.
 
 ## 환경 파일과 실패 복구
 
@@ -43,10 +53,10 @@ V25–V32 대사는 기존 설치 매니페스트와 규칙을 사용한다. V33
 기존 A1-2와 Jenkins를 사용한다. 별도 승인된 작업 창에 Jenkins Job을 일시 정지하고 활성 전환 journal이 없는지 확인한 후 다음 순서로 한 번 설치한다.
 
 1. main 병합 SHA, 해당 SHA의 성공한 push Actions와 발행을 확인한다. 보호된 운영 bare Git에서 기존 자격증명으로 main을 가져와 그 SHA와 일치시킨다.
-2. [기존 설치 런북](../operations/OPS-NEXT-01_SCHEMA_CUTOVER.md)의 보호된 스테이징·체크섬·원자적 교체 절차로, 동일 SHA의 `release.py`(0755), `migration.py`와 `migration_driver.py`(0644)를 `/opt/sakezuki-release/`에 root 소유로 갱신한다. 기존 `driver`, `receive.sh`, sudoers, TLS 자료, DB 역할과 V25–V32 매니페스트를 그대로 사용한다. 런북에 기록한 SHA 및 설치 파일의 해시를 대조하고 `python3 -B -E -s /opt/sakezuki-release/release.py --help`로 진입점을 점검한다.
+2. [기존 설치 런북](../operations/OPS-NEXT-01_SCHEMA_CUTOVER.md)의 보호된 스테이징·체크섬·원자적 교체 절차로, 동일 SHA의 `release.py`(0755), `migration.py`, `migration_driver.py`, `migration_contract.py`(0644)를 `/opt/sakezuki-release/`에 root 소유로 갱신한다. 기존 `driver`, `receive.sh`, sudoers, TLS 자료, DB 역할과 V25–V32 매니페스트를 그대로 사용한다. 런북에 기록한 SHA 및 설치 파일의 해시를 대조하고 `python3 -B -E -s /opt/sakezuki-release/release.py --help`로 진입점을 점검한다.
 3. 기존 `/var/lib/sakezuki-release/config.json`에 `"managed_schema_cutover": true`만 추가하고 기존 `approved_schema_cutover` 및 Jenkins 승인 조건을 유지한다. 관리자는 `backend.env` 경로·권한·기존 바인딩만 확인한다. 운영 배포 없이 `sudo /opt/sakezuki-release/release.py status`로 현재 활성 슬롯과 HTTPS를 확인한다.
 4. Jenkins를 재개한다. 이후 일반 변경은 PR 병합, 스키마 변경은 리허설 결과에 대한 Jenkins 승인까지로 운영자 작업을 줄인다.
 
 ## 검증과 제한
 
-단위 하네스는 동일 트리, 승인 거절·만료, 계획 변조, pre-DDL 복구, post-DDL 차단 및 SSH 응답 유실을 재현한다. 기존 격리 MySQL 하네스에 테스트용 Git에서만 생성한 V33 빈 테이블과 V34 열 추가를 연결했다. 실제 Flyway·백업·복원·기동 및 제한/정상 환경을 같은 실행기로 검증하는 범위다. 실제 실행 결과와 미검증 항목은 최종 PR에 기록한다. 운영 설치, 운영 Jenkins 승인 및 실제 운영 데이터·자격증명은 검증 대상에서 제외한다.
+단위 하네스는 동일 트리, 승인 거절·만료, 계획 변조, pre-DDL 복구, post-DDL 차단 및 SSH 응답 유실을 재현한다. 기존 격리 MySQL 하네스에서 테스트용 Git으로만 생성한 V33–V36을 사용한다. 빈 테이블·열·인덱스 추가, 연속 버전의 백필·제약조건·타입 변환·이름 변경·테이블 삭제와 영향 데이터 변경 차단을 확인한다. 실제 Flyway·백업·복원·기동 및 제한/정상 환경을 같은 실행기로 검증한다. 실제 실행 결과와 미검증 항목은 최종 PR에 기록한다. 운영 설치, 운영 Jenkins 승인 및 실제 운영 데이터·자격증명은 검증 대상에서 제외한다.

@@ -157,11 +157,14 @@ class SchemaMigrationTests(unittest.TestCase):
                 cutover_env(raw)
 
     def test_version_policy_rejects_code_duplicate_versions_and_missing_rules(self):
-        rule = {"sql_sha256": "a" * 64, "tables": {"TABLE_1": {"schema": "b" * 64, "initial": {"keep": "31"}}}}
+        contract = {"before": "b" * 64, "after": "c" * 64, "risk": "LOW", "max_rows": 100,
+                    "max_seconds": 12, "tables": {"TABLE_1": {"initial": {"keep": "31"}}}}
+        rule = {"sql_sha256": "a" * 64, "contract": contract}
         self.assertEqual({"33": rule}, release_policy(encoded({"33": rule})))
         for raw in (encoded({"34": rule}), encoded({"33": rule | {"python": "code"}}),
-                    encoded({"33": {"sql_sha256": "a" * 64, "tables": {"TABLE_1": {
-                        "schema": "b" * 64, "initial": {"keep": "SELECT 1"}}}}}),
+                    encoded({"33": rule, "34": rule}),
+                    encoded({"33": rule | {"contract": contract | {"tables": {"TABLE_1": {
+                        "initial": {"keep": "SELECT 1"}}}}}}),
                     b'{"33":{},"33":{}}'):
             with self.assertRaises((DeployError, ValueError)):
                 release_policy(raw)
