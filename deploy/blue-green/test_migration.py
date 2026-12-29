@@ -174,6 +174,22 @@ class SchemaMigrationTests(unittest.TestCase):
         return {"plan": plan["id"], "approver": approver, "release": self.release,
                 "signature": hmac.digest(self.host.key, encoded([plan["id"], approver]), "sha256").hex()}
 
+    def test_risk_review_cannot_be_changed_under_existing_approval(self):
+        review = [{"version": 2, "risk": "HIGH", "effects": [{"table": "fixture", "operation": "drop-table"}]}]
+        step = self.host.step
+        self.host.step = lambda name, scope, **kwargs: (
+            step(name, scope, **kwargs) | {"review": review} if name == "rehearse" else step(name, scope, **kwargs))
+        plan = self.host.prepare(self.release)
+        self.assertEqual(review, plan["risk_review"])
+        approval = self.approve(plan)
+        altered = {key: value for key, value in plan.items() if key != "id"}
+        altered["risk_review"] = [{"version": 2, "risk": "LOW"}]
+        altered["id"] = fingerprint(altered)
+        self.host.plan_file.write_bytes(encoded(altered))
+        with self.assertRaisesRegex(DeployError, "signature"):
+            self.host.execute(approval | {"plan": altered["id"]})
+        self.assertNotIn("quiesce", self.steps)
+
     def test_approved_switch_and_next_same_tree_release(self):
         record = self.host.execute(self.approve(self.host.prepare(self.release)))
         self.assertEqual("completed", record["phase"])

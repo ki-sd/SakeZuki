@@ -260,32 +260,32 @@ def verify(query, source, target, rule, prepared):
             "Unexpected table creation, rename or deletion")
     rank, touched, effects, projections = 0, set(), [], {}
 
-    def effect(table, level, operation, source_name=None):
+    def effect(table, level, operation, source_name=None, **detail):
         nonlocal rank
         rank = max(rank, RANK[level])
         if source_name is not None:
             touched.add(source_name)
-        effects.append({"table": table, "operation": operation})
+        effects.append({"table": table, "operation": operation, **detail})
 
     for table in sorted(created):
         require(int(query(f"SELECT COUNT(*) FROM {qname(table)}")) == 0, "New table is not empty")
         effect(table, "LOW", "empty-table")
     for table, item in rule["tables"].items():
         if "drop" in item:
-            effect(table, "HIGH", "drop-table", table)
+            effect(table, "HIGH", "drop-table", table, rows=counts[table])
     for target_name, (old_name, names) in sorted(mappings.items()):
         old = source["tables"][old_name]
         new = target["tables"][target_name]
         item = rule["tables"].get(old_name, {})
         require(old["options"] == new["options"], "Table option changes require a separate review")
         if old_name != target_name:
-            effect(old_name, "HIGH", "rename-table", old_name)
+            effect(old_name, "HIGH", "rename-table", old_name, target=target_name)
         if item.get("drop_columns"):
-            effect(old_name, "HIGH", "drop-columns", old_name)
+            effect(old_name, "HIGH", "drop-columns", old_name, columns=sorted(item["drop_columns"]), rows=counts[old_name])
         if item.get("rename_columns"):
-            effect(old_name, "HIGH", "rename-columns", old_name)
+            effect(old_name, "HIGH", "rename-columns", old_name, columns=item["rename_columns"])
         if item.get("backfill"):
-            effect(old_name, "MEDIUM", "backfill", old_name)
+            effect(old_name, "MEDIUM", "backfill", old_name, column=item["backfill"]["column"], rows=counts[old_name])
         initial = item.get("initial", {})
         require(new["columns"].keys() == set(names.values()) | initial.keys() and
                 not set(names.values()) & initial.keys(), "Unexpected column creation, rename or deletion")
@@ -303,7 +303,8 @@ def verify(query, source, target, rule, prepared):
             if a[1:3] != b[1:3]:
                 require(a[1] in INTEGER and b[1] in INTEGER or a[1] == b[1] and a[1] in TEXT,
                         "Unsupported type conversion")
-                effect(old_name, "HIGH", "value-preserving-type", old_name)
+                effect(old_name, "HIGH", "value-preserving-type", old_name, column=old_col,
+                       old_type=a[2], new_type=b[2])
             if a[3:5] != b[3:5]:
                 effect(old_name, "MEDIUM", "null-or-default", old_name)
         old_order = [names[col] for col in sorted(names, key=lambda col: old["columns"][col][0])]

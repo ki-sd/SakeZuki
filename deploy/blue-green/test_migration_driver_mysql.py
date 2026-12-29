@@ -138,6 +138,7 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
         with patch("migration.protected", side_effect=fixture_path):
             host.prepare_inputs(old, current, files, target_files)
         driver = FixtureDriver(settings, verify=fixture_path, managed=True)
+        driver.expected_schema = baseline_schema
         # 실제 릴리스처럼 후보 이미지에도 동일한 가상 Flyway 리소스를 넣는다.
         with tempfile.TemporaryDirectory(dir=root, prefix="fixture-image-") as context:
             candidate_jar = Path(context) / "app.jar"
@@ -235,6 +236,7 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
     assert query("SELECT id,label,memo FROM OPS_FIXTURE_LOG") == b"7\tready\tfixture\n"
     assert "OPS_FIXTURE_DROP" not in risk_contract.schema(query)["tables"]
     assert env.read_bytes() == normal
+    assert retention.expired(Path(settings["storage"]), settings["database"]["uuid"], int(time.time())) == []
     print("PASS: risk-checked V32–V36, constraint and truncation guards, consecutive changes, "
           "affected-data drift, writer recovery and operating environment",
           flush=True)
@@ -252,6 +254,22 @@ class FixtureDeployment(Deployment):
 
 class FixtureDriver(Driver):
     image_name = BACKEND
+
+    def risk_steps(self, query, metadata, sql, expected, version, flyway, **kwargs):
+        actual = risk_contract.schema(metadata)
+        if risk_contract.digest(actual) != self.policy[str(version + 1)]["contract"]["before"]:
+            baseline = self.expected_schema
+            for kind in ("tables", "views"):
+                for table in sorted(baseline[kind].keys() | actual[kind].keys()):
+                    before, after = baseline[kind].get(table), actual[kind].get(table)
+                    if before != after:
+                        if kind == "tables" and before is not None and after is not None:
+                            changes = {key: [before.get(key), after.get(key)] for key in before.keys() | after.keys()
+                                       if before.get(key) != after.get(key)}
+                        else:
+                            changes = [before, after]
+                        print(f"Synthetic MySQL metadata difference: {kind} {table} {changes}", flush=True)
+        return super().risk_steps(query, metadata, sql, expected, version, flyway, **kwargs)
 
     def docker(self, *args, **options):
         try:

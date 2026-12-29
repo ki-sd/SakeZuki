@@ -699,10 +699,14 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
         return [{key: value for key, value in entry.items() if key != "ddl_seconds"} for entry in review]
 
     def isolated_migration(self, request, sql, expected, dump, meta, *, smoke):
+        version = len(request["baseline"]["history"])
+        if len(expected) > BASE_VERSION:
+            operating = risk_contract.schema(lambda sql: self.mysql("backup", sql))
+            require(fingerprint(operating) == self.policy[str(version + 1)]["contract"]["before"],
+                    "Unexpected operating schema before backup rehearsal")
         database, query, password, uuid = self.restore_mysql(dump, meta)
         require(self.history(query) == request["baseline"]["history"], "Restored Flyway history differs")
         self.invariant(query)
-        version = len(request["baseline"]["history"])
         network = f"container:{database}"
         # Flyway와 앱은 network=none인 복원 DB의 루프백만 공유한다.
         url = f"jdbc:mysql://127.0.0.1:3306/{self.db['schema']}?sslMode=DISABLED&allowPublicKeyRetrieval=true"
@@ -866,8 +870,10 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
             require(self.reviewed_effects(review) == self.reviewed_effects(record["review"]) and
                     [item["scope"] for item in proof] == record["scope"] and mode == record["mode"],
                     "Migration risk or affected data changed after rehearsal")
-            self.write_bundle(self.evidence_file(request["plan"], "risk-final"),
-                              {"backup": digest, "proof": proof, "review": review, "mode": mode})
+            # 최종 리허설 증적도 백업 해시와 만료 주기에 함께 묶는다.
+            before["risk_proof"] = {"proof": proof, "review": review, "mode": mode}
+            metadata["snapshot"] = before
+            digest = self.write_bundle(self.storage / f"{metadata['name']}.json", metadata)
         self.drained(request)
         self.write_bundle(self.evidence_file(request["plan"], "final"),
                           {"name": metadata["name"], "digest": digest, "reconciliation": fingerprint(before)})
@@ -883,7 +889,8 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         dump = self.verify(self.storage / f"{metadata['name']}.sql")
         require(dump.stat().st_size == metadata["bytes"] and sha_file(dump) == metadata["sha256"],
                 "Final backup bytes differ")
-        before = metadata["snapshot"]
+        before = metadata["snapshot"].copy()
+        approved = before.pop("risk_proof", None)
         query = lambda q, **options: self.mysql("inspect", q, **options)
         version = len(request["baseline"]["history"])
         require(self.snapshot(query, version, before["columns"]) == before, "Protected data changed after final backup")
@@ -891,8 +898,7 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         # 실제 DDL 직전에 승인된 SQL tree와 기존 이력을 다시 확인한다.
         self.migration_inputs(request)
         if len(expected) > BASE_VERSION:
-            approved = read_json(self.verify(self.evidence_file(request["plan"], "risk-final")))
-            require(approved["backup"] == final["digest"] and self.migration_sql_mode(query) == approved["mode"],
+            require(approved and self.migration_sql_mode(query) == approved["mode"],
                     "Missing final risk evidence or changed MySQL session policy")
             review, proof, _ = self.risk_steps(
                 query, lambda sql: self.mysql("backup", sql), sql, expected, version,
