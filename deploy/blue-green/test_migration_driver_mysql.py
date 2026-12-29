@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -48,7 +49,7 @@ def fixture_path(path, *, directory=False, secret=False):
     return path
 
 
-def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, query):
+def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, query, jar):
     state = Path(settings["deployment"])
     directory = state / "migration"
     normal = env.read_bytes().replace(b"AUTH_SIGNUP_MODE=CLOSED", b"AUTH_SIGNUP_MODE=LEGACY")
@@ -101,6 +102,19 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
         with patch("migration.protected", side_effect=fixture_path):
             host.prepare_inputs(old, current, files, target_files)
         driver = FixtureDriver(settings, verify=fixture_path, managed=True)
+        # 실제 릴리스처럼 후보 이미지에도 동일한 가상 Flyway 리소스를 넣는다.
+        with tempfile.TemporaryDirectory(dir=root, prefix="fixture-image-") as context:
+            candidate_jar = Path(context) / "app.jar"
+            shutil.copyfile(jar, candidate_jar)
+            with zipfile.ZipFile(candidate_jar, "a") as archive:
+                for number in range(33, version + 1):
+                    name, _, _, content = target_files[number]
+                    archive.writestr(f"BOOT-INF/classes/db/migration/{name}", content)
+            candidate_jar.chmod(0o644)
+            driver.image_name = f"sakezuki-ops-qa-backend:v{version}-{secrets.token_hex(4)}"
+            docker("build", "--pull=false", "-t", driver.image_name, "-f", "-", context,
+                   data=f"FROM {BACKEND}\nCOPY app.jar /app/app.jar\n".encode(), timeout=120)
+            cleanup.callback(docker, "image", "rm", driver.image_name)
         baseline = driver.execute("inspect", {})
         assert len(baseline["history"]) == version - 1
         assert driver.normal_env.read_bytes() == env.read_bytes() == normal
@@ -166,14 +180,18 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
 
 
 class FixtureDeployment(Deployment):
+    image_name = BACKEND
+
     def image(self, release, kind):
-        return BACKEND
+        return self.image_name
 
     def trust_store(self, verify=None):
         return super().trust_store(verify or fixture_path)
 
 
 class FixtureDriver(Driver):
+    image_name = BACKEND
+
     def docker(self, *args, **options):
         try:
             return super().docker(*args, **options)
@@ -192,12 +210,14 @@ class FixtureDriver(Driver):
             raise
 
     def deployment(self):
-        return FixtureDeployment(self.root)
+        deployment = FixtureDeployment(self.root)
+        deployment.image_name = self.image_name
+        return deployment
 
     def candidate_image(self, release):
-        image, = json.loads(docker("image", "inspect", BACKEND))
+        image, = json.loads(docker("image", "inspect", self.image_name))
         assert image["Config"]["Labels"]["org.opencontainers.image.revision"] == release["sha"]
-        return BACKEND
+        return self.image_name
 
 
 def check_authenticated_history(driver, candidate):
@@ -335,7 +355,6 @@ def test(root):
     with zipfile.ZipFile(jar) as archive:
         path, = [name for name in archive.namelist() if name.startswith("BOOT-INF/lib/mysql-connector-j-")]
         replace(connector, archive.read(path))
-    jar.unlink()
     for image in (MYSQL, FLYWAY, HTTP, BACKEND):
         docker("image", "inspect", image)
     network = f"sakezuki-driver-{secrets.token_hex(6)}"
@@ -569,7 +588,7 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
                 driver.remove_container(container)
         print("PASS: V32 scheduled backup and offline MySQL restore", flush=True)
         print("PASS: writer and backup gates, migration, login, session refresh, unchanged credit and recommendation replay")
-        managed_cutovers(root, settings, release_config, env, sql, cleanup, revision, root_query)
+        managed_cutovers(root, settings, release_config, env, sql, cleanup, revision, root_query, jar)
 
 
 if __name__ == "__main__":

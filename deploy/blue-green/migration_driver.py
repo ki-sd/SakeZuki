@@ -883,6 +883,8 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         if self.managed and normal:
             require(raw == original.read_bytes(), "Normal environment differs from protected source")
         configured = literal_env(raw)
+        if normal:
+            self.signup_prefix(configured)
         values = configured
         if info:
             values = dict(item.split("=", 1) for item in info["Config"]["Env"])
@@ -921,6 +923,14 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
                 "Candidate runtime roles or feature flags differ")
         return config
 
+    @staticmethod
+    def signup_prefix(values):
+        mode = values.get("AUTH_SIGNUP_MODE", "CLOSED")
+        demo = values.get("DEMO_LOGIN_ENABLED", "false")
+        require(mode in ("CLOSED", "LEGACY", "GOOGLE_BETA") and demo in ("true", "false") and
+                (mode != "GOOGLE_BETA" or demo == "false"), "Unrecognized operating signup policy")
+        return f"auth-next-02:{mode}:{demo}:"
+
     def candidate(self, request, expected, *, running, normal=False):
         self.migration_journal(request, "restoring-environment" if normal else "staging")
         evidence = read_json(self.verify(self.evidence_file(request["plan"], "applied")))
@@ -948,14 +958,7 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
                 mounts[0]["Type"] == "bind" and not mounts[0]["RW"],
                 "Running candidate trust store mount differs")
         self.db_identity("runtime")
-        normal_signup = None
-        if normal:
-            original = literal_env(self.normal_env.read_bytes())
-            mode = original.get("AUTH_SIGNUP_MODE", "CLOSED")
-            demo = original.get("DEMO_LOGIN_ENABLED", "false")
-            require(mode in ("CLOSED", "LEGACY", "GOOGLE_BETA") and demo in ("true", "false"),
-                    "Unrecognized operating signup policy")
-            normal_signup = f"auth-next-02:{mode}:{demo}:"
+        normal_signup = self.signup_prefix(literal_env(self.normal_env.read_bytes())) if normal else None
         self.smoke(candidate, normal_signup)
         self.invariant(lambda q: self.mysql("inspect", q))
         return {"compatible": True, "policy": "normal" if normal else "approved"}

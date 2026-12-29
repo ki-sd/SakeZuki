@@ -1,5 +1,6 @@
 """Admission and durable state for explicitly approved schema releases."""
 import base64
+import contextlib
 import hashlib
 import hmac
 import io
@@ -78,7 +79,9 @@ def release_policy(raw):
 
 
 def literal_env(raw):
-    require(len(raw) <= 131072 and not any(c in raw for c in (b"\x00", b"\r")),
+    require(len(raw) <= 131072, "Expected a bounded literal Compose environment")
+    raw = raw.replace(b"\r\n", b"\n")
+    require(not any(c in raw for c in (b"\x00", b"\r")),
             "Expected a bounded literal Compose environment")
     result = {}
     try:
@@ -440,7 +443,6 @@ class HostMigration:
                 deployment.state["last_schema_change"] = completed
                 deployment.state.pop("schema_change")
                 deployment.save()
-                self.plan_file.unlink(missing_ok=True)
         except BaseException as failure:
             if self.managed and journal["phase"] in RECOVERABLE:
                 try:
@@ -456,6 +458,9 @@ class HostMigration:
             if not self.managed:
                 raise
             raise DeployError(f"Migration failed at {journal['phase']}; maintenance retained") from None
+        # 완료 상태는 영속화됐으므로 계획 파일 정리 실패로 유지보수 모드를 다시 켜지 않는다.
+        with contextlib.suppress(OSError):
+            self.plan_file.unlink(missing_ok=True)
         return completed
 
     def recover_before_ddl(self):
@@ -481,4 +486,5 @@ class HostMigration:
                 deployment.state["schema_change"] = journal
                 deployment.maintenance(True)
                 raise
-        self.plan_file.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            self.plan_file.unlink(missing_ok=True)
