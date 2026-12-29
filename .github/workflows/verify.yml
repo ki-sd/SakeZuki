@@ -69,6 +69,7 @@ jobs:
           python3 -B deploy/blue-green/test_release.py
           python3 -B deploy/blue-green/test_hybrid_release.py
           python3 -B deploy/blue-green/test_migration.py
+          python3 -B deploy/blue-green/test_migration_contract.py
       - name: 분리 MySQL·전체 백엔드·Chromium 검증
         run: python3 scripts/test_auth_integration.py --e2e
       - name: 격리 UGC 운영 전환과 복구 스모크
@@ -102,7 +103,7 @@ jobs:
   migration-driver:
     name: 운영 DB 실행기 격리 검증
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

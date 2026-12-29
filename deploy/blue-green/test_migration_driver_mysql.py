@@ -6,15 +6,18 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import stat
 import subprocess
 import tempfile
 import time
 import zipfile
+from unittest.mock import patch
 
-from migration import MIGRATIONS, encoded, pending_migrations, sql_files
+from migration import HostMigration, MIGRATIONS, POLICY_PATH, encoded, fingerprint, pending_migrations, sql_files
 from migration_driver import Driver, DeployError, run
 from release import Deployment, replace
+import migration_contract as risk_contract
 import retention
 from test_v18_cutover import ROOT, SCHEMA, SEED, V25_SEED
 
@@ -47,15 +50,241 @@ def fixture_path(path, *, directory=False, secret=False):
     return path
 
 
+def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, query, jar):
+    state = Path(settings["deployment"])
+    directory = state / "migration"
+    normal = env.read_bytes().replace(b"AUTH_SIGNUP_MODE=CLOSED", b"AUTH_SIGNUP_MODE=LEGACY")
+    normal += b"MEMBER_ADMIN_ENABLED=true\nMEMBERCLEANUP_KEYS_BETA1=synthetic-retained==\n"
+    normal += (b"IDENTITY_TERMS_VERSION=fixture-terms\nIDENTITY_PRIVACY_VERSION=fixture-privacy\n"
+               b"IDENTITY_TERMS_URL=/terms\nIDENTITY_PRIVACY_URL=/privacy\n")
+    replace(env, normal)
+    replace(state / "config.json", encoded(config | {"managed_schema_cutover": True}))
+    repo = root / "release-fixture"
+    repo.mkdir()
+
+    def git(*args, binary=False):
+        return subprocess.check_output(["git", *args], cwd=repo, text=not binary)
+
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    (repo / MIGRATIONS).mkdir(parents=True)
+    (repo / POLICY_PATH).parent.mkdir(parents=True)
+    for entry in old_sql.iterdir():
+        (repo / MIGRATIONS / entry.name).write_bytes(entry.read_bytes())
+
+    def commit(policy):
+        (repo / POLICY_PATH).write_bytes(encoded(policy))
+        git("add", ".")
+        git("commit", "--quiet", "-m", "Synthetic fixture")
+        sha = git("rev-parse", "HEAD").strip()
+        tree = git("rev-parse", f"{sha}:{MIGRATIONS}").strip()
+        return {"sha": sha, "migration": tree}, sql_files(git, sha, tree)
+
+    old, files = commit({})
+    policy = {}
+    host = HostMigration.__new__(HostMigration)
+    host.deployment = FixtureDeployment(state)
+    host.directory = directory
+    host.git = git
+    previous = {"slot": "green"}
+    host.deployment.compose(previous, "stop")
+    query("CREATE DATABASE OPS_RISK_REFERENCE")
+    reference = lambda sql: query("USE OPS_RISK_REFERENCE; " + sql)
+    phases = {
+        33: ("CREATE TABLE OPS_FIXTURE_LOG(id INT PRIMARY KEY, label VARCHAR(16));"
+             "CREATE TABLE OPS_FIXTURE_DROP(id INT PRIMARY KEY);", "LOW",
+             {"OPS_FIXTURE_LOG": {"empty": True}, "OPS_FIXTURE_DROP": {"empty": True}}),
+        34: ("ALTER TABLE OPS_FIXTURE_LOG ADD note VARCHAR(16) DEFAULT 'fixture';"
+             "CREATE INDEX fixture_label ON OPS_FIXTURE_LOG(label);", "LOW",
+             {"OPS_FIXTURE_LOG": {"initial": {"note": "66697874757265"}}}),
+        35: ("UPDATE OPS_FIXTURE_LOG SET label='ready' WHERE id=7 AND label IS NULL;"
+             "ALTER TABLE OPS_FIXTURE_LOG ADD CONSTRAINT fixture_check CHECK (id>=1);", "MEDIUM",
+             {"OPS_FIXTURE_LOG": {"backfill": {"column": "label", "where": "id", "equals": "37",
+                                               "value": "7265616479", "rows": 1}}}),
+        36: ("ALTER TABLE OPS_FIXTURE_LOG MODIFY id BIGINT NOT NULL, RENAME COLUMN note TO memo;"
+             "DROP TABLE OPS_FIXTURE_DROP;", "HIGH",
+             {"OPS_FIXTURE_LOG": {"rename_columns": {"note": "memo"}}, "OPS_FIXTURE_DROP": {"drop": 1}}),
+    }
+    for versions in ((33,), (34, 35, 36)):
+        before_version, version = versions[0] - 1, versions[-1]
+        if version == 36:
+            for fixture_query in (query, reference):
+                fixture_query("INSERT INTO OPS_FIXTURE_LOG(id) VALUES(7);"
+                              "INSERT INTO OPS_FIXTURE_DROP(id) VALUES(91)")
+            expect_failure(lambda: reference("ALTER TABLE OPS_FIXTURE_LOG ADD CHECK(id>7)"), "Protected command failed")
+            reference("CREATE TABLE OPS_CONVERSION_GUARD(value VARCHAR(12));"
+                      "INSERT INTO OPS_CONVERSION_GUARD VALUES('sample')")
+            expect_failure(lambda: reference("ALTER TABLE OPS_CONVERSION_GUARD MODIFY value VARCHAR(1)"),
+                           "Protected command failed")
+            assert reference("SELECT value FROM OPS_CONVERSION_GUARD") == b"sample\n"
+            reference("DROP TABLE OPS_CONVERSION_GUARD")
+        baseline_schema = risk_contract.schema(query)
+        before_schema = risk_contract.digest(baseline_schema)
+        expected_versions = {}
+        for number in versions:
+            statement, risk, tables = phases[number]
+            reference(statement)
+            expected_schema = risk_contract.schema(reference)
+            schema_aside = {table: obj for table, obj in baseline_schema["tables"].items()
+                            if not table.startswith("OPS_FIXTURE_")}
+            expected_shape = baseline_schema | {"tables": schema_aside | expected_schema["tables"]}
+            after_schema = risk_contract.digest(expected_shape)
+            expected_versions[after_schema] = expected_shape
+            raw = (statement + "\n").encode()
+            (repo / MIGRATIONS / f"V{number}__synthetic.sql").write_bytes(raw)
+            policy[str(number)] = {"sql_sha256": hashlib.sha256(raw).hexdigest(),
+                                   "contract": {"before": before_schema, "after": after_schema, "risk": risk,
+                                                "max_rows": 10, "max_seconds": 60, "tables": tables}}
+            before_schema = after_schema
+        current, target_files = commit(policy)
+        with patch("migration.protected", side_effect=fixture_path):
+            host.prepare_inputs(old, current, files, target_files)
+        driver = FixtureDriver(settings, verify=fixture_path, managed=True)
+        driver.expected_schema = baseline_schema
+        driver.expected_versions = expected_versions
+        # 실제 릴리스처럼 후보 이미지에도 동일한 가상 Flyway 리소스를 넣는다.
+        with tempfile.TemporaryDirectory(dir=root, prefix="fixture-image-") as context:
+            candidate_jar = Path(context) / "app.jar"
+            shutil.copyfile(jar, candidate_jar)
+            with zipfile.ZipFile(candidate_jar, "a") as archive:
+                for number in range(33, version + 1):
+                    name, _, _, content = target_files[number]
+                    archive.writestr(f"BOOT-INF/classes/db/migration/{name}", content)
+            candidate_jar.chmod(0o644)
+            driver.image_name = f"sakezuki-ops-qa-backend:v{version}-{secrets.token_hex(4)}"
+            # 로컬 이미지의 진입점과 라벨을 그대로 쓰며 추가 Docker 빌드·레지스트리 조회를 피한다.
+            container = docker("create", "--pull", "never", BACKEND).decode().strip()
+            try:
+                subprocess.run(["docker", "cp", candidate_jar, f"{container}:/app/app.jar"], check=True, timeout=30)
+                subprocess.run(["docker", "commit", container, driver.image_name], check=True, timeout=120,
+                               stdout=subprocess.DEVNULL)
+            finally:
+                docker("rm", "-v", container)
+            cleanup.callback(docker, "image", "rm", driver.image_name)
+        baseline = driver.execute("inspect", {})
+        assert len(baseline["history"]) == before_version
+        assert driver.normal_env.read_bytes() == env.read_bytes() == normal
+        assert b"AUTH_SIGNUP_MODE=CLOSED\n" in driver.cutover_env.read_bytes()
+        assert b"MEMBER_ADMIN_ENABLED=false\n" in driver.cutover_env.read_bytes()
+        assert driver.cutover_env.stat().st_mode & 0o077 == 0
+        target = current | {"sha": revision, "slot": "blue" if version == 33 else "green", "generation": version,
+                            "backend": "sha256:" + "a" * 64, "frontend": "sha256:" + "b" * 64}
+        scratch = directory / f"sql-synthetic{version}"
+        scratch.mkdir(0o700)
+        host.write_sql(target_files, scratch)
+        request = {"sql": str(scratch), "baseline": baseline, "release": target,
+                   "pending": pending_migrations(files, target_files, baseline["history"])}
+        assert driver.execute("probe-candidate", {"baseline": baseline, "release": target}) == {"tls": "verified"}
+        evidence = driver.execute("rehearse", request)
+        plan = fingerprint(current)
+        review = evidence.pop("review")
+        assert [e["risk"] for e in review] == [phases[n][1] for n in versions]
+        scope = request | {"plan": plan, "active": previous, "evidence": evidence, "risk_review": review}
+
+        def journal(phase):
+            replace(state / "state.json", encoded({"schema_change": {"target": target, "plan": plan,
+                                                                      "phase": phase, "baseline": baseline}}))
+
+        replace(state / "proxy" / "maintenance.flag", b"schema migration\n")
+        journal("maintenance")
+        assert driver.execute("quiesce", scope) == {"writes": "blocked", "workers": "drained"}
+        assert driver.execute("restore-writers", {"plan": plan, "baseline": baseline}) == {"restored": True}
+        assert len(driver.execute("inspect", {})["history"]) == before_version
+        assert driver.execute("quiesce", scope) == {"writes": "blocked", "workers": "drained"}
+        journal("final-backup")
+        if version == 36:
+            query("UPDATE OPS_FIXTURE_DROP SET id=92 WHERE id=91")
+            expect_failure(lambda: driver.execute("final-backup", scope), "affected data changed")
+            assert len(driver.execute("inspect", {})["history"]) == before_version
+            assert driver.execute("restore-writers", {"plan": plan, "baseline": baseline}) == {"restored": True}
+            query("UPDATE OPS_FIXTURE_DROP SET id=91 WHERE id=92")
+            journal("maintenance")
+            assert driver.execute("quiesce", scope) == {"writes": "blocked", "workers": "drained"}
+            journal("final-backup")
+        full = scope | {"final": driver.execute("final-backup", scope)}
+        journal("ddl-possibly-applied")
+        expect_failure(lambda: driver.execute("restore-writers", {"plan": plan, "baseline": baseline}), "pre-DDL")
+        assert driver.execute("migrate", full) == {"validated": True, "reconciled": True}
+        journal("staging")
+        assert driver.execute("preflight-candidate", full) == {"policy": "approved"}
+        deployment = driver.deployment()
+        cleanup.callback(deployment.compose, target, "down")
+        for phase, env_file, expected_policy in (
+            ("check-candidate", driver.cutover_env, "approved"),
+            ("check-normal-candidate", driver.normal_env, "normal"),
+        ):
+            if expected_policy == "normal":
+                journal("restoring-environment")
+            deployment.compose(target, "up", "-d", "--no-deps", "--pull", "never", "slot-backend", backend_env=env_file)
+            for _ in range(40):
+                try:
+                    assert driver.execute(phase, full) == {"compatible": True, "policy": expected_policy}
+                    break
+                except DeployError as error:
+                    if "not ready" not in str(error) and "Protected command failed" not in str(error):
+                        raise
+                    time.sleep(2)
+            else:
+                raise AssertionError("Managed candidate did not become ready")
+            with tempfile.TemporaryDirectory(dir=root, prefix="fixture-smoke-") as scratch:
+                driver.work = Path(scratch)
+                backend = deployment.compose(target, "ps", "-q", "slot-backend", capture=True).strip()
+                body, status = driver.http(backend, "/api/health/ready").rsplit(b"\n", 1)
+                mode = "LEGACY" if expected_policy == "normal" else "CLOSED"
+                assert status == b"200" and json.loads(body)["signupPolicy"].startswith(f"auth-next-02:{mode}:false:")
+        deployment.compose(target, "stop")
+        replace(directory / "reconciliation-current.json", driver.policy_path.read_bytes())
+        (state / "proxy" / "maintenance.flag").unlink()
+        old, files, previous = current, target_files, target
+    assert query("SELECT id,label,memo FROM OPS_FIXTURE_LOG") == b"7\tready\tfixture\n"
+    assert "OPS_FIXTURE_DROP" not in risk_contract.schema(query)["tables"]
+    assert env.read_bytes() == normal
+    assert retention.expired(Path(settings["storage"]), settings["database"]["uuid"], int(time.time())) == []
+    print("PASS: risk-checked V32–V36, constraint and truncation guards, consecutive changes, "
+          "affected-data drift, writer recovery and operating environment",
+          flush=True)
+
+
 class FixtureDeployment(Deployment):
+    image_name = BACKEND
+
     def image(self, release, kind):
-        return BACKEND
+        return self.image_name
 
     def trust_store(self, verify=None):
         return super().trust_store(verify or fixture_path)
 
 
 class FixtureDriver(Driver):
+    image_name = BACKEND
+
+    def risk_steps(self, query, metadata, sql, expected, version, flyway, **kwargs):
+        def show_diff(baseline, actual):
+            for kind in ("tables", "views"):
+                for table in sorted(baseline[kind].keys() | actual[kind].keys()):
+                    before, after = baseline[kind].get(table), actual[kind].get(table)
+                    if before != after:
+                        if kind == "tables" and before is not None and after is not None:
+                            changes = {key: [before.get(key), after.get(key)] for key in before.keys() | after.keys()
+                                       if before.get(key) != after.get(key)}
+                        else:
+                            changes = [before, after]
+                        print(f"Synthetic MySQL metadata difference: {kind} {table} {changes}", flush=True)
+
+        actual = risk_contract.schema(metadata)
+        if risk_contract.digest(actual) != self.policy[str(version + 1)]["contract"]["before"]:
+            show_diff(self.expected_schema, actual)
+        verify = risk_contract.verify
+
+        def compare(query, source, target, rule, prepared):
+            if risk_contract.digest(target) != rule["after"]:
+                show_diff(self.expected_versions[rule["after"]], target)
+            return verify(query, source, target, rule, prepared)
+
+        with patch("migration_contract.verify", side_effect=compare):
+            return super().risk_steps(query, metadata, sql, expected, version, flyway, **kwargs)
+
     def docker(self, *args, **options):
         try:
             return super().docker(*args, **options)
@@ -74,12 +303,14 @@ class FixtureDriver(Driver):
             raise
 
     def deployment(self):
-        return FixtureDeployment(self.root)
+        deployment = FixtureDeployment(self.root)
+        deployment.image_name = self.image_name
+        return deployment
 
     def candidate_image(self, release):
-        image, = json.loads(docker("image", "inspect", BACKEND))
+        image, = json.loads(docker("image", "inspect", self.image_name))
         assert image["Config"]["Labels"]["org.opencontainers.image.revision"] == release["sha"]
-        return BACKEND
+        return self.image_name
 
 
 def check_authenticated_history(driver, candidate):
@@ -217,7 +448,6 @@ def test(root):
     with zipfile.ZipFile(jar) as archive:
         path, = [name for name in archive.namelist() if name.startswith("BOOT-INF/lib/mysql-connector-j-")]
         replace(connector, archive.read(path))
-    jar.unlink()
     for image in (MYSQL, FLYWAY, HTTP, BACKEND):
         docker("image", "inspect", image)
     network = f"sakezuki-driver-{secrets.token_hex(6)}"
@@ -451,6 +681,7 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
                 driver.remove_container(container)
         print("PASS: V32 scheduled backup and offline MySQL restore", flush=True)
         print("PASS: writer and backup gates, migration, login, session refresh, unchanged credit and recommendation replay")
+        managed_cutovers(root, settings, release_config, env, sql, cleanup, revision, root_query, jar)
 
 
 if __name__ == "__main__":

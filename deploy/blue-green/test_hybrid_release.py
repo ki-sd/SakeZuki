@@ -122,7 +122,7 @@ class DeliveryShell(unittest.TestCase):
         self.root = Path(temporary.name)
         self.deploy = self.root / "deploy/blue-green"
         self.deploy.mkdir(parents=True)
-        for script in ("deploy_verified.sh", "publish_images.sh"):
+        for script in ("deploy_verified.sh", "apply_verified_migration.sh", "publish_images.sh"):
             shutil.copyfile(ROOT / script, self.deploy / script)
         self.post_manifest = self.root / "sakezuki-release.json"
         self.post_manifest.write_text(json.dumps(publication()["release"]))
@@ -179,6 +179,33 @@ esac
         result = self.run_script("deploy_verified.sh")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(["sakezuki-status", "sakezuki-status", "sakezuki-deploy"], self.calls.read_text().splitlines())
+
+    def test_lost_migration_reply_confirms_outcome_without_resubmitting_approval(self):
+        from migration import fingerprint
+
+        target = publication()["release"] | {"slot": "green"}
+        plan = {"target": target}
+        plan["id"] = fingerprint(plan)
+        (self.root / "migration-plan.json").write_text(json.dumps(plan))
+        key = self.root / "fixture-key"
+        key.write_bytes(b"only-a-synthetic-approval-key-for-test")
+        result = {"plan": plan["id"], "target": target, "phase": "completed"}
+        state = self.root / "fixture-state.json"
+        (self.deploy / "ssh_release.sh").write_text("""echo "$1" >> "$SSH_CALLS"
+case "$1" in
+  sakezuki-apply-migration) cat >/dev/null; exit 255 ;;
+  sakezuki-status) cat fixture-state.json ;;
+  *) exit 2 ;;
+esac
+""")
+        with patch.dict(self.env, {"SAKEZUKI_SCHEMA_APPROVAL_ENABLED": "true", "SAKEZUKI_SCHEMA_APPROVERS": "operator",
+                                   "MIGRATION_APPROVER": "operator", "MIGRATION_APPROVAL_KEY": str(key)}):
+            for active, expected in ((target, True), (target | {"sha": OLD_SHA}, False)):
+                state.write_text(json.dumps({"active": active, "last_schema_change": result}))
+                attempt = self.run_script("apply_verified_migration.sh")
+                self.assertEqual(expected, attempt.returncode == 0, attempt.stderr)
+                self.assertEqual(expected, (self.root / "migration-result.json").exists())
+        self.assertEqual(["sakezuki-apply-migration", "sakezuki-status"] * 2, self.calls.read_text().splitlines())
 
     def test_partial_publish_produces_no_manifest(self):
         self.env.update(GITHUB_SHA=SHA, GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="push", GITHUB_REPOSITORY=github_gate.REPO,

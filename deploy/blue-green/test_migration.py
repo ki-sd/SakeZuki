@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import github_gate
-from migration import HostMigration, encoded, fingerprint, pending_migrations, read_request, sql_files
+from migration import DISABLED, HostMigration, cutover_env, encoded, fingerprint, literal_env, pending_migrations, read_request, release_policy, sql_files
 from release import DeployError
 from test_release import Fixture, payload
 
@@ -74,14 +74,121 @@ class SchemaMigrationTests(unittest.TestCase):
                 "migrate": {"validated": True, "reconciled": True},
                 "preflight-candidate": {"policy": "approved"},
                 "check-candidate": {"compatible": True, "policy": "approved"},
+                "check-normal-candidate": {"compatible": True, "policy": "normal"},
+                "restore-writers": {"restored": True},
             }[name]
 
         self.host.step = step
+
+    def enable_managed(self):
+        self.deployment.config["managed_schema_cutover"] = True
+        self.host.prepare_inputs = Mock()
+        (self.root / "reconciliation-candidate.json").write_bytes(b"{}")
+        stage = self.deployment.stage
+        self.deployment.stage = Mock(side_effect=lambda release, pull=False, backend_env=None: stage(release, pull))
+
+    def test_managed_switch_restores_normal_environment_before_opening(self):
+        self.enable_managed()
+        actual_signup = "auth-next-02:GOOGLE_BETA:false:00000000-0000-0000-0000-000000000010"
+        self.deployment.policies[1] = actual_signup
+        self.deployment.stage.side_effect = lambda release, pull, backend_env: (
+            self.deployment.policies.update({release["generation"]: actual_signup})
+            if backend_env.name == "backend.normal.env" else None)
+        with patch("migration.protected", side_effect=lambda path: path):
+            plan = self.host.prepare(self.release)
+            self.assertEqual(actual_signup, plan["signup_policy"])
+            result = self.host.execute(self.approve(plan))
+        self.assertEqual("completed", result["phase"])
+        self.assertEqual(["backend.cutover.env", "backend.normal.env"],
+                         [call.kwargs["backend_env"].name for call in self.deployment.stage.call_args_list])
+        self.assertLess(self.steps.index("check-normal-candidate"), self.steps.index("open"))
+        self.assertEqual(b"{}", (self.root / "reconciliation-current.json").read_bytes())
+        self.assertFalse(self.host.plan_file.exists())
+
+    def test_normal_environment_must_preserve_effective_signup(self):
+        self.enable_managed()
+        self.deployment.policies[1] = "auth-next-02:GOOGLE_BETA:false:00000000-0000-0000-0000-000000000010"
+        with self.assertRaisesRegex(DeployError, "restoring-environment; maintenance retained"):
+            self.host.execute(self.approve(self.host.prepare(self.release)))
+        self.assertNotIn("open", self.steps)
+
+    def test_rejected_or_expired_approval_never_starts_a_cutover(self):
+        self.enable_managed()
+        plan = self.host.prepare(self.release)
+        self.assertNotIn("schema_change", self.deployment.state)
+        with patch("migration.time.time", return_value=plan["expires"]), self.assertRaisesRegex(DeployError, "expired"):
+            self.host.execute(self.approve(plan))
+        self.assertEqual(["probe-candidate", "rehearse"], self.steps)
+        self.deployment.stage.assert_not_called()
+
+    def test_managed_final_backup_failure_restores_the_old_release(self):
+        self.enable_managed()
+        self.error_phase = "final-backup"
+        with self.assertRaisesRegex(DeployError, "previous release restored"):
+            self.host.execute(self.approve(self.host.prepare(self.release)))
+        self.assertIn("restore-writers", self.steps)
+        self.assertNotIn("migrate", self.steps)
+        self.assertNotIn("schema_change", self.deployment.state)
+        self.assertEqual(payload(1)["sha"], self.deployment.state["active"]["sha"])
+        self.assertEqual("open", self.steps[-1])
+        self.assertFalse(self.host.plan_file.exists())
+
+    def test_managed_normal_environment_failure_keeps_post_ddl_journal(self):
+        self.enable_managed()
+        self.error_phase = "check-normal-candidate"
+        with self.assertRaisesRegex(DeployError, "restoring-environment; maintenance retained"):
+            self.host.execute(self.approve(self.host.prepare(self.release)))
+        self.assertEqual("restoring-environment", self.deployment.state["schema_change"]["phase"])
+        self.assertNotIn("restore-writers", self.steps)
+        self.assertNotIn("open", self.steps)
+        self.assertEqual("hold", self.steps[-1])
+
+    def test_only_cutover_flags_change_in_private_environment(self):
+        original = b"# synthetic\nAUTH_SIGNUP_MODE=GOOGLE_BETA\nGOOGLE_CLIENT_SECRET=synthetic\n" \
+                   b"MEMBERCLEANUP_KEYS_BETA1=test+key==\nMEMBER_ADMIN_ENABLED=true\n"
+        normal = literal_env(original)
+        restricted = literal_env(cutover_env(original))
+        self.assertEqual(normal["GOOGLE_CLIENT_SECRET"], restricted["GOOGLE_CLIENT_SECRET"])
+        self.assertEqual(normal["MEMBERCLEANUP_KEYS_BETA1"], restricted["MEMBERCLEANUP_KEYS_BETA1"])
+        self.assertEqual("CLOSED", restricted["AUTH_SIGNUP_MODE"])
+        self.assertTrue(all(restricted[key] == "false" for key in DISABLED))
+        for raw in (b"MYSQL_PASSWORD=first\nMYSQL_PASSWORD=second", b"KEY=${OTHER}", b"KEY=\xff"):
+            with self.assertRaises(DeployError):
+                cutover_env(raw)
+
+    def test_version_policy_rejects_code_duplicate_versions_and_missing_rules(self):
+        contract = {"before": "b" * 64, "after": "c" * 64, "risk": "LOW", "max_rows": 100,
+                    "max_seconds": 12, "tables": {"TABLE_1": {"initial": {"keep": "31"}}}}
+        rule = {"sql_sha256": "a" * 64, "contract": contract}
+        self.assertEqual({"33": rule}, release_policy(encoded({"33": rule})))
+        for raw in (encoded({"34": rule}), encoded({"33": rule | {"python": "code"}}),
+                    encoded({"33": rule, "34": rule}),
+                    encoded({"33": rule | {"contract": contract | {"tables": {"TABLE_1": {
+                        "initial": {"keep": "SELECT 1"}}}}}}),
+                    b'{"33":{},"33":{}}'):
+            with self.assertRaises((DeployError, ValueError)):
+                release_policy(raw)
 
     def approve(self, plan):
         approver = "qa-operator"
         return {"plan": plan["id"], "approver": approver, "release": self.release,
                 "signature": hmac.digest(self.host.key, encoded([plan["id"], approver]), "sha256").hex()}
+
+    def test_risk_review_cannot_be_changed_under_existing_approval(self):
+        review = [{"version": 2, "risk": "HIGH", "effects": [{"table": "fixture", "operation": "drop-table"}]}]
+        step = self.host.step
+        self.host.step = lambda name, scope, **kwargs: (
+            step(name, scope, **kwargs) | {"review": review} if name == "rehearse" else step(name, scope, **kwargs))
+        plan = self.host.prepare(self.release)
+        self.assertEqual(review, plan["risk_review"])
+        approval = self.approve(plan)
+        altered = {key: value for key, value in plan.items() if key != "id"}
+        altered["risk_review"] = [{"version": 2, "risk": "LOW"}]
+        altered["id"] = fingerprint(altered)
+        self.host.plan_file.write_bytes(encoded(altered))
+        with self.assertRaisesRegex(DeployError, "signature"):
+            self.host.execute(approval | {"plan": altered["id"]})
+        self.assertNotIn("quiesce", self.steps)
 
     def test_approved_switch_and_next_same_tree_release(self):
         record = self.host.execute(self.approve(self.host.prepare(self.release)))

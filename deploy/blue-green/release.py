@@ -105,9 +105,10 @@ class Deployment:
                     "Candidate trust store checksum differs")
         return path
 
-    def compose(self, release, *args, project=None, verify=None, **kwargs):
+    def compose(self, release, *args, project=None, verify=None, backend_env=None, **kwargs):
         env = {**os.environ, "BACKEND_IMAGE": self.image(release, "backend"),
-               "FRONTEND_IMAGE": self.image(release, "frontend"), "SAKEZUKI_BACKEND_ENV": self.config["backend_env"],
+               "FRONTEND_IMAGE": self.image(release, "frontend"),
+               "SAKEZUKI_BACKEND_ENV": str(backend_env or self.config["backend_env"]),
                "SAKEZUKI_HOST": self.config["host"], "SAKEZUKI_SLOT": release["slot"],
                "SAKEZUKI_NETWORK": self.config["network"]}
         project = project or f"{self.config['project_prefix']}-{release['slot']}"
@@ -119,7 +120,7 @@ class Deployment:
         return command("docker", "compose", "--env-file", "/dev/null", "-p", project,
                        *files, *args, env=env, **kwargs)
 
-    def candidate_tls(self, release, database, verify):
+    def candidate_tls(self, release, database, verify, backend_env=None):
         # 후보와 같은 Compose 파일 및 환경으로 JDBC 전용 진입점만 실행한다.
         name = f"sakezuki-tls-probe-{secrets.token_hex(8)}"
         try:
@@ -127,7 +128,7 @@ class Deployment:
                 release, "run", "--rm", "--name", name, "--no-deps", "--pull", "never", "-T", "--entrypoint", "java",
                 "slot-backend", "-Dloader.main=com.sakezuki.backend.ops.DatabaseTlsProbe",
                 "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher", database,
-                project=f"{self.config['project_prefix']}-tls-probe", verify=verify,
+                project=f"{self.config['project_prefix']}-tls-probe", verify=verify, backend_env=backend_env,
                 capture=True, quiet=True, timeout=30,
             )
         except (subprocess.SubprocessError, OSError):
@@ -212,7 +213,7 @@ class Deployment:
                     f"Insufficient free space on {path}")
         command("docker", "network", "inspect", self.config["network"], capture=True)
 
-    def stage(self, release, pull=True):
+    def stage(self, release, pull=True, backend_env=None):
         self.preflight()
         if pull:
             print(f"Pulling {self.marker(release)}", flush=True)
@@ -226,7 +227,12 @@ class Deployment:
             label = (info["Config"].get("Labels") or {}).get("org.opencontainers.image.revision")
             require(label == release["sha"], f"{kind} image revision label mismatch")
             image_ids[kind] = info["Id"]
-        self.compose(release, "up", "-d", "--no-build", "--pull", "never", timeout=180)
+        if backend_env:
+            # Compose 오류에 운영 환경 파일의 값이 나타나지 않도록 후보 기동은 출력 없이 실행한다.
+            self.compose(release, "up", "-d", "--no-build", "--pull", "never", timeout=180,
+                         backend_env=backend_env, capture=True, quiet=True)
+        else:
+            self.compose(release, "up", "-d", "--no-build", "--pull", "never", timeout=180)
         for kind, expected in image_ids.items():
             identifier = self.compose(release, "ps", "-q", "slot-" + kind, capture=True).strip()
             actual = command("docker", "container", "inspect", "--format", "{{.Image}}", identifier, capture=True).strip()
@@ -424,6 +430,11 @@ class Deployment:
             print("Blue staged. Install the approved proxy override and verify status before enabling Jenkins.")
             return
         require(self.state is not None, "Blue/Green has not been seeded")
+        if self.state.get("schema_change") and action in ("check", "recover") and self.config.get("managed_schema_cutover"):
+            from migration import HostMigration, RECOVERABLE
+
+            if self.state["schema_change"]["phase"] in RECOVERABLE:
+                HostMigration(self).recover_before_ddl()
         require(not self.state.get("schema_change"),
                 "Schema cutover journal is active. Keep maintenance and use the operator recovery procedure.")
         if action in ("plan-migration", "apply-migration"):

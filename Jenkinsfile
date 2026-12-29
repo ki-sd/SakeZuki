@@ -55,9 +55,17 @@ pipeline {
                 archiveArtifacts artifacts: 'migration-plan.json', fingerprint: true
                 script {
                     def plan = readFile('migration-plan.json').trim()
+                    def risks = sh(returnStdout: true, script: '''python3 -c '
+import json
+with open("migration-plan.json") as f:
+    review = json.load(f).get("risk_review", [])
+for step in review:
+    print("V{} {}: {} affected table rows / {}s rehearsal ({}s limit)".format(
+        step["version"], step["risk"], step["affected_rows"], step["ddl_seconds"], step["max_seconds"]))
+' ''').trim()
                     timeout(time: 25, unit: 'MINUTES') {
                         env.MIGRATION_APPROVER = input(
-                            message: "Approve the exact rehearsed schema release and maintenance window?\n${plan}",
+                            message: "Approve the exact rehearsed schema release and maintenance window?\n${risks}\n${plan}",
                             ok: 'Approve schema cutover',
                             submitter: env.SAKEZUKI_SCHEMA_APPROVERS,
                             submitterParameter: 'MIGRATION_APPROVER'
@@ -77,6 +85,7 @@ pipeline {
                 ]) {
                     sh 'bash deploy/blue-green/apply_verified_migration.sh'
                 }
+                archiveArtifacts artifacts: 'migration-result.json', fingerprint: true
             }
         }
     }
