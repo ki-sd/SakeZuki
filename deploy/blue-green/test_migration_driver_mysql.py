@@ -112,8 +112,14 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
                     archive.writestr(f"BOOT-INF/classes/db/migration/{name}", content)
             candidate_jar.chmod(0o644)
             driver.image_name = f"sakezuki-ops-qa-backend:v{version}-{secrets.token_hex(4)}"
-            docker("build", "--pull=false", "-t", driver.image_name, "-f", "-", context,
-                   data=f"FROM {BACKEND}\nCOPY app.jar /app/app.jar\n".encode(), timeout=120)
+            # 로컬 이미지의 진입점과 라벨을 그대로 쓰며 추가 Docker 빌드·레지스트리 조회를 피한다.
+            container = docker("create", "--pull", "never", BACKEND).decode().strip()
+            try:
+                subprocess.run(["docker", "cp", candidate_jar, f"{container}:/app/app.jar"], check=True, timeout=30)
+                subprocess.run(["docker", "commit", container, driver.image_name], check=True, timeout=120,
+                               stdout=subprocess.DEVNULL)
+            finally:
+                docker("rm", "-v", container)
             cleanup.callback(docker, "image", "rm", driver.image_name)
         baseline = driver.execute("inspect", {})
         assert len(baseline["history"]) == version - 1
