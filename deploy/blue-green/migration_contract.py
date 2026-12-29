@@ -242,7 +242,7 @@ def prepare(query, source, rule):
             change = f"({predicate(where, backfill['equals'])}) AND NOT ({predicate(col, backfill['value'])})"
             affected = int(query(f"SET SESSION time_zone='+00:00'; SELECT COUNT(*) FROM {qname(table)} WHERE {change}"))
             require(affected == backfill["rows"], "Backfill affected-row count changed")
-            counts[table] = affected
+            counts.setdefault(table, {})["backfill"] = affected
             literal = "NULL" if backfill["value"] is None else "'" + backfill["value"] + "'"
             expressions[col] = f"CASE WHEN {change} THEN {literal} ELSE {expressions[col]} END"
         transformed[target] = (table, [expressions[old] for old in sorted(surviving, key=surviving.get)])
@@ -251,7 +251,8 @@ def prepare(query, source, rule):
         if "drop" in item or "drop_rows" in item:
             expected = item.get("drop", item.get("drop_rows"))
             require(hashes[table][1] == expected, "Deletion affected-row count changed")
-            counts[table] = expected
+            operation = "drop-table" if "drop" in item else "drop-columns"
+            counts.setdefault(table, {})[operation] = expected
     if transformed == originals:
         expected_data = hashes
     else:
@@ -280,7 +281,7 @@ def verify(query, source, target, rule, prepared):
         effect(table, "LOW", "empty-table")
     for table, item in rule["tables"].items():
         if "drop" in item:
-            effect(table, "HIGH", "drop-table", table, rows=counts[table])
+            effect(table, "HIGH", "drop-table", table, rows=counts[table]["drop-table"])
     for target_name, (old_name, names) in sorted(mappings.items()):
         old = source["tables"][old_name]
         new = target["tables"][target_name]
@@ -289,11 +290,13 @@ def verify(query, source, target, rule, prepared):
         if old_name != target_name:
             effect(old_name, "HIGH", "rename-table", old_name, target=target_name)
         if item.get("drop_columns"):
-            effect(old_name, "HIGH", "drop-columns", old_name, columns=sorted(item["drop_columns"]), rows=counts[old_name])
+            effect(old_name, "HIGH", "drop-columns", old_name,
+                   columns=sorted(item["drop_columns"]), rows=counts[old_name]["drop-columns"])
         if item.get("rename_columns"):
             effect(old_name, "HIGH", "rename-columns", old_name, columns=item["rename_columns"])
         if item.get("backfill"):
-            effect(old_name, "MEDIUM", "backfill", old_name, column=item["backfill"]["column"], rows=counts[old_name])
+            effect(old_name, "MEDIUM", "backfill", old_name,
+                   column=item["backfill"]["column"], rows=counts[old_name]["backfill"])
         initial = item.get("initial", {})
         require(new["columns"].keys() == set(names.values()) | initial.keys() and
                 not set(names.values()) & initial.keys(), "Unexpected column creation, rename or deletion")
@@ -339,4 +342,6 @@ def verify(query, source, target, rule, prepared):
     require(rank == RANK[rule["risk"]], "Declared migration risk differs from observed risk")
     # MEDIUM/HIGH 범위의 행 식별과 값은 비공개 증적으로만 유지한다.
     private_scope = {t: hashes[t] for t in sorted(touched)} if rank else {}
-    return {"risk": rule["risk"], "effects": effects, "affected_rows": affected, "declared_data_rows": counts}, private_scope
+    # 삭제 행 집합은 테이블 전체이므로 같은 테이블의 백필 행을 요약에 중복 합산하지 않는다.
+    declared_rows = {table: max(operations.values()) for table, operations in counts.items()}
+    return {"risk": rule["risk"], "effects": effects, "affected_rows": affected, "declared_data_rows": declared_rows}, private_scope

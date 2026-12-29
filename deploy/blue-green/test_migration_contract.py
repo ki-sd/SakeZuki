@@ -148,6 +148,29 @@ class MigrationContractTests(unittest.TestCase):
             with self.assertRaisesRegex(DeployError, "Protected rows"):
                 contract.verify(lambda _: b"1", self.before, self.after, rule, prepared)
 
+    def test_backfill_and_column_drop_report_independent_counts(self):
+        self.before["tables"]["ENTRY"] = table("id", "value", "obsolete")
+        self.hashes["ENTRY"][1] = 3
+        rule = self.rule("HIGH", {"ENTRY": {
+            "backfill": {"column": "value", "where": "id", "equals": "37", "value": "3130", "rows": 1},
+            "drop_columns": ["obsolete"], "drop_rows": 3,
+        }})
+        expected = {"ENTRY": ["b" * 64, 3]}
+        with patch.object(contract, "rows", side_effect=[self.hashes, expected, expected]):
+            prepared = contract.prepare(lambda _: b"1", self.before, rule)
+            result, scope = contract.verify(lambda _: b"1", self.before, self.after, rule, prepared)
+        self.assertEqual([
+            {"table": "ENTRY", "operation": "drop-columns", "columns": ["obsolete"], "rows": 3},
+            {"table": "ENTRY", "operation": "backfill", "column": "value", "rows": 1},
+        ], result["effects"])
+        self.assertEqual({"ENTRY": 3}, result["declared_data_rows"])
+        self.assertEqual(3, result["affected_rows"])
+        self.assertEqual("HIGH", result["risk"])
+        self.assertEqual(self.hashes, scope)
+        incorrect = copy.deepcopy(result)
+        incorrect["effects"][1]["rows"] = 3
+        self.assertNotEqual(Driver.reviewed_effects([result]), Driver.reviewed_effects([incorrect]))
+
     def test_lexical_admission_blocks_session_and_out_of_scope_objects(self):
         contract.admit_sql(b"/* comment */ UPDATE `ENTRY` SET value='ALTER; TABLE'; ALTER TABLE ENTRY ADD id2 INT")
         for sql in (b"SET FOREIGN_KEY_CHECKS=0;", b"CREATE TRIGGER fixture", b"ALTER TABLE ENTRY /*! DROP x */",
