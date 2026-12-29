@@ -26,6 +26,17 @@ APPROVER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,99}")
 HEX256 = re.compile(r"[0-9a-f]{64}")
 MAX_INPUT = 8192
 PLAN_SECONDS = 30 * 60
+POLICY_PATH = "deploy/blue-green/reconciliation-releases.json"
+BASE_VERSION = 32
+SQL_NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
+DISABLED = (
+    "DEMO_LOGIN_ENABLED", "RECOMMEND_CANDIDATES_ENABLED", "RECOMMEND_PERSONALIZATION_ENABLED",
+    "MEMBER_WITHDRAWAL_ENABLED", "MEMBER_ADMIN_ENABLED", "MEMBER_CLEANUP_ENABLED",
+    "MEMBER_INITIAL_BENEFIT_ENABLED", "UGC_IMAGE_REVIEW_ENABLED", "TURNSTILE_ENABLED",
+    "TURNSTILE_VERIFICATION_ENABLED", "TURNSTILE_GRANT_ENABLED", "NAVER_LOGIN_ENABLED",
+    "UGC_IMAGE_APPROVAL_ENABLED", "ACCOUNT_SECURITY_GOOGLE_REAUTHENTICATION_ENABLED",
+)
+RECOVERABLE = ("maintenance", "final-backup")
 
 
 def encoded(value):
@@ -42,6 +53,52 @@ def read_request(stream):
 
 def fingerprint(value):
     return hashlib.sha256(encoded(value)).hexdigest()
+
+
+def release_policy(raw):
+    require(len(raw) <= 131072, "Reconciliation policy exceeds limit")
+    policy = json.loads(raw, object_pairs_hook=github_gate.unique_object)
+    require(isinstance(policy, dict) and len(policy) <= 128 and
+            set(policy) == {str(i) for i in range(BASE_VERSION + 1, BASE_VERSION + 1 + len(policy))},
+            "Expected a contiguous reconciliation policy")
+    for rule in policy.values():
+        require(isinstance(rule, dict) and set(rule) == {"sql_sha256", "tables"}
+                and isinstance(rule["sql_sha256"], str) and HEX256.fullmatch(rule["sql_sha256"])
+                and isinstance(rule["tables"], dict), "Invalid version reconciliation rule")
+        for name, table in rule["tables"].items():
+            require(SQL_NAME.fullmatch(name) and isinstance(table, dict) and set(table) == {"schema", "initial"}
+                    and isinstance(table["schema"], str) and HEX256.fullmatch(table["schema"]),
+                    "Invalid table reconciliation rule")
+            initial = table["initial"]
+            require(initial == "empty" or isinstance(initial, dict) and initial and
+                    all(SQL_NAME.fullmatch(col) and
+                        (value is None or isinstance(value, str) and re.fullmatch(r"(?:[0-9A-F]{2}){0,512}", value))
+                        for col, value in initial.items()), "Invalid initial data reconciliation rule")
+    return policy
+
+
+def literal_env(raw):
+    require(len(raw) <= 131072 and not any(c in raw for c in (b"\x00", b"\r")),
+            "Expected a bounded literal Compose environment")
+    result = {}
+    try:
+        lines = raw.decode().split("\n")
+    except UnicodeDecodeError:
+        raise DeployError("Expected a UTF-8 Compose environment") from None
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        require(sep and SQL_NAME.fullmatch(key) and key not in result and value == value.strip()
+                and not any(c in value for c in ("$", "'", '"', "\\", "#")),
+                "Candidate requires unambiguous literal Compose environment")
+        result[key] = value
+    return result
+
+
+def cutover_env(raw):
+    values = literal_env(raw) | dict.fromkeys(DISABLED, "false") | {"AUTH_SIGNUP_MODE": "CLOSED"}
+    return "".join(f"{key}={value}\n" for key, value in values.items()).encode()
 
 
 def protected(path, *, directory=False, secret=False):
@@ -104,6 +161,41 @@ class HostMigration:
         require(len(self.key) >= 32, "Migration approval key is too short")
         self.plan_file = self.directory / "plan.json"
 
+    @property
+    def managed(self):
+        return self.deployment.config.get("managed_schema_cutover") is True
+
+    def prepare_inputs(self, active, target, old_files, new_files):
+        # Git 객체 두 개를 비교할 뿐 checkout, import 또는 실행은 하지 않는다.
+        def policy(release):
+            entry = self.git("ls-tree", release["sha"], "--", POLICY_PATH).strip()
+            require(re.fullmatch(r"100644 blob [0-9a-f]{40}\t" + re.escape(POLICY_PATH), entry),
+                    "Expected a regular reconciliation policy blob")
+            blob = entry.split()[2]
+            require(int(self.git("cat-file", "-s", blob)) <= 131072, "Reconciliation policy exceeds limit")
+            return release_policy(self.git("cat-file", "blob", blob, binary=True))
+
+        current = policy(active) if len(old_files) > BASE_VERSION else {}
+        candidate = policy(target)
+        if current:
+            accepted = protected(self.directory / "reconciliation-current.json")
+            require(release_policy(accepted.read_bytes()) == current, "Active release changed applied reconciliation rules")
+        require(len(current) == max(0, len(old_files) - BASE_VERSION)
+                and len(candidate) == max(0, len(new_files) - BASE_VERSION)
+                and all(candidate.get(revision) == rule for revision, rule in current.items()),
+                "Missing policy or modified previously applied reconciliation rules")
+        for revision, rule in candidate.items():
+            require(hashlib.sha256(new_files[int(revision)][3]).hexdigest() == rule["sql_sha256"],
+                    "Reconciliation policy SQL hash differs")
+        original = protected(Path(self.deployment.config["backend_env"]))
+        require(original.stat().st_size <= 131072 and not original.stat().st_mode & 0o077,
+                "Operating environment must be private and bounded")
+        raw = original.read_bytes()
+        restricted = cutover_env(raw)
+        replace(self.directory / "backend.normal.env", raw)
+        replace(self.directory / "backend.cutover.env", restricted)
+        replace(self.directory / "reconciliation-candidate.json", encoded(candidate))
+
     def git(self, *args, binary=False, token=None):
         env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "GIT_CONFIG_NOSYSTEM": "1",
                "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0"}
@@ -154,9 +246,12 @@ class HostMigration:
     def step(self, phase, data=None, *, timeout=900):
         # 인자는 고정이며 DB 자격증명과 원본 SQL 출력은 Jenkins로 내보내지 않는다.
         try:
+            env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+            if self.managed:
+                env["SAKEZUKI_MANAGED_CUTOVER"] = "1"
             with subprocess.Popen([self.driver, phase], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, start_new_session=True,
-                                  env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}) as process:
+                                  env=env) as process:
                 try:
                     output, _ = process.communicate(encoded(data or {}), timeout=timeout)
                 except BaseException:
@@ -212,6 +307,10 @@ class HostMigration:
         provenance = self.verify(candidate)
         old_files = sql_files(self.git, active["sha"], active["migration"])
         new_files = sql_files(self.git, candidate["sha"], candidate["migration"])
+        # 새 계획이 실패해도 이전 승인으로 방금 준비한 입력을 실행하지 못하게 한다.
+        self.plan_file.unlink(missing_ok=True)
+        if self.managed:
+            self.prepare_inputs(active, candidate, old_files, new_files)
         baseline = self.history()
         pending = pending_migrations(old_files, new_files, baseline["history"])
         require(self.step("probe-candidate", {"release": candidate, "baseline": baseline}) == {"tls": "verified"},
@@ -265,6 +364,8 @@ class HostMigration:
         deployment = self.deployment
         active, target = plan["active"], plan["target"]
         journal = {"plan": plan_id, "approver": approver, "target": target, "phase": "maintenance"}
+        if self.managed:
+            journal.update(active=active, baseline=current)
         deployment.state["schema_change"] = journal
         deployment.save()
         scope = {"plan": plan_id, "active": active, "release": target, "baseline": current,
@@ -306,11 +407,19 @@ class HostMigration:
                 advance("staging")
                 require(self.step("preflight-candidate", scope) == {"policy": "approved"},
                         "Candidate runtime configuration was not approved")
-                deployment.stage(target, pull=False)
+                stage_env = {"backend_env": self.directory / "backend.cutover.env"} if self.managed else {}
+                deployment.stage(target, pull=False, **stage_env)
                 require(deployment.slot_policy(target)[0].startswith("auth-next-02:CLOSED:false:"),
                         "Candidate does not retain the approved closed-signup policy")
                 require(self.step("check-candidate", scope) == {"compatible": True, "policy": "approved"},
                         "Candidate flags, policy or rollback preconditions were not verified")
+                if self.managed:
+                    advance("restoring-environment")
+                    require(self.history()["preconditions"] == current["preconditions"],
+                            "Approved environment changed before restoration")
+                    deployment.stage(target, pull=False, backend_env=self.directory / "backend.normal.env")
+                    require(self.step("check-normal-candidate", scope) == {"compatible": True, "policy": "normal"},
+                            "Candidate normal environment was not verified")
                 advance("switching")
                 maintenance_workers = deployment.workers()
                 require(maintenance_workers, "Cannot identify maintenance workers before switch")
@@ -323,15 +432,53 @@ class HostMigration:
                 deployment.maintenance(False)
                 deployment.wait(lambda: deployment.verify_https(target, True), "Migrated loopback verification")
                 deployment.wait(lambda: deployment.verify_https(target, False), "Migrated public verification")
+                if self.managed:
+                    replace(self.directory / "reconciliation-current.json",
+                            protected(self.directory / "reconciliation-candidate.json").read_bytes())
                 completed = {**journal, "phase": "completed", "completed_epoch": int(time.time())}
+                completed.pop("baseline", None)
                 deployment.state["last_schema_change"] = completed
                 deployment.state.pop("schema_change")
                 deployment.save()
+                self.plan_file.unlink(missing_ok=True)
         except BaseException as failure:
+            if self.managed and journal["phase"] in RECOVERABLE:
+                try:
+                    self.recover_before_ddl()
+                except Exception:
+                    raise DeployError(f"Migration failed at {journal['phase']}; pre-DDL recovery could not be verified") from None
+                raise DeployError(f"Migration failed at {journal['phase']}; previous release restored") from None
             # 스키마가 불명확하면 예전 슬롯으로 전환하지 않고 접근 차단을 다시 요청한다.
             try:
                 deployment.maintenance(True)
             except (DeployError, OSError, ValueError, subprocess.SubprocessError):
                 raise ValueError(f"Migration failed at {journal['phase']}; verify public maintenance immediately") from failure
-            raise
+            if not self.managed:
+                raise
+            raise DeployError(f"Migration failed at {journal['phase']}; maintenance retained") from None
         return completed
+
+    def recover_before_ddl(self):
+        deployment = self.deployment
+        journal = deployment.state["schema_change"]
+        require(self.managed and journal["phase"] in RECOVERABLE and deployment.state["active"] == journal["active"],
+                "Automatic recovery requires an unchanged pre-DDL baseline")
+        with redirect_stdout(io.StringIO()):
+            deployment.maintenance(True)
+            deployment.reload()
+            require(self.history() == journal["baseline"], "Database or environment differs from the pre-DDL baseline")
+            require(self.step("restore-writers", {"plan": journal["plan"], "baseline": journal["baseline"]}) == {"restored": True},
+                    "Previous writer states could not be restored")
+            active = journal["active"]
+            deployment.stage(active, pull=False, backend_env=self.directory / "backend.normal.env")
+            deployment.maintenance(False)
+            try:
+                deployment.wait(lambda: deployment.verify_https(active, True), "Recovered loopback verification")
+                deployment.wait(lambda: deployment.verify_https(active, False), "Recovered public verification")
+                deployment.state.pop("schema_change")
+                deployment.save()
+            except BaseException:
+                deployment.state["schema_change"] = journal
+                deployment.maintenance(True)
+                raise
+        self.plan_file.unlink(missing_ok=True)

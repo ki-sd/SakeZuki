@@ -77,6 +77,7 @@ pipeline {
                 ]) {
                     sh 'bash deploy/blue-green/apply_verified_migration.sh'
                 }
+                archiveArtifacts artifacts: 'migration-result.json', fingerprint: true
             }
         }
     }
