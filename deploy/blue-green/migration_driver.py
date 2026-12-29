@@ -718,7 +718,7 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
         for row in request["baseline"]["history"]:
             replace(old_sql / row[2], (sql / row[2]).read_bytes())
         self.flyway(network, old_sql, "validate", url=url, credentials=account)
-        review, proof, mode = [], [], []
+        review, proof, mode, before = [], [], [], None
         if len(expected) > BASE_VERSION:
             review, proof, mode = self.risk_steps(
                 query, query, sql, expected, version,
@@ -735,18 +735,21 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
             self.migration_defaults(query, version, len(expected))
             self.invariant(query)
         readiness = self.isolated_candidate(database, query, request["release"]) if smoke else None
-        return uuid, readiness, review, proof, mode
+        return uuid, readiness, review, proof, mode, before
 
     def rehearse(self, request, sql, expected):
         self.baseline(request)
         dump, meta, backup = self.backup("rehearsal")
-        uuid, readiness, review, proof, mode = self.isolated_migration(request, sql, expected, dump, meta, smoke=True)
+        uuid, readiness, review, proof, mode, before = self.isolated_migration(
+            request, sql, expected, dump, meta, smoke=True)
         scope = [item["scope"] for item in proof]
         receipt = {"backup": backup, "restore": fingerprint([uuid, meta["sha256"]]),
                    "rehearsal": fingerprint([expected, request["release"]]),
-                   "reconciliation": fingerprint([review, scope, mode]), "readiness": readiness}
+                   "reconciliation": fingerprint([review, scope, mode] if review else before), "readiness": readiness}
         record = {"evidence": receipt, "backup": meta["name"], "baseline": request["baseline"],
-                  "release": request["release"], "review": review, "scope": scope, "mode": mode}
+                  "release": request["release"]}
+        if review:
+            record.update(review=review, scope=scope, mode=mode)
         self.write_bundle(self.storage / f"{backup}-rehearsal.json", record)
         return receipt | {"review": review} if review else receipt
 
@@ -869,7 +872,7 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
             require(record["review"] == request.get("risk_review") and
                     fingerprint([record["review"], record["scope"], record["mode"]]) == rehearsal["reconciliation"],
                     "Risk review differs from approved rehearsal")
-            _, _, review, proof, mode = self.isolated_migration(request, sql, expected, dump, metadata, smoke=False)
+            _, _, review, proof, mode, _ = self.isolated_migration(request, sql, expected, dump, metadata, smoke=False)
             require(self.reviewed_effects(review) == self.reviewed_effects(record["review"]) and
                     [item["scope"] for item in proof] == record["scope"] and mode == record["mode"],
                     "Migration risk or affected data changed after rehearsal")
