@@ -99,7 +99,7 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
              "CREATE INDEX fixture_label ON OPS_FIXTURE_LOG(label);", "LOW",
              {"OPS_FIXTURE_LOG": {"initial": {"note": "66697874757265"}}}),
         35: ("UPDATE OPS_FIXTURE_LOG SET label='ready' WHERE id=7 AND label IS NULL;"
-             "ALTER TABLE OPS_FIXTURE_LOG ADD CONSTRAINT fixture_check CHECK (label IN ('ready','extra'));", "MEDIUM",
+             "ALTER TABLE OPS_FIXTURE_LOG ADD CONSTRAINT fixture_check CHECK (id>=1);", "MEDIUM",
              {"OPS_FIXTURE_LOG": {"backfill": {"column": "label", "where": "id", "equals": "37",
                                                "value": "7265616479", "rows": 1}}}),
         36: ("ALTER TABLE OPS_FIXTURE_LOG MODIFY id BIGINT NOT NULL, RENAME COLUMN note TO memo;"
@@ -121,13 +121,16 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
             reference("DROP TABLE OPS_CONVERSION_GUARD")
         baseline_schema = risk_contract.schema(query)
         before_schema = risk_contract.digest(baseline_schema)
+        expected_versions = {}
         for number in versions:
             statement, risk, tables = phases[number]
             reference(statement)
             expected_schema = risk_contract.schema(reference)
             schema_aside = {table: obj for table, obj in baseline_schema["tables"].items()
                             if not table.startswith("OPS_FIXTURE_")}
-            after_schema = risk_contract.digest(baseline_schema | {"tables": schema_aside | expected_schema["tables"]})
+            expected_shape = baseline_schema | {"tables": schema_aside | expected_schema["tables"]}
+            after_schema = risk_contract.digest(expected_shape)
+            expected_versions[after_schema] = expected_shape
             raw = (statement + "\n").encode()
             (repo / MIGRATIONS / f"V{number}__synthetic.sql").write_bytes(raw)
             policy[str(number)] = {"sql_sha256": hashlib.sha256(raw).hexdigest(),
@@ -139,6 +142,7 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
             host.prepare_inputs(old, current, files, target_files)
         driver = FixtureDriver(settings, verify=fixture_path, managed=True)
         driver.expected_schema = baseline_schema
+        driver.expected_versions = expected_versions
         # 실제 릴리스처럼 후보 이미지에도 동일한 가상 Flyway 리소스를 넣는다.
         with tempfile.TemporaryDirectory(dir=root, prefix="fixture-image-") as context:
             candidate_jar = Path(context) / "app.jar"
@@ -256,9 +260,7 @@ class FixtureDriver(Driver):
     image_name = BACKEND
 
     def risk_steps(self, query, metadata, sql, expected, version, flyway, **kwargs):
-        actual = risk_contract.schema(metadata)
-        if risk_contract.digest(actual) != self.policy[str(version + 1)]["contract"]["before"]:
-            baseline = self.expected_schema
+        def show_diff(baseline, actual):
             for kind in ("tables", "views"):
                 for table in sorted(baseline[kind].keys() | actual[kind].keys()):
                     before, after = baseline[kind].get(table), actual[kind].get(table)
@@ -269,7 +271,19 @@ class FixtureDriver(Driver):
                         else:
                             changes = [before, after]
                         print(f"Synthetic MySQL metadata difference: {kind} {table} {changes}", flush=True)
-        return super().risk_steps(query, metadata, sql, expected, version, flyway, **kwargs)
+
+        actual = risk_contract.schema(metadata)
+        if risk_contract.digest(actual) != self.policy[str(version + 1)]["contract"]["before"]:
+            show_diff(self.expected_schema, actual)
+        verify = risk_contract.verify
+
+        def compare(query, source, target, rule, prepared):
+            if risk_contract.digest(target) != rule["after"]:
+                show_diff(self.expected_versions[rule["after"]], target)
+            return verify(query, source, target, rule, prepared)
+
+        with patch("migration_contract.verify", side_effect=compare):
+            return super().risk_steps(query, metadata, sql, expected, version, flyway, **kwargs)
 
     def docker(self, *args, **options):
         try:
