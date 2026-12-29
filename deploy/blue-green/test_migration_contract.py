@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import migration_contract as contract
+from migration_driver import Driver
 from release import DeployError
 
 
@@ -61,6 +62,21 @@ class MigrationContractTests(unittest.TestCase):
             with self.subTest(row=row, field=field):
                 self.assertNotEqual(before, digest(changed))
 
+    def test_v28_empty_literal_charset_is_stable_across_dump_and_restore(self):
+        table_name = "SUBMISSION_IMAGE_EDIT"
+
+        def capture(introducer, value=""):
+            fixture = [
+                ["table", table_name, "InnoDB", "utf8mb4_0900_ai_ci", "Dynamic", ""],
+                ["column", table_name, "source_id", 1, "char", "char(36)", "YES", None, "", "", "ascii", "ascii_bin"],
+                ["column", table_name, "source_key", 2, "char", "char(36)", "YES", None, "STORED GENERATED",
+                 f"coalesce(`source_id`,_{introducer}\\'{value}\\')", "ascii", "ascii_bin"],
+            ]
+            return contract.schema(lambda _: b"\n".join(json.dumps(row).encode().hex().encode() for row in fixture))
+
+        self.assertEqual(capture("utf8mb4"), capture("ascii"))
+        self.assertNotEqual(capture("utf8mb4"), capture("ascii", "x"))
+
     def test_ordinary_index_and_large_table_index_have_different_risk(self):
         self.after["tables"]["ENTRY"]["indexes"]["lookup"] = [[1, 1, "value", None, "A", None, "BTREE", "YES"]]
         result, _ = self.check(self.rule())
@@ -71,6 +87,12 @@ class MigrationContractTests(unittest.TestCase):
         result, scope = self.check(self.rule("MEDIUM"))
         self.assertEqual("MEDIUM", result["risk"])
         self.assertEqual(self.hashes, scope)
+
+    def test_low_review_allows_bounded_row_count_changes_but_not_risk_drift(self):
+        review = {"risk": "LOW", "ddl_seconds": 1, "affected_rows": 100, "max_seconds": 30}
+        static = Driver.reviewed_effects([review])
+        self.assertEqual(static, Driver.reviewed_effects([review | {"affected_rows": 101, "ddl_seconds": 2}]))
+        self.assertNotEqual(static, Driver.reviewed_effects([review | {"risk": "MEDIUM"}]))
 
     def test_schema_drift_fails_even_when_data_is_identical(self):
         rule = self.rule()

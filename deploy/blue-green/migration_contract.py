@@ -166,8 +166,16 @@ def schema(query):
         else:
             require(kind != "foreign" or values[3] == "local", "Cross-schema references are unsupported")
             entry["constraints"].append([kind, *values])
-    for data in tables.values():
+    for table, data in tables.items():
         require("options" in data and data["columns"], "Incomplete information_schema metadata")
+        if table == "SUBMISSION_IMAGE_EDIT":
+            columns = data["columns"]
+            source, generated = columns.get("source_id"), columns.get("source_key")
+            # V28의 ASCII COALESCE 열은 MySQL 덤프·복원에서 빈 문자열의 introducer만 바뀐다.
+            if (source and generated and source[1:3] == generated[1:3] == ["char", "char(36)"] and
+                    source[7:] == generated[7:] == ["ascii", "ascii_bin"] and
+                    re.fullmatch(r"coalesce\(`source_id`,_(?:ascii|utf8mb4)\\?'\\?'\)", generated[6])):
+                generated[6] = "coalesce(`source_id`,_ascii'')"
         for parts in data["indexes"].values():
             parts.sort(key=lambda part: part[0])
         data["constraints"].sort(key=lambda item: json.dumps(item, sort_keys=True))

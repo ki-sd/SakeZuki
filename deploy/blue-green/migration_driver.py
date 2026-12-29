@@ -696,7 +696,10 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
 
     @staticmethod
     def reviewed_effects(review):
-        return [{key: value for key, value in entry.items() if key != "ddl_seconds"} for entry in review]
+        # LOW는 승인된 상한과 등급 안에서 정상 트래픽으로 늘어난 행을 최종 복원에서 대사한다.
+        return [{key: value for key, value in entry.items()
+                 if key != "ddl_seconds" and not (entry["risk"] == "LOW" and key == "affected_rows")}
+                for entry in review]
 
     def isolated_migration(self, request, sql, expected, dump, meta, *, smoke):
         version = len(request["baseline"]["history"])
