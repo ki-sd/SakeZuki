@@ -89,14 +89,28 @@ class SchemaMigrationTests(unittest.TestCase):
 
     def test_managed_switch_restores_normal_environment_before_opening(self):
         self.enable_managed()
+        actual_signup = "auth-next-02:GOOGLE_BETA:false:00000000-0000-0000-0000-000000000010"
+        self.deployment.policies[1] = actual_signup
+        self.deployment.stage.side_effect = lambda release, pull, backend_env: (
+            self.deployment.policies.update({release["generation"]: actual_signup})
+            if backend_env.name == "backend.normal.env" else None)
         with patch("migration.protected", side_effect=lambda path: path):
-            result = self.host.execute(self.approve(self.host.prepare(self.release)))
+            plan = self.host.prepare(self.release)
+            self.assertEqual(actual_signup, plan["signup_policy"])
+            result = self.host.execute(self.approve(plan))
         self.assertEqual("completed", result["phase"])
         self.assertEqual(["backend.cutover.env", "backend.normal.env"],
                          [call.kwargs["backend_env"].name for call in self.deployment.stage.call_args_list])
         self.assertLess(self.steps.index("check-normal-candidate"), self.steps.index("open"))
         self.assertEqual(b"{}", (self.root / "reconciliation-current.json").read_bytes())
         self.assertFalse(self.host.plan_file.exists())
+
+    def test_normal_environment_must_preserve_effective_signup(self):
+        self.enable_managed()
+        self.deployment.policies[1] = "auth-next-02:GOOGLE_BETA:false:00000000-0000-0000-0000-000000000010"
+        with self.assertRaisesRegex(DeployError, "restoring-environment; maintenance retained"):
+            self.host.execute(self.approve(self.host.prepare(self.release)))
+        self.assertNotIn("open", self.steps)
 
     def test_rejected_or_expired_approval_never_starts_a_cutover(self):
         self.enable_managed()

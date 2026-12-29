@@ -884,7 +884,7 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
             require(raw == original.read_bytes(), "Normal environment differs from protected source")
         configured = literal_env(raw)
         if normal:
-            self.signup_prefix(configured)
+            self.signup_prefixes(configured)
         values = configured
         if info:
             values = dict(item.split("=", 1) for item in info["Config"]["Env"])
@@ -924,12 +924,12 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         return config
 
     @staticmethod
-    def signup_prefix(values):
+    def signup_prefixes(values):
         mode = values.get("AUTH_SIGNUP_MODE", "CLOSED")
         demo = values.get("DEMO_LOGIN_ENABLED", "false")
         require(mode in ("CLOSED", "LEGACY", "GOOGLE_BETA") and demo in ("true", "false") and
                 (mode != "GOOGLE_BETA" or demo == "false"), "Unrecognized operating signup policy")
-        return f"auth-next-02:{mode}:{demo}:"
+        return (f"auth-next-02:{mode}:{demo}:", f"auth-next-02:CLOSED:{demo}:")
 
     def candidate(self, request, expected, *, running, normal=False):
         self.migration_journal(request, "restoring-environment" if normal else "staging")
@@ -958,7 +958,7 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
                 mounts[0]["Type"] == "bind" and not mounts[0]["RW"],
                 "Running candidate trust store mount differs")
         self.db_identity("runtime")
-        normal_signup = self.signup_prefix(literal_env(self.normal_env.read_bytes())) if normal else None
+        normal_signup = self.signup_prefixes(literal_env(self.normal_env.read_bytes())) if normal else None
         self.smoke(candidate, normal_signup)
         self.invariant(lambda q: self.mysql("inspect", q))
         return {"compatible": True, "policy": "normal" if normal else "approved"}

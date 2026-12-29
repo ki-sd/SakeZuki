@@ -330,6 +330,8 @@ class HostMigration:
                 "from": len(old_files), "to": len(new_files), "evidence": evidence, "publication": provenance,
                 "maintenance": True, "rollback": "compatible application only; no automatic database restore",
                 "expires": int(time.time()) + PLAN_SECONDS, "nonce": os.urandom(16).hex()}
+        if self.managed:
+            plan["signup_policy"] = self.deployment.slot_policy(active)[0]
         plan["id"] = fingerprint(plan)
         replace(self.plan_file, encoded(plan))
         return plan
@@ -349,6 +351,9 @@ class HostMigration:
         require(active == plan["active"] and target == plan["target"] and
                 self.deployment.state["high_water"] == plan["high_water"], "Release baseline changed after approval")
         require(self.verify(target) == plan["publication"], "Publication changed after approval")
+        if self.managed:
+            require(self.deployment.slot_policy(active)[0] == plan.get("signup_policy"),
+                    "Effective signup policy changed after approval")
         current = self.history()
         require(current["database"] == plan["database"] and fingerprint(current["history"]) == plan["history"]
                 and current["preconditions"] == plan["preconditions"], "Database baseline changed after approval")
@@ -368,7 +373,7 @@ class HostMigration:
         active, target = plan["active"], plan["target"]
         journal = {"plan": plan_id, "approver": approver, "target": target, "phase": "maintenance"}
         if self.managed:
-            journal.update(active=active, baseline=current)
+            journal.update(active=active, baseline=current, signup_policy=plan["signup_policy"])
         deployment.state["schema_change"] = journal
         deployment.save()
         scope = {"plan": plan_id, "active": active, "release": target, "baseline": current,
@@ -423,6 +428,9 @@ class HostMigration:
                     deployment.stage(target, pull=False, backend_env=self.directory / "backend.normal.env")
                     require(self.step("check-normal-candidate", scope) == {"compatible": True, "policy": "normal"},
                             "Candidate normal environment was not verified")
+                    # 약관이 준비되지 않은 환경에서는 앱이 열린 모드도 CLOSED로 처리한다.
+                    require(deployment.slot_policy(target)[0] == plan["signup_policy"],
+                            "Candidate did not preserve the effective signup policy")
                 advance("switching")
                 maintenance_workers = deployment.workers()
                 require(maintenance_workers, "Cannot identify maintenance workers before switch")
@@ -476,6 +484,8 @@ class HostMigration:
                     "Previous writer states could not be restored")
             active = journal["active"]
             deployment.stage(active, pull=False, backend_env=self.directory / "backend.normal.env")
+            require(deployment.slot_policy(active)[0] == journal["signup_policy"],
+                    "Previous effective signup policy was not restored")
             deployment.maintenance(False)
             try:
                 deployment.wait(lambda: deployment.verify_https(active, True), "Recovered loopback verification")

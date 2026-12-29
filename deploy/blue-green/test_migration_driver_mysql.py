@@ -54,6 +54,8 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
     directory = state / "migration"
     normal = env.read_bytes().replace(b"AUTH_SIGNUP_MODE=CLOSED", b"AUTH_SIGNUP_MODE=LEGACY")
     normal += b"MEMBER_ADMIN_ENABLED=true\nMEMBERCLEANUP_KEYS_BETA1=synthetic-retained==\n"
+    normal += (b"IDENTITY_TERMS_VERSION=fixture-terms\nIDENTITY_PRIVACY_VERSION=fixture-privacy\n"
+               b"IDENTITY_TERMS_URL=/terms\nIDENTITY_PRIVACY_URL=/privacy\n")
     replace(env, normal)
     replace(state / "config.json", encoded(config | {"managed_schema_cutover": True}))
     repo = root / "release-fixture"
@@ -175,6 +177,12 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
                     time.sleep(2)
             else:
                 raise AssertionError("Managed candidate did not become ready")
+            with tempfile.TemporaryDirectory(dir=root, prefix="fixture-smoke-") as scratch:
+                driver.work = Path(scratch)
+                backend = deployment.compose(target, "ps", "-q", "slot-backend", capture=True).strip()
+                body, status = driver.http(backend, "/api/health/ready").rsplit(b"\n", 1)
+                mode = "LEGACY" if expected_policy == "normal" else "CLOSED"
+                assert status == b"200" and json.loads(body)["signupPolicy"].startswith(f"auth-next-02:{mode}:false:")
         deployment.compose(target, "stop")
         replace(directory / "reconciliation-current.json", driver.policy_path.read_bytes())
         (state / "proxy" / "maintenance.flag").unlink()
