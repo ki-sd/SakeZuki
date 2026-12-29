@@ -26,7 +26,7 @@ function Summary({ title, rows }: { title: string; rows: [string, number][] }) {
 
 function Trends({ days }: Pick<Dashboard, "days">) {
     return <section className="ui-panel p-5">
-        <h2 className="font-semibold">최근 30일 추이</h2>
+        <h2 className="font-semibold">일반 회원 최근 30일 추이</h2>
         <div className="mt-4 grid gap-6 sm:grid-cols-2">
             {(["signups", "requests"] as const).map(field => {
                 const peak = Math.max(...days.map(day => day[field]));
@@ -63,25 +63,34 @@ function Trends({ days }: Pick<Dashboard, "days">) {
 }
 
 function Metrics({ data }: { data: Dashboard }) {
-    const { members, signups, catalog, requests, reviews, credits } = data;
+    const { members, accounts, catalog, requests, reviews, credits, service } = data;
     return <>
-        <Trends days={data.days} />
+        <Trends days={service.days} />
         <div className="ui-panel grid gap-x-10 gap-y-5 p-5 sm:grid-cols-2">
-            <Summary title="회원 현황" rows={[["전체 계정", members.total], ["활성", members.active],
-                ["온보딩 완료", members.onboarded], ["최근 7일 가입", signups.last7], ["최근 30일 가입", signups.last30]]} />
-            <Summary title="추천 이용 현황" rows={[["최근 7일 요청", requests.last7], ["최근 30일 요청", requests.last30],
-                ["30일 내 요청 중 성공", data.completed30], ["실패·시간 초과", data.failed30],
-                ["처리 중", requests.last30 - data.completed30 - data.failed30]]} />
+            <Summary title="일반 서비스 회원" rows={[["일반 회원", accounts.general], ["이용 가능", accounts.available],
+                ["온보딩 완료", accounts.onboarded], ["이용 정지", accounts.suspended],
+                ["최근 30일 가입", service.signups.last30]]} />
+            <Summary title="전체 보존 계정" rows={[["전체 계정", members.total], ["정상 상태", members.active],
+                ["이용 정지", accounts.allSuspended], ["탈퇴 후 정리 대상", accounts.withdrawn],
+                ["일반 분류", accounts.classifiedGeneral], ["운영 계정", accounts.operations], ["테스트 계정", accounts.tests], ["미분류", accounts.unclassified],
+                ["체험 (분류와 중첩)", accounts.demos]]} />
+            <Summary title="일반 회원 페어링" rows={[["최근 7일 요청", service.requests.last7],
+                ["최근 30일 요청", service.requests.last30], ["완료", service.completed30], ["실패·시간 초과", service.failed30],
+                ["처리 중", service.requests.last30 - service.completed30 - service.failed30]]} />
+            <Summary title="전체 시스템 페어링 요청" rows={[["최근 30일 전체 요청", requests.last30],
+                ["완료", data.completed30], ["실패·시간 초과", data.failed30], ["최근 30일 운영·테스트 요청", data.internalRequests.last30]]} />
             <Summary title="사케 데이터" rows={[["등록 사케", catalog.total], ["양조장", catalog.breweries],
                 ["이미지 있음", catalog.withImage], ["이미지 없음", catalog.withoutImage]]} />
-            <Summary title="크레딧 현황" rows={[["지급", credits.issued], ["사용 확정", credits.spent],
+            <Summary title="전체 크레딧" rows={[["지급", credits.issued], ["사용 확정", credits.spent],
                 ["만료·탈퇴 소멸", credits.expired], ["유효 잔액", credits.valid]]} />
+            <Summary title="일반 회원 크레딧" rows={[["지급", service.credits.issued], ["사용 확정", service.credits.spent],
+                ["만료·소멸", service.credits.expired], ["유효 잔액", service.credits.valid]]} />
             <Summary title="제보 검수" rows={[["검수 대기", reviews.pending], ["보완 요청", reviews.revision],
                 ["승인", reviews.approved], ["반려", reviews.rejected]]} />
             <div className="text-sm leading-6 text-stone-600">
                 <h2 className="mb-2 font-semibold text-stone-800">집계 기준</h2>
-                <p>오늘을 포함한 한국 시간 기준입니다. 현재 보관 중인 기록만 집계하므로 탈퇴 정리 후 수치가 달라질 수 있습니다.</p>
-                <p className="mt-2">추천 요청에는 차감 면제와 캐시 이용이 포함됩니다. 무료 재열람은 제외합니다.</p>
+                <p>오늘을 포함한 한국 시간 기준입니다. 현재 분류로 보존 중인 과거 기록을 집계하므로 재분류나 탈퇴 정리 후 수치가 달라질 수 있습니다.</p>
+                <p className="mt-2">추천 요청에는 차감 면제와 캐시 이용이 포함됩니다. 무료 재열람은 제외합니다. 공급자 호출 수와 비용은 이 화면에 집계되지 않습니다.</p>
             </div>
         </div>
     </>;
@@ -98,8 +107,8 @@ export default function AdminPage() {
         },
     });
     const data = query.isSuccess ? query.data : undefined;
-    const highlights: [string, number][] = data ? [["활성 회원", data.members.active], ["오늘 가입", data.signups.today],
-        ["등록 사케", data.catalog.total], ["오늘 추천 요청", data.requests.today], ["검수 대기", data.reviews.pending]] : [];
+    const highlights: [string, number][] = data ? [["이용 가능 일반 회원", data.accounts.available], ["오늘 일반 회원 가입", data.service.signups.today],
+        ["등록 사케", data.catalog.total], ["오늘 일반 회원 추천", data.service.requests.today], ["검수 대기", data.reviews.pending]] : [];
     return <div className="space-y-5 tabular-nums">
         <AdminPageHeading title="대시보드" action={
             <button type="button" className="ui-button-secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>
@@ -126,6 +135,10 @@ export default function AdminPage() {
                         대기 {count.format(data.reviews.pending)} · 보완 요청 {count.format(data.reviews.revision)}
                     </span>}
                 </Link>)}
+                {!!data?.accounts.unclassified && sections.some(section => section.href === "/admin/members") &&
+                    <Link href="/admin/members?class=UNCLASSIFIED" className="inline-flex min-h-11 items-center underline underline-offset-4">
+                        미분류 계정 {count.format(data.accounts.unclassified)}개
+                    </Link>}
             </div>
         </section>
         {data && <Metrics data={data} />}

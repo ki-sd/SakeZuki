@@ -43,7 +43,7 @@ public class CreditTransactions {
     private final com.sakezuki.backend.recommend.CandidateRecommendationPolicy candidatePolicy;
 
     // 인증된 회원을 DB의 수명주기 키로 대조한다. 재가입하면 키가 달라진다.
-    boolean operatorAccount(Long member) {
+    public boolean operatorAccount(Long member) {
         String hash = auth.getOperatorAccountHash();
         return !hash.isEmpty() && mapper.operatorAccount(member, hash);
     }

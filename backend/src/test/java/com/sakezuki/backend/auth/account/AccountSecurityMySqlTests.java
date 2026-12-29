@@ -54,6 +54,7 @@ class AccountSecurityMySqlTests {
     @Autowired PlatformTransactionManager manager;
 
     @Autowired MemberLifecycle lifecycle;
+    @Autowired MemberAdminRead memberRead;
     @Autowired com.sakezuki.backend.credit.CreditTransactions credits;
     @Autowired com.sakezuki.backend.security.jwt.JwtTokenProvider tokens;
     @Autowired com.sakezuki.backend.security.CustomUserDetailsService users;
@@ -173,10 +174,10 @@ class AccountSecurityMySqlTests {
         assertEquals(401, get("/api/admin/members", old));
         assertThrows(org.springframework.security.authentication.DisabledException.class, () -> refresh.issue(suspended));
         assertEquals("ACTIVE", lifecycle.change(decoder.decode(survivor), suspended, MemberLifecycle.Action.RESUME,
-                MemberLifecycle.Reason.SUPPORT).status());
+                MemberLifecycle.Reason.SUPPORT, 1L, null).status());
         assertEquals(401, get("/api/admin/members", old));
         assertEquals(1, lifecycle.change(decoder.decode(survivor), ordinary.session.member(), MemberLifecycle.Action.REVOKE_SESSIONS,
-                MemberLifecycle.Reason.SECURITY).sessionsRevoked());
+                MemberLifecycle.Reason.SECURITY, 0L, null).sessionsRevoked());
         assertNull(refresh.currentFamily(ordinary.raw));
         assertNotNull(refresh.issue(suspended));
         db.update("DELETE FROM MEMBER_AUTHORITY WHERE member_no=? AND authority='ROLE_ADMIN'",
@@ -184,7 +185,71 @@ class AccountSecurityMySqlTests {
         assertEquals(403, get("/api/admin/members", survivor));
         assertEquals(403, assertThrows(ResponseStatusException.class,
                 () -> lifecycle.change(decoder.decode(survivor), ordinary.session.member(), MemberLifecycle.Action.SUSPEND,
-                        MemberLifecycle.Reason.ABUSE)).getStatusCode().value());
+                        MemberLifecycle.Reason.ABUSE, 1L, null)).getStatusCode().value());
+    }
+
+    @Test void memberClassificationIsVersionedAndPairingsStayWithinOwnerAndRetention() throws Exception {
+        var admin = member(true);
+        var target = member(true);
+        var other = member(true);
+        db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES (?,'ROLE_ADMIN')", admin.session.member());
+        db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES (?,'ROLE_USER')", target.session.member());
+        long no = target.session.member();
+        String nickname = "검증-" + no;
+        db.update("INSERT INTO MEMBER_ONBOARDING(member_no,display_name,stage,taste) VALUES(?,?,'PREFERENCES','DRY')", no, nickname);
+        db.update("INSERT INTO SOCIAL_ACCOUNT(member_no,provider,provider_user_id) VALUES(?,'GOOGLE',UUID()),(?,'NAVER',UUID())", no, no);
+        var jwt = decoder.decode(token(admin));
+        var search = new MemberLifecycle.Search(nickname, MemberLifecycle.Status.ACTIVE, MemberLifecycle.Kind.STANDARD,
+                MemberLifecycle.AccountClass.UNCLASSIFIED, MemberLifecycle.Method.GOOGLE, false, false,
+                null, null, MemberLifecycle.Sort.NEWEST, null);
+        assertEquals(java.util.List.of(no), lifecycle.search(jwt, search).items().stream().map(MemberLifecycle.MemberView::id).toList());
+        assertEquals("DRY", memberRead.preferences(jwt, no).taste());
+
+        db.execute("ALTER TABLE MEMBER_ADMIN_AUDIT ADD CONSTRAINT fixture_class_rollback CHECK (target_no<>" + no + ")");
+        try {
+            assertThrows(org.springframework.dao.DataAccessException.class, () -> lifecycle.change(jwt, no,
+                    MemberLifecycle.Action.CLASSIFY, MemberLifecycle.Reason.POLICY, 0L, MemberLifecycle.AccountClass.OPERATIONS));
+        } finally { db.execute("ALTER TABLE MEMBER_ADMIN_AUDIT DROP CHECK fixture_class_rollback"); }
+        assertEquals(MemberLifecycle.AccountClass.UNCLASSIFIED, lifecycle.detail(jwt, no).accountClass());
+        lifecycle.change(jwt, no, MemberLifecycle.Action.CLASSIFY, MemberLifecycle.Reason.POLICY, 0L,
+                MemberLifecycle.AccountClass.OPERATIONS);
+        assertEquals(409, assertThrows(ResponseStatusException.class, () -> lifecycle.change(jwt, no,
+                MemberLifecycle.Action.CLASSIFY, MemberLifecycle.Reason.POLICY, 0L, MemberLifecycle.AccountClass.TEST))
+                .getStatusCode().value());
+        lifecycle.change(jwt, no, MemberLifecycle.Action.CLASSIFY, MemberLifecycle.Reason.POLICY, 1L,
+                MemberLifecycle.AccountClass.OPERATIONS);
+        var audit = memberRead.audit(jwt, no, 0).items();
+        assertEquals(1, audit.size());
+        assertEquals("UNCLASSIFIED", audit.getFirst().beforeClass());
+        assertEquals("OPERATIONS", audit.getFirst().afterClass());
+        assertEquals(java.util.List.of("ROLE_USER"), memberRead.profile(jwt, no).roles());
+
+        UUID request = UUID.randomUUID();
+        db.update("""
+                INSERT INTO RECOMMEND_REQUEST(id,member_no,idempotency_key,payload_hash,kind,status,input_value,
+                    result_snapshot,created_at_epoch,expires_at_epoch)
+                VALUES(?,?,UUID(),REPEAT('0',64),'SAKE','COMPLETED','생선구이',?,UNIX_TIMESTAMP(),UNIX_TIMESTAMP()+3600)
+                """, request.toString(), no,
+                "{\"personalized\":true,\"recommendations\":[{\"no\":999999999,\"nameKo\":\"추천 당시 상품\",\"reason\":\"합성 이유\"}]}");
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> memberRead.pairing(jwt, other.session.member(), request)).getStatusCode().value());
+        assertEquals("추천 당시 상품", memberRead.pairing(jwt, no, request).results().getFirst().nameKo());
+        assertFalse(memberRead.pairing(jwt, no, request).results().getFirst().catalogExists());
+        assertEquals(Boolean.TRUE, memberRead.pairings(jwt, no, 0).requests().items().getFirst().personalized());
+        assertTrue(memberRead.credit(jwt, no, 0).ledger().items().isEmpty());
+        assertEquals(0, memberRead.submissions(jwt, no, 0, null, null, null).totals().total());
+
+        db.update("UPDATE RECOMMEND_REQUEST SET expires_at_epoch=1 WHERE id=?", request.toString());
+        var expired = memberRead.pairing(jwt, no, request);
+        assertNull(expired.request().input());
+        assertTrue(expired.results().isEmpty());
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM CREDIT_LEDGER WHERE member_no=?", Integer.class, no));
+        db.update("UPDATE MEMBER SET status='WITHDRAWN' WHERE no=?", no);
+        var masked = lifecycle.detail(jwt, no);
+        assertNull(masked.email());
+        assertNull(masked.name());
+        assertEquals(410, assertThrows(ResponseStatusException.class,
+                () -> memberRead.pairings(jwt, no, 0)).getStatusCode().value());
     }
 
     private String token(Fixture fixture) {
@@ -194,7 +259,7 @@ class AccountSecurityMySqlTests {
     private boolean suspend(String actor, long target) {
         try {
             return "SUSPENDED".equals(lifecycle.change(decoder.decode(actor), target, MemberLifecycle.Action.SUSPEND,
-                    MemberLifecycle.Reason.ABUSE).status());
+                    MemberLifecycle.Reason.ABUSE, 0L, null).status());
         } catch (ResponseStatusException denied) {
             assertEquals(401, denied.getStatusCode().value());
             return false;

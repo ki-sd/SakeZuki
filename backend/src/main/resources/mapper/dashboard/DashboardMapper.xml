@@ -7,21 +7,45 @@
         FROM MEMBER m LEFT JOIN MEMBER_ONBOARDING o ON o.member_no=m.no
     </select>
 
+    <sql id="general">m.account_class='GENERAL' AND m.demo_expires_at_epoch IS NULL AND m.status&lt;&gt;'WITHDRAWN'</sql>
+    <select id="accountMix" resultType="com.sakezuki.backend.dashboard.DashboardMapper$AccountMix">
+        SELECT COUNT(IF(<include refid="general"/>,1,NULL)) general,
+               COUNT(IF(<include refid="general"/> AND m.status='ACTIVE'
+                   AND (NOT m.onboarding_signup OR (o.stage='COMPLETE' AND o.onboarding_completed_epoch IS NOT NULL
+                      AND (m.initial_benefit_limited OR EXISTS (
+                        SELECT 1 FROM CREDIT_LEDGER l JOIN CREDIT_GRANT g ON g.member_no=l.member_no AND g.id=l.credit_grant_id
+                        WHERE l.member_no=m.no AND l.reference_id='INITIAL' AND l.kind='GRANT' AND l.delta>0
+                          AND g.source='ONBOARDING_FREE' AND g.reference_id='INITIAL' AND g.issued_amount=l.delta)))),1,NULL)) available,
+               COUNT(IF(<include refid="general"/> AND o.stage='COMPLETE' AND o.onboarding_completed_epoch IS NOT NULL,1,NULL)) onboarded,
+               COUNT(IF(<include refid="general"/> AND m.status='SUSPENDED',1,NULL)) suspended,
+               COUNT(IF(m.account_class='GENERAL',1,NULL)) classifiedGeneral,
+               COUNT(IF(m.account_class='OPERATIONS',1,NULL)) operations,
+               COUNT(IF(m.account_class='TEST',1,NULL)) tests,
+               COUNT(IF(m.account_class='UNCLASSIFIED',1,NULL)) unclassified,
+               COUNT(IF(m.demo_expires_at_epoch IS NOT NULL,1,NULL)) demos,
+               COUNT(IF(m.status='SUSPENDED',1,NULL)) allSuspended,
+               COUNT(IF(m.status='WITHDRAWN',1,NULL)) withdrawn
+        FROM MEMBER m LEFT JOIN MEMBER_ONBOARDING o ON o.member_no=m.no
+    </select>
+
     <!-- 가입 DATETIME은 DB 세션의 CURRENT_TIMESTAMP로 기록된다. KST 자정부터 경과한 일수로 묶는다. -->
     <select id="signups" resultType="com.sakezuki.backend.dashboard.DashboardMapper$Signups">
         SELECT (UNIX_TIMESTAMP(created_at) - #{start}) DIV 86400 dayIndex, COUNT(*) amount
-        FROM MEMBER
+        FROM MEMBER m
         WHERE created_at BETWEEN FROM_UNIXTIME(#{start}) AND FROM_UNIXTIME(#{now})
+        <if test="general">AND <include refid="general"/></if>
         GROUP BY dayIndex
     </select>
 
     <select id="requests" resultType="com.sakezuki.backend.dashboard.DashboardMapper$Requests">
         SELECT (created_at_epoch - #{start}) DIV 86400 dayIndex, COUNT(*) total,
-               COUNT(IF(status='COMPLETED',1,NULL)) completed,
-               COUNT(IF(status IN ('FAILED','TIMED_OUT'),1,NULL)) failed
-        FROM RECOMMEND_REQUEST
-        WHERE status IN ('RESERVED','COMPLETED','FAILED','TIMED_OUT')
+               COUNT(IF(q.status='COMPLETED',1,NULL)) completed,
+               COUNT(IF(q.status IN ('FAILED','TIMED_OUT'),1,NULL)) failed
+        FROM RECOMMEND_REQUEST q JOIN MEMBER m ON m.no=q.member_no
+        WHERE q.status IN ('RESERVED','COMPLETED','FAILED','TIMED_OUT')
           AND created_at_epoch BETWEEN #{start} AND #{now}
+        <if test="cohort == 'general'">AND <include refid="general"/></if>
+        <if test="cohort == 'internal'">AND m.account_class IN ('OPERATIONS','TEST') AND m.demo_expires_at_epoch IS NULL</if>
         GROUP BY dayIndex
     </select>
 
@@ -39,11 +63,15 @@
         SELECT COALESCE(SUM(IF(l.kind='GRANT',l.delta,0)),0) issued,
                COALESCE(SUM(IF(l.kind='COMMIT',-r.delta,0)),0) spent,
                COALESCE(SUM(IF(l.kind IN ('EXPIRE','WITHDRAW_EXPIRE'),-l.delta,0)),0) expired,
-               (SELECT COALESCE(SUM(remaining),0) FROM CREDIT_GRANT
-                WHERE expires_at_epoch IS NULL OR expires_at_epoch > #{now}) valid
+               (SELECT COALESCE(SUM(remaining),0) FROM CREDIT_GRANT g
+                <if test="general">JOIN MEMBER m ON m.no=g.member_no</if>
+                WHERE (expires_at_epoch IS NULL OR expires_at_epoch > #{now})
+                <if test="general">AND <include refid="general"/></if>) valid
         FROM CREDIT_LEDGER l
+        <if test="general">JOIN MEMBER m ON m.no=l.member_no</if>
         LEFT JOIN CREDIT_LEDGER r ON l.kind='COMMIT' AND r.kind='RESERVE'
             AND r.member_no=l.member_no AND r.reference_id=l.reference_id
+        <if test="general">WHERE <include refid="general"/></if>
     </select>
 
     <select id="reviews" resultType="com.sakezuki.backend.dashboard.DashboardMapper$Reviews">

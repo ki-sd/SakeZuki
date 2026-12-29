@@ -106,6 +106,7 @@ public class AuthServiceImpl implements AuthService {
         var member = new MemberVO();
         member.setName("체험 회원");
         member.setDemoExpiresAtEpoch(expires);
+        member.setAccountClass("TEST");
         mService.createMember(member);
         var details = userDetailsService.loadUserByMemberNo(member.getNo());
         return response(details, refreshTokens.issue(member.getNo(), expires, LoginMethod.DEMO, null, device));
@@ -131,6 +132,7 @@ public class AuthServiceImpl implements AuthService {
         if (email != null && (email.toLowerCase(java.util.Locale.ROOT).endsWith(DEMO_DOMAIN) || mService.getLoginData(email) != null))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다. 기존 계정으로 로그인해 주세요.");
         var member = new MemberVO();
+        member.setAccountClass("GENERAL");
         member.setEmail(email);
         member.setName(name);
         member.setPhone(phone);

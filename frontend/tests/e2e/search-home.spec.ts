@@ -99,9 +99,9 @@ for (const role of ["LOGIN", "ADMIN"] as const) {
             await admin.click();
             const report = await response;
             expect(report.status()).toBe(200);
-            const { members } = await report.json();
-            await expect(page.locator("dl > div").filter({ has: page.getByText("활성 회원", { exact: true }) })
-                .locator("dd")).toHaveText(members.active.toLocaleString("ko-KR"));
+            const { accounts } = await report.json();
+            await expect(page.locator("dl > div").filter({ has: page.getByText("이용 가능 일반 회원", { exact: true }) })
+                .locator("dd")).toHaveText(accounts.available.toLocaleString("ko-KR"));
             await expect(page).toHaveURL("/admin");
             await expect(current).toHaveText("관리자 페이지");
             await expect(page.getByRole("heading", { name: "대시보드" })).toBeVisible();

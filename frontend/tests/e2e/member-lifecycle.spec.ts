@@ -156,29 +156,68 @@ test("admin filters, changes member state and handles the final administrator gu
     await page.setViewportSize({ width: 390, height: 900 });
     await session(page, { admin: true, enabled: true });
     await page.route("**/api/admin/dashboard", route => route.fulfill({ status: 503 }));
-    const target: AdminMember = { id: 12, status: "ACTIVE", kind: "STANDARD", password: true, google: false, naver: true, sessions: 3 };
+    const target: AdminMember = { id: 12, status: "ACTIVE", kind: "STANDARD", password: true, google: false,
+        naver: true, sessions: 3, name: "격리 회원", email: "member@example.invalid", joinedAt: "2026-12-18T09:00:00",
+        accountClass: "UNCLASSIFIED", revision: 0, admin: false, onboarded: true, withdrawnAt: null, onboardingRequired: false };
     let writes = 0;
+    const audit: { operation: string; beforeStatus: string; afterStatus: string; beforeClass?: string; afterClass?: string }[] = [];
     await page.route("**/api/admin/sake-submissions/access", route => route.fulfill({ status: 204 }));
-    await page.route("**/api/admin/members?*", route => {
-        const params = new URL(route.request().url()).searchParams;
-        if (params.get("after") === "12") return route.fulfill({ json: { items: [{ ...target, id: 24 }], nextAfter: null } });
-        if (params.get("id") === "12") {
-            expect(params.get("status")).toBe("ACTIVE");
-            expect(params.get("kind")).toBe("STANDARD");
-            expect(params.get("after")).toBe("0");
+    await page.route("**/api/admin/members/search", route => {
+        const filter = route.request().postDataJSON();
+        if (filter.after === 12) return route.fulfill({ json: { items: [{ ...target, id: 24 }], nextAfter: null } });
+        if (filter.q === "member@example.invalid") {
+            expect(filter.status).toBe("ACTIVE");
+            expect(filter.kind).toBe("STANDARD");
+            expect(filter.after).toBe(0);
         }
-        return route.fulfill({ json: { items: [target], nextAfter: params.get("id") ? null : 12 } });
+        return route.fulfill({ json: { items: [target], nextAfter: filter.q ? null : 12 } });
     });
     await page.route("**/api/admin/members/12", route => route.fulfill({ json: target }));
+    await page.route("**/api/admin/members/12/profile", route => route.fulfill({ json: {
+        roles: ["ROLE_USER"], initialGranted: true, initialLimited: false, lastRetainedSessionAt: 1770323200,
+    } }));
+    await page.route("**/api/admin/members/12/preferences", route => route.fulfill({ json: {
+        stage: "COMPLETE", taste: "DRY", purpose: "PAIRING", personalization: false, completedAt: 1770323200,
+    } }));
+    await page.route("**/api/admin/members/12/credits*", route => route.fulfill({ json: {
+        current: { accountPresent: true, balance: 7, availableBalance: 3, freeRemainingToday: 3, freeDailyLimit: 3 },
+        operatorExempt: false, totals: { issued: 10, spent: 3, reserved: 0, refunded: 1, expired: 0 },
+        ledger: {items: [{ id: 4, at: 1770323200, kind: "COMMIT", delta: 0, amount: 1, balanceAfter: 7, reference: "fixture" }], next: null},
+    } }));
+    const pairing = { id: "a9b93123-b714-40cc-a172-5e6f8da2f2b0", kind: "SAKE", input: "생선구이", status: "COMPLETED",
+        createdAt: 1770323200, resultCount: 1, charged: 1, snapshotAvailable: true };
+    await page.route("**/api/admin/members/12/pairings?*", route => route.fulfill({ json: {
+        usage: { total: 1, completed: 1, failed: 0, reserved: 0, spent: 1, lastAt: 1770323200 },
+        requests: {items: [pairing], next: null},
+    } }));
+    await page.route("**/api/admin/members/12/pairings/" + pairing.id, route => route.fulfill({ json: {
+        request: pairing, results: [{ sakeNo: 47, catalogExists: true, nameKo: "추천 당시 사케", reason: "시험 추천 이유" }],
+    } }));
+    await page.route("**/api/admin/members/12/submissions?*", route => route.fulfill({ json: {
+        totals: { total: 1, pending: 1, revision: 0, approved: 0, rejected: 0, cancelled: 0 },
+        requests: { items: [{ id, status: "PENDING", nameKo: "합성 사케 제보", createdAt: "2026-12-18T08:00:00",
+            updatedAt: "2026-12-18T08:00:00", reviewer: null, sakeNo: null }], next: null },
+    } }));
+    await page.route("**/api/admin/members/12/audit?*", route => route.fulfill({ json: {
+        items: audit.map((row, index) => ({ ...row, id: index, actor: 7, at: 1770323200, reason: "SECURITY", revokedCount: 0 })),
+        next: null,
+    } }));
     await page.route("**/api/admin/members/12/actions", route => {
-        const { action, reason } = route.request().postDataJSON();
+        const { action, reason, revision, accountClass } = route.request().postDataJSON();
+        expect(revision).toBe(target.revision);
         expect(reason).toBe("SECURITY");
         writes++;
         if (writes === 1) return route.fulfill({ status: 409 });
-        const sessionsRevoked = action === "RESUME" ? 0 : target.sessions;
+        const sessionsRevoked = action === "RESUME" || action === "CLASSIFY" ? 0 : target.sessions;
+        const beforeStatus = target.status;
+        const beforeClass = target.accountClass;
         if (action === "SUSPEND") target.status = "SUSPENDED";
         if (action === "RESUME") target.status = "ACTIVE";
+        if (action === "CLASSIFY") target.accountClass = accountClass;
         target.sessions -= sessionsRevoked;
+        target.revision++;
+        audit.push({ operation: action, beforeStatus, afterStatus: target.status,
+            beforeClass: action === "CLASSIFY" ? beforeClass : undefined, afterClass: accountClass });
         return route.fulfill({ json: { status: target.status, sessionsRevoked } });
     });
     await page.goto("/admin");
@@ -187,12 +226,28 @@ test("admin filters, changes member state and handles the final administrator gu
     await expect(page.getByRole("link", { name: "회원 #24" })).toBeVisible();
     await page.getByLabel("회원 상태").selectOption("ACTIVE");
     await page.getByLabel("회원 종류").selectOption("STANDARD");
-    await page.getByLabel("회원 번호").fill("12");
+    await page.getByLabel("닉네임, 이메일 또는 회원 번호").fill("member@example.invalid");
     await page.getByRole("button", { name: "검색" }).click();
     await expect(page.getByRole("button", { name: "이전 페이지" })).toBeDisabled();
     await page.screenshot({ path: info.outputPath("admin-members-390.png") });
     await page.getByRole("link", { name: "회원 #12" }).click();
     const dialog = page.getByRole("dialog");
+    await expect(page.getByRole("tab")).toHaveCount(6);
+    await page.getByRole("tab", { name: "취향 및 온보딩" }).click();
+    await expect(page.getByText("드라이한 맛")).toBeVisible();
+    await page.getByRole("tab", { name: "크레딧" }).click();
+    await expect(page.getByText("수량 1 · 잔액 7")).toBeVisible();
+    await page.getByRole("tab", { name: "페어링 이용 내역" }).click();
+    await page.getByRole("button", { name: "요청 상세" }).click();
+    await expect(page.getByText(/추천 당시 사케/)).toBeVisible();
+    await expect(page.getByRole("link", { name: "현재 상품 상세" })).toHaveAttribute("href", "/admin/sakes/47");
+    await page.getByRole("tab", { name: "사케 제보" }).click();
+    await expect(page.getByRole("link", { name: "제보 검수", exact: true })).toHaveAttribute("href", `/admin/submissions/${id}?member=12`);
+    await page.getByRole("tab", { name: "기본 정보" }).click();
+    await expect(page.getByText("member@example.invalid")).toBeVisible();
+    await page.getByRole("button", { name: "이용 정지", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: "이용 정지 확정" })).toBeDisabled();
+    await dialog.getByRole("button", { name: "돌아가기" }).click();
     for (const [index, action] of ["이용 정지", "이용 정지", "이용 정지 해제", "전체 세션 강제 폐기"].entries()) {
         if (index === 1) await expect(dialog.getByRole("alert")).toContainText("마지막 활성 관리자");
         if (!await dialog.isVisible()) await page.getByRole("button", { name: action, exact: true }).click();
@@ -205,9 +260,16 @@ test("admin filters, changes member state and handles the final administrator gu
         } else await expect(dialog).toHaveCount(0, { timeout: 3000 });
     }
     expect(writes).toBe(4);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.screenshot({ path: info.outputPath("admin-member-1440.png") });
+    await page.getByRole("button", { name: "계정 분류 변경", exact: true }).click();
+    await dialog.getByLabel("새 계정 분류").selectOption("OPERATIONS");
+    await dialog.getByLabel("조치 사유").selectOption("SECURITY");
+    await dialog.getByRole("button", { name: "계정 분류 변경 확정" }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole("tab", { name: "관리 이력" }).click();
+    await expect(page.getByText("미분류 → 운영 계정")).toBeVisible();
+    await captureAdmin(page, info, "admin-member-audit");
+    await page.getByRole("link", { name: "회원 목록", exact: true }).click();
+    await expect(page.getByLabel("닉네임, 이메일 또는 회원 번호")).toHaveValue("member@example.invalid");
 });
 
 test("onboarding completes when the initial benefit is limited", async ({ page }) => {
@@ -266,7 +328,12 @@ test("dashboard separates loading, failure and empty periods on manual refresh",
             catalog: { total: 0, breweries: 0, withImage: 0, withoutImage: 0 },
             credits: { issued: 0, spent: 0, expired: 0, valid: 0 },
             reviews: { pending: 0, revision: 0, approved: 0, rejected: 0 },
-            signups: period, requests: period, completed30: 0, failed30: 0,
+            signups: period, requests: period, completed30: 0, failed30: 0, internalRequests: period,
+            accounts: { general: 1, available: 1, onboarded: 0, suspended: 0, classifiedGeneral: 1, operations: 0, tests: 0,
+                unclassified: 0, demos: 0, allSuspended: 0, withdrawn: 0 },
+            service: { signups: period, requests: period, completed30: 0, failed30: 0,
+                credits: { issued: 0, spent: 0, expired: 0, valid: 0 },
+                days: Array.from({ length: 30 }, (_, i) => ({ date: "2025-01-" + String(i + 2).padStart(2, "0"), signups: 0, requests: 0 })) },
             days: Array.from({ length: 30 }, (_, i) => ({
                 date: "2025-01-" + String(i + 2).padStart(2, "0"), signups: 0, requests: 0,
             })),

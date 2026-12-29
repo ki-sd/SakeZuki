@@ -31,7 +31,7 @@ function revisionFields(revision: ReviewRevision) {
     ] as const;
 }
 
-function AdminPreview({ id, asset }: { id: string; asset: string }) {
+export function AdminPreview({ id, asset }: { id: string; asset: string }) {
     const deny = useAdminDenied();
     const [preview, setPreview] = useState<string | null>(null);
     const [error, setError] = useState("");
