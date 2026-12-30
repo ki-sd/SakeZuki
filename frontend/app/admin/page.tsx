@@ -6,19 +6,20 @@ import { getDashboard, type Dashboard } from "@/app/api/dashboard";
 import AdminPageHeading from "@/components/admin/AdminPageHeading";
 import { useAdminDenied } from "@/components/admin/AdminBoundary";
 import { useAdminSections } from "@/components/admin/AdminNavigation";
+import { rate } from "@/components/admin/RecommendationAdminUi";
 
 const count = new Intl.NumberFormat("ko-KR");
 const stamp = new Intl.DateTimeFormat("ko-KR", {
     timeZone: "Asia/Seoul", dateStyle: "medium", timeStyle: "medium", hour12: false,
 });
 
-function Summary({ title, rows }: { title: string; rows: [string, number][] }) {
+function Summary({ title, rows }: { title: string; rows: [string, number | string][] }) {
     return <section>
         <h2 className="mb-2 font-semibold">{title}</h2>
         <dl className="divide-y divide-stone-100 text-sm">
             {rows.map(([label, value]) => <div key={label} className="flex justify-between gap-2 py-2">
                 <dt className="text-stone-600">{label}</dt>
-                <dd className="font-medium">{count.format(value)}</dd>
+                <dd className="font-medium">{typeof value === "number" ? count.format(value) : value}</dd>
             </div>)}
         </dl>
     </section>;
@@ -76,6 +77,7 @@ function Metrics({ data }: { data: Dashboard }) {
                 ["체험 (분류와 중첩)", accounts.demos]]} />
             <Summary title="일반 회원 페어링" rows={[["최근 7일 요청", service.requests.last7],
                 ["최근 30일 요청", service.requests.last30], ["완료", service.completed30], ["실패·시간 초과", service.failed30],
+                ["성공률", rate(service.completed30, service.completed30 + service.failed30)],
                 ["처리 중", service.requests.last30 - service.completed30 - service.failed30]]} />
             <Summary title="전체 시스템 페어링 요청" rows={[["최근 30일 전체 요청", requests.last30],
                 ["완료", data.completed30], ["실패·시간 초과", data.failed30], ["최근 30일 운영·테스트 요청", data.internalRequests.last30]]} />
