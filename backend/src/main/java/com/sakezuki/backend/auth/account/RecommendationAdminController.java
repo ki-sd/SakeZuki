@@ -3,6 +3,7 @@ package com.sakezuki.backend.auth.account;
 import java.time.LocalDate;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -29,7 +30,8 @@ class RecommendationAdminController {
 
     @GetMapping("/analytics")
     ResponseEntity<RecommendationAdminRead.Analytics> analytics(@AuthenticationPrincipal Jwt jwt,
-            @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate through,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate through,
             @RequestParam(defaultValue = "GENERAL") RecommendationAdminRead.Scope scope) {
         return body(read.analytics(jwt, from, through, scope));
     }

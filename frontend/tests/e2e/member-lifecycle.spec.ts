@@ -634,14 +634,22 @@ test("recommendation admin restores search, reads the snapshot and handles analy
     await page.getByRole("link", { name: "목록으로" }).click();
     await expect(page.getByLabel("음식명")).toHaveValue("야키토리");
 
-    let calls = 0;
+    let analyticsUnavailable = true;
     await page.route("**/api/admin/recommendations/analytics?*", route => {
-        if (++calls === 1) return route.fulfill({ status: 500, json: { message: "합성 조회 오류" } });
+        if (analyticsUnavailable) return route.fulfill({ status: 500, json: { message: "합성 조회 오류" } });
         const params = new URL(route.request().url()).searchParams;
         const counts = { requested: 4, completed: 2, failed: 1, timedOut: 0, reserved: 1 };
+        const from = params.get("from")!;
+        const through = params.get("through")!;
+        const start = Date.parse(from);
+        const days = Array.from({ length: (Date.parse(through) - start) / 86400000 + 1 }, (_, index) => ({
+            date: new Date(start + index * 86400000).toISOString().slice(0, 10),
+            requested: index < 4 ? 1 : 0, completed: index < 2 ? 1 : 0,
+            failed: index === 2 ? 1 : 0, reserved: index === 3 ? 1 : 0, timedOut: 0,
+        }));
         return route.fulfill({ json: {
-            from: params.get("from"), through: params.get("through"), scope: params.get("scope"),
-            totals: { ...counts, members: 2, spent: 1 }, days: [{ ...counts, date: params.get("from") }], foodRequests: 4,
+            from, through, scope: params.get("scope"),
+            totals: { ...counts, members: 2, spent: 1 }, days, foodRequests: 4,
             foods: [{ label: "야키토리 소금", requested: 2, completed: 1 }],
             sakes: [{ sakeNo: 23, savedName: "저장된 사케명", catalogExists: true, appearances: 2, requests: 2, firstPlace: 1, averageRank: 1.5 }],
             timing: { samples: 0, averageSeconds: null, p50Seconds: null, p95Seconds: null },
@@ -649,7 +657,10 @@ test("recommendation admin restores search, reads the snapshot and handles analy
         } });
     });
     await page.getByRole("link", { name: "이용 통계" }).click();
-    await page.getByRole("button", { name: "다시 조회" }).click();
+    const retry = page.getByRole("button", { name: "다시 조회" });
+    await expect(retry).toBeVisible();
+    analyticsUnavailable = false;
+    await retry.click();
     await expect(page.getByText("66.67%", { exact: true })).toBeVisible();
     await expect(page.getByText(/미수집 지표/)).toBeVisible();
     await page.getByLabel("계정 분류").selectOption("TEST");

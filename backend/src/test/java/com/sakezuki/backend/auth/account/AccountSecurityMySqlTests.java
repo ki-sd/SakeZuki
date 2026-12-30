@@ -268,7 +268,10 @@ class AccountSecurityMySqlTests {
         var analytics = recommendationHttp(route + "/analytics", bearer);
         assertEquals(200, analytics.statusCode());
         assertTrue(analytics.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
+        assertEquals(200, recommendationHttp(route + "/analytics?from=2023-01-05&through=2023-01-05", bearer).statusCode());
         assertEquals(400, recommendationHttp(route + "/analytics?from=2020-01-01", bearer).statusCode());
+        assertEquals(400, recommendationHttp(route + "/analytics?from=invalid", bearer).statusCode());
+        assertEquals(401, recommendationHttp(route + "/search", null).statusCode());
         var read = recommendationHttp(route + "/search", bearer);
         assertEquals(200, read.statusCode());
         assertTrue(read.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
@@ -318,11 +321,20 @@ class AccountSecurityMySqlTests {
                        (?,?,'RESERVE',-1,8,?),(?,?,'REFUND',1,9,?)
                 """, general, paid.toString(), boundary, general, paid.toString(), boundary + 2,
                 general, failed.toString(), boundary + 1, general, failed.toString(), boundary + 2);
+        db.update("""
+                INSERT INTO RECOMMEND_CANDIDATE_EVALUATION(evaluation_namespace,food_key,generation,
+                    food_label,model,prompt_version,retrieval_version,payload,generated_at,expires_at)
+                VALUES (REPEAT('a',64),REPEAT('a',64),UUID(),'합성 음식','isolated','test','test',
+                    JSON_OBJECT('candidates',JSON_ARRAY(1,2,3)),?,?),
+                       (REPEAT('a',64),REPEAT('b',64),UUID(),'선점 음식','isolated','test','test',NULL,NULL,?),
+                       (REPEAT('a',64),REPEAT('c',64),UUID(),'만료 음식','isolated','test','test',NULL,NULL,1)
+                """, later - 3600, later, later);
         var scope = RecommendationAdminRead.Scope.GENERAL;
         var report = recommendations.analytics(jwt, date, date, scope);
         assertEquals(new RecommendationAdminRead.Totals(6,3,1,1,1,1,1), report.totals());
         assertEquals(List.of(new RecommendationAdminRead.Day(date,6,3,1,1,1)), report.days());
         assertEquals(5, report.foodRequests());
+        assertTrue(report.cache().ready() >= 1 && report.cache().pending() >= 1 && report.cache().expired() >= 1);
         assertEquals(List.of(new RecommendationAdminRead.Food("야키토리 소금",2,1)), report.foods());
         assertEquals(List.of(new RecommendationAdminRead.Sake(9999991,"당시 사케",false,2,1,1,2),
                 new RecommendationAdminRead.Sake(9999992,"두 번째 사케",false,1,1,0,2)), report.sakes());
