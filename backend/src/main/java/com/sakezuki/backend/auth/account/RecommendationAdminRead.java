@@ -240,7 +240,7 @@ class RecommendationAdminRead {
         return db.sql("""
                 WITH exposure AS (
                     SELECT j.sakeNo,MAX(j.savedName) savedName,COUNT(*) appearances,COUNT(DISTINCT q.id) requests,
-                           COUNT(IF(j.saved_rank=1,1,NULL)) firstPlace,AVG(j.position) averageRank
+                           COUNT(IF(j.saved_rank=1,1,NULL)) firstPlace,AVG(j.saved_rank) averageRank
                 """ + FROM + """
                     JOIN JSON_TABLE(
                         IF(q.kind='SAKE' AND (%s),q.result_snapshot,JSON_OBJECT()),
