@@ -611,6 +611,8 @@ test("recommendation admin restores search, reads the snapshot and handles analy
             selectedSake: null, results: [{ sakeNo: 23, catalogExists: true, nameKo: "저장된 사케명", nameJa: "日本酒",
                 brewery: "합성 양조장", reason: "추천 당시의 합성 설명" }] },
         completedSeconds: 2, events: [{ kind: "RESERVE", quantity: 1, occurredAt: time }],
+        observation: { cache: "HIT", legacyReuse: false, transportComplete: true, totalMillis: 12,
+            stageMillis: { CACHE: 7, VALIDATION_RANK: 2 }, failure: null, attempts: [] },
     } }));
     await page.goto("/admin/recommendations");
     await page.getByLabel("음식명").fill("야키토리");
@@ -630,6 +632,7 @@ test("recommendation admin restores search, reads the snapshot and handles analy
     await expect(page.getByText("미적용", { exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "합성 회원 #15" })).toHaveAttribute("href", "/admin/members/15");
     await expect(page.getByRole("link", { name: "현재 사케 정보" })).toHaveAttribute("href", "/admin/sakes/23");
+    await expect(page.getByText(/Gemini 전송 0건/)).toBeVisible();
     await captureAdmin(page, info, "recommendation-detail");
     await page.getByRole("link", { name: "목록으로" }).click();
     await expect(page.getByLabel("음식명")).toHaveValue("야키토리");
@@ -654,6 +657,16 @@ test("recommendation admin restores search, reads the snapshot and handles analy
             sakes: [{ sakeNo: 23, savedName: "저장된 사케명", catalogExists: true, appearances: 2, requests: 2, firstPlace: 1, averageRank: 1.5 }],
             timing: { samples: 0, averageSeconds: null, p50Seconds: null, p95Seconds: null },
             cache: { ready: 0, pending: 0, expired: 0 },
+            observation: params.get("scope") === "TEST" ? undefined : {
+                coverage: { observed: 2, completeTransport: 2, completeAttempts: 2, cacheEligible: 2, hit: 1, miss: 1, recheckHit: 0,
+                    cacheError: 0, cacheUnobserved: 0, notApplicable: 0, withoutCalls: 1, reusedWithoutCalls: 1,
+                    legacyWithoutCalls: 0, timedOutRequests: 0 },
+                usage: { model: null, attempts: 2, succeeded: 1, failed: 1, retries: 1, timeouts: 0, limited: 1,
+                    inputTokens: 10, outputTokens: 2, totalTokens: 12, cachedTokens: null, thoughtTokens: null, missingUsage: 1 },
+                models: [], days: [{ date: from, observed: 2, attempts: 2 }],
+                latency: [{ metric: "REQUEST", samples: 2, averageMillis: 11, p50Millis: 4, p95Millis: 18 }],
+                failures: [{ type: "UNOBSERVED", requests: 1 }],
+            },
         } });
     });
     await page.getByRole("link", { name: "이용 통계" }).click();
@@ -663,9 +676,13 @@ test("recommendation admin restores search, reads the snapshot and handles analy
     await retry.click();
     await expect(page.getByText("66.67%", { exact: true })).toBeVisible();
     await expect(page.getByText(/미수집 지표/)).toBeVisible();
+    await expect(page.getByText(/전체 4건 중 관측 2건/)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "공용 캐시 효율" })).toBeVisible();
+    await captureAdmin(page, info, "recommendation-observed", true);
     await page.getByLabel("계정 분류").selectOption("TEST");
     await page.getByRole("button", { name: "최근 7일" }).click();
     await expect(page.getByText(/KST\) · 테스트 계정/)).toBeVisible();
+    await expect(page.getByText(/관측 표본이 없습니다/)).toBeVisible();
     await captureAdmin(page, info, "recommendation-analytics", true);
 });
 

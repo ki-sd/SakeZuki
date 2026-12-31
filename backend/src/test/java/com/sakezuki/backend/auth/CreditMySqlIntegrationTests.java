@@ -78,6 +78,7 @@ class CreditMySqlIntegrationTests {
     @Autowired FixtureClock clock;
     @Autowired CatalogReadHook catalogReadHook;
     @MockitoBean GeminiRecommendService gemini;
+    @MockitoSpyBean org.springframework.jdbc.core.simple.JdbcClient observationJdbc;
     @MockitoSpyBean CandidateRecommendationPolicy candidatePolicy;
     @Autowired com.sakezuki.backend.recommend.service.RecommendService recommend;
     @Autowired com.sakezuki.backend.recommend.mapper.RecommendMapper recommendMapper;
@@ -545,12 +546,36 @@ class CreditMySqlIntegrationTests {
         verifyNoInteractions(gemini);
         var request=mapper.byKey(member,key);
         assertNull(mapper.byId(member(),request.id()));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM RECOMMEND_OBSERVATION WHERE request_id=? "
+                + "AND JSON_LENGTH(metrics,'$.attempts')=0 AND metrics->>'$.legacyReuse'='true'", Integer.class, request.id()));
         assertEquals(1,mapper.history(member,Instant.now().getEpochSecond(),0).size());
         db.update("UPDATE RECOMMEND_REQUEST SET expires_at_epoch=0 WHERE id=?",request.id());
         assertEquals(410,assertThrows(ResponseStatusException.class,()->paid.recommend(member,key,"SAKE",food,null)).getStatusCode().value());
         maintenance.recover(); assertNull(mapper.byId(member,request.id()).resultSnapshot());
         assertEquals(3,mapper.entries(member,0).size());
     }
+    @Test void observationInsertFailureLeavesRecommendationAndRefundIntact() {
+        verify(member, UUID.randomUUID().toString());
+        doThrow(new org.springframework.dao.DataAccessResourceFailureException("synthetic observation failure"))
+                .when(observationJdbc).sql(startsWith("INSERT INTO RECOMMEND_OBSERVATION("));
+        String food = "observation-" + UUID.randomUUID();
+        for (Long sake : db.queryForList("SELECT no FROM SAKE ORDER BY no LIMIT 3",Long.class))
+            db.update("INSERT INTO RECOMMEND_SAKE(food,sake_no,reason) VALUES(?,?,?)",food,sake,"fixture");
+        String key = UUID.randomUUID().toString();
+        String snapshot = paid.recommend(member,key,"SAKE",food,null);
+        assertEquals(snapshot,paid.recommend(member,key,"SAKE",food,null));
+        assertEquals(9,mapper.balance(member));
+        assertEquals("COMPLETED",mapper.byKey(member,key).status());
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM RECOMMEND_OBSERVATION WHERE request_id=?",
+                Integer.class,mapper.byKey(member,key).id()));
+
+        when(gemini.analyzeFood(anyString())).thenThrow(new IllegalStateException("synthetic model failure"));
+        String failedKey = UUID.randomUUID().toString();
+        assertThrows(IllegalStateException.class,()->paid.recommend(member,failedKey,"SAKE",food+"-missing",null));
+        assertEquals("FAILED",mapper.byKey(member,failedKey).status());
+        assertEquals(9,mapper.balance(member));
+    }
+
     @Test void generationFailureRefundsAndFailedKeyNeverChargesAgain() {
         verify(member,UUID.randomUUID().toString());
         when(gemini.analyzeFood(anyString())).thenThrow(new IllegalStateException("external failure"));
@@ -675,7 +700,12 @@ class CreditMySqlIntegrationTests {
         long miss=System.nanoTime()-missStarted;
         assertEquals(List.of(ids.get(1),ids.get(0),ids.get(3)),recommendationIds(snapshot));
         assertTrue(json.readTree(snapshot).path("personalized").asBoolean());
-        String shared=paid.recommend(other,UUID.randomUUID().toString(),"SAKE","소금으로 구운 닭꼬치",null);
+        String warmKey=UUID.randomUUID().toString();
+        String shared=paid.recommend(other,warmKey,"SAKE","소금으로 구운 닭꼬치",null);
+        assertEquals("MISS", db.queryForObject("SELECT metrics->>'$.cache' FROM RECOMMEND_OBSERVATION WHERE request_id=?",
+                String.class, mapper.byKey(member,key).id()));
+        assertEquals("HIT", db.queryForObject("SELECT metrics->>'$.cache' FROM RECOMMEND_OBSERVATION WHERE request_id=? "
+                + "AND JSON_LENGTH(metrics,'$.attempts')=0", String.class, mapper.byKey(other,warmKey).id()));
         assertEquals(ids.subList(0,3),recommendationIds(shared));
         assertFalse(json.readTree(shared).has("personalized"));
         String commonPayload=db.queryForObject("SELECT payload FROM RECOMMEND_CANDIDATE_EVALUATION WHERE food_label='야키토리 소금'",

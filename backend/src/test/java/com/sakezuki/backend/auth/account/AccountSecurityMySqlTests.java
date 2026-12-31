@@ -1,6 +1,8 @@
 package com.sakezuki.backend.auth.account;
 
 import com.sakezuki.backend.auth.service.RefreshTokenService;
+import com.sakezuki.backend.recommend.observation.ObservationStore;
+import com.sakezuki.backend.recommend.observation.RecommendationObservation.*;
 import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -57,6 +59,7 @@ class AccountSecurityMySqlTests {
     @Autowired MemberLifecycle lifecycle;
     @Autowired MemberAdminRead memberRead;
     @Autowired RecommendationAdminRead recommendations;
+    @Autowired ObservationStore observations;
     @Autowired com.sakezuki.backend.credit.CreditTransactions credits;
     @Autowired com.sakezuki.backend.security.jwt.JwtTokenProvider tokens;
     @Autowired com.sakezuki.backend.security.CustomUserDetailsService users;
@@ -407,6 +410,52 @@ class AccountSecurityMySqlTests {
         assertTrue(refundedDetail.refunded());
         assertNull(refundedDetail.charged());
         assertEquals(0, recommendations.analytics(jwt, date, date, scope).totals().spent());
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void recommendationObservationsUseKstScopeRetentionAndDistinctTransportSamples() {
+        var admin = member(true);
+        db.update("INSERT INTO MEMBER_AUTHORITY(member_no,authority) VALUES (?,'ROLE_ADMIN')", admin.session.member());
+        var jwt = decoder.decode(token(admin));
+        long member = recommendationMember("GENERAL", "ACTIVE");
+        var date = java.time.LocalDate.of(2024, 8, 14);
+        long midnight = date.atStartOfDay(java.time.ZoneId.of("Asia/Seoul")).toEpochSecond();
+        long retained = java.time.Instant.now().plusSeconds(3600).getEpochSecond();
+        var empty = new Metrics(Cache.HIT, false, true, 4, java.util.Map.of(), null, List.of());
+        UUID hit = recommendation(member, midnight, "SAKE", "COMPLETED", null, null, retained);
+        UUID miss = recommendation(member, midnight + 1, "SAKE", "COMPLETED", null, null, retained);
+        UUID old = recommendation(member, midnight + 2, "SAKE", "FAILED", null, null, null);
+        UUID earlier = recommendation(member, midnight - 1, "SAKE", "COMPLETED", null, null, retained);
+        observations.save(hit.toString(), empty);
+        observations.save(earlier.toString(), empty);
+        observations.save(miss.toString(), new Metrics(Cache.MISS, false, true, 12, java.util.Map.of(), null,
+                List.of(new Attempt("fixture-model", 429, 2, false, false, null),
+                        new Attempt("fixture-model", 200, 4, true, false, new Tokens(3, 2, 5, null, 1)))));
+        observations.save(miss.toString(), empty);
+        assertNull(recommendations.detail(jwt, old).observation());
+        assertTrue(recommendations.detail(jwt, hit).observation().attempts().isEmpty());
+        var scope = RecommendationAdminRead.Scope.GENERAL;
+        var report = recommendations.analytics(jwt,date,date,scope).observation();
+        assertEquals(2, report.coverage().observed());
+        assertEquals(1, report.coverage().withoutCalls());
+        assertEquals(1, report.coverage().reusedWithoutCalls());
+        assertEquals(2, report.usage().attempts());
+        assertEquals(1, report.usage().retries());
+        assertEquals(1, report.usage().limited());
+        assertEquals(1, report.usage().missingUsage());
+        assertEquals(Long.valueOf(3), report.usage().inputTokens());
+        assertNull(report.usage().cachedTokens());
+        assertEquals(List.of(new RecommendationObservationRead.FailureCount("UNOBSERVED",1)),report.failures());
+        assertEquals(List.of(new RecommendationObservationRead.UsageDay(date,2,2)),report.days());
+        assertEquals("fixture-model",report.models().getFirst().model());
+        assertEquals(2, report.latency().stream().filter(x -> x.metric().equals("PROVIDER")).findFirst().orElseThrow().samples());
+        db.update("UPDATE RECOMMEND_OBSERVATION SET expires_at_epoch=1 WHERE request_id=?", miss.toString());
+        assertNull(recommendations.detail(jwt, miss).observation());
+        assertEquals(1,recommendations.analytics(jwt,date,date,scope).observation().coverage().observed());
+        db.update("UPDATE MEMBER SET status='WITHDRAWN' WHERE no=?",member);
+        assertEquals(0,recommendations.analytics(jwt,date,date,scope).observation().coverage().observed());
+        assertEquals(404, assertThrows(ResponseStatusException.class, () -> recommendations.detail(jwt, hit)).getStatusCode().value());
     }
 
     private java.net.http.HttpResponse<String> recommendationHttp(String path, String bearer) throws Exception {
