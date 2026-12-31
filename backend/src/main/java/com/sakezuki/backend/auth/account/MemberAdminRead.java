@@ -105,14 +105,15 @@ class MemberAdminRead {
         return new CreditView(credits.summary(member), credits.operatorAccount(member), totals, page(entries, page));
     }
 
-    private static final String SNAPSHOT = """
-            q.status='COMPLETED' AND q.expires_at_epoch>:now AND q.result_snapshot IS NOT NULL
+    static final String SNAPSHOT = """
+            q.status='COMPLETED' AND q.expires_at_epoch>:now AND JSON_VALID(q.result_snapshot)
             """;
     private static final String PAIRING = """
             SELECT q.id,q.kind,q.status,IF(q.status='COMPLETED' AND NOT COALESCE((%1$s),FALSE),NULL,q.input_value) input,q.created_at_epoch createdAt,q.expires_at_epoch expiresAt,
                 IF(%1$s,JSON_LENGTH(JSON_EXTRACT(q.result_snapshot,IF(q.kind='SAKE','$.recommendations','$.recommends'))),NULL) resultCount,
-                IF(%1$s AND JSON_UNQUOTE(JSON_EXTRACT(q.result_snapshot,'$.personalized'))='true',TRUE,NULL) personalized,
-                IF(c.id IS NOT NULL AND r.id IS NOT NULL,-r.delta,
+                IF(%1$s, CASE JSON_UNQUOTE(JSON_EXTRACT(q.result_snapshot,'$.personalized'))
+                    WHEN 'true' THEN TRUE WHEN 'false' THEN FALSE ELSE NULL END,NULL) personalized,
+                IF(c.id IS NOT NULL AND r.id IS NOT NULL AND f.id IS NULL,-r.delta,
                    IF(q.status='COMPLETED' AND r.id IS NULL AND q.credit_grant_id IS NULL AND q.debit_cost IS NULL,0,NULL)) charged,
                 IF(q.status='RESERVED',-r.delta,NULL) reserved, f.id IS NOT NULL refunded,
                 COALESCE((%1$s),FALSE) snapshotAvailable

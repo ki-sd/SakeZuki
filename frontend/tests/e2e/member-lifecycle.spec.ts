@@ -589,3 +589,94 @@ test("keeps the registered sake while retrying its optional image", async ({ pag
     expect(creates).toBe(1);
     expect(uploads).toBe(2);
 });
+
+test("recommendation admin restores search, reads the snapshot and handles analytics errors", async ({ page }, info) => {
+    test.setTimeout(60000);
+    await session(page, { admin: true, enabled: true });
+    await page.route("**/api/admin/sake-submissions/access", route => route.fulfill({ status: 204 }));
+    const time = 1767225600;
+    const row = { id, memberNo: 15, displayName: "합성 회원", accountClass: "GENERAL", demo: false,
+        kind: "SAKE", input: "야키토리 소금", createdAt: time, status: "COMPLETED", resultCount: 1,
+        creditState: "COMMITTED", charged: 1 };
+    let lastSearch: unknown;
+    await page.route("**/api/admin/recommendations/search", route => {
+        const filters = route.request().postDataJSON();
+        lastSearch = filters;
+        return route.fulfill({ json: filters.after ? { items: [], next: null } :
+            { items: [row], next: { createdAt: time, id } } });
+    });
+    await page.route("**/api/admin/recommendations/" + id, route => route.fulfill({ json: {
+        member: row,
+        pairing: { request: { ...row, personalized: false, snapshotAvailable: true },
+            selectedSake: null, results: [{ sakeNo: 23, catalogExists: true, nameKo: "저장된 사케명", nameJa: "日本酒",
+                brewery: "합성 양조장", reason: "추천 당시의 합성 설명" }] },
+        completedSeconds: 2, events: [{ kind: "RESERVE", quantity: 1, occurredAt: time }],
+    } }));
+    await page.goto("/admin/recommendations");
+    await page.getByLabel("음식명").fill("야키토리");
+    await page.getByLabel("계정 분류").selectOption("GENERAL");
+    await page.getByLabel("처리 상태").selectOption("COMPLETED");
+    await page.getByRole("button", { name: "검색", exact: true }).click();
+    await expect.poll(() => lastSearch).toMatchObject({ food: "야키토리", scope: "GENERAL", status: "COMPLETED", after: null });
+    await expect(page.getByRole("link", { name: "야키토리 소금" })).toBeVisible();
+    await captureAdmin(page, info, "recommendations");
+    await page.getByRole("button", { name: "다음 페이지" }).click();
+    await expect(page.getByText("검색 조건에 맞는 추천 요청이 없습니다.")).toBeVisible();
+    await expect.poll(() => lastSearch).toMatchObject({ after: { createdAt: time, id } });
+    await page.getByRole("button", { name: "이전 페이지" }).click();
+    await page.getByRole("link", { name: "야키토리 소금" }).click();
+    await expect(page).toHaveURL(new RegExp("/admin/recommendations/" + id + "$"), { timeout: 15000 });
+    await expect(page.getByText("추천 당시의 합성 설명")).toBeVisible();
+    await expect(page.getByText("미적용", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "합성 회원 #15" })).toHaveAttribute("href", "/admin/members/15");
+    await expect(page.getByRole("link", { name: "현재 사케 정보" })).toHaveAttribute("href", "/admin/sakes/23");
+    await captureAdmin(page, info, "recommendation-detail");
+    await page.getByRole("link", { name: "목록으로" }).click();
+    await expect(page.getByLabel("음식명")).toHaveValue("야키토리");
+
+    let analyticsUnavailable = true;
+    await page.route("**/api/admin/recommendations/analytics?*", route => {
+        if (analyticsUnavailable) return route.fulfill({ status: 500, json: { message: "합성 조회 오류" } });
+        const params = new URL(route.request().url()).searchParams;
+        const counts = { requested: 4, completed: 2, failed: 1, timedOut: 0, reserved: 1 };
+        const from = params.get("from")!;
+        const through = params.get("through")!;
+        const start = Date.parse(from);
+        const days = Array.from({ length: (Date.parse(through) - start) / 86400000 + 1 }, (_, index) => ({
+            date: new Date(start + index * 86400000).toISOString().slice(0, 10),
+            requested: index < 4 ? 1 : 0, completed: index < 2 ? 1 : 0,
+            failed: index === 2 ? 1 : 0, reserved: index === 3 ? 1 : 0, timedOut: 0,
+        }));
+        return route.fulfill({ json: {
+            from, through, scope: params.get("scope"),
+            totals: { ...counts, members: 2, spent: 1 }, days, foodRequests: 4,
+            foods: [{ label: "야키토리 소금", requested: 2, completed: 1 }],
+            sakes: [{ sakeNo: 23, savedName: "저장된 사케명", catalogExists: true, appearances: 2, requests: 2, firstPlace: 1, averageRank: 1.5 }],
+            timing: { samples: 0, averageSeconds: null, p50Seconds: null, p95Seconds: null },
+            cache: { ready: 0, pending: 0, expired: 0 },
+        } });
+    });
+    await page.getByRole("link", { name: "이용 통계" }).click();
+    const retry = page.getByRole("button", { name: "다시 조회" });
+    await expect(retry).toBeVisible();
+    analyticsUnavailable = false;
+    await retry.click();
+    await expect(page.getByText("66.67%", { exact: true })).toBeVisible();
+    await expect(page.getByText(/미수집 지표/)).toBeVisible();
+    await page.getByLabel("계정 분류").selectOption("TEST");
+    await page.getByRole("button", { name: "최근 7일" }).click();
+    await expect(page.getByText(/KST\) · 테스트 계정/)).toBeVisible();
+    await captureAdmin(page, info, "recommendation-analytics", true);
+});
+
+test("non-admin cannot load recommendation operations", async ({ page }) => {
+    await session(page);
+    let calls = 0;
+    await page.route("**/api/admin/recommendations/**", route => {
+        calls++;
+        return route.abort();
+    });
+    await page.goto("/admin/recommendations/analytics");
+    await expect(page.getByRole("main").getByRole("alert")).toContainText("관리자 권한이 필요합니다.");
+    expect(calls).toBe(0);
+});

@@ -30,6 +30,11 @@ export function useAdminSections() {
             enabled: members.data?.adminMembers,
         },
         {
+            href: "/admin/recommendations", label: "추천 관리", title: "추천 운영 관리",
+            icon: "M4 19h16M6 15l4-4 4 2 4-6",
+            enabled: members.data?.adminMembers,
+        },
+        {
             href: "/admin/image-rights", label: "이미지 공개 권리", title: "이미지 공개 권리",
             icon: "M3 4h18v16H3zM3 17l5-5 4 4 4-5 5 6M16 8h.01",
             enabled: images.data?.enabled,
