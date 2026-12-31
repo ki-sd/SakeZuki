@@ -113,7 +113,7 @@ class MemberAdminRead {
                 IF(%1$s,JSON_LENGTH(JSON_EXTRACT(q.result_snapshot,IF(q.kind='SAKE','$.recommendations','$.recommends'))),NULL) resultCount,
                 IF(%1$s, CASE JSON_UNQUOTE(JSON_EXTRACT(q.result_snapshot,'$.personalized'))
                     WHEN 'true' THEN TRUE WHEN 'false' THEN FALSE ELSE NULL END,NULL) personalized,
-                IF(c.id IS NOT NULL AND r.id IS NOT NULL,-r.delta,
+                IF(c.id IS NOT NULL AND r.id IS NOT NULL AND f.id IS NULL,-r.delta,
                    IF(q.status='COMPLETED' AND r.id IS NULL AND q.credit_grant_id IS NULL AND q.debit_cost IS NULL,0,NULL)) charged,
                 IF(q.status='RESERVED',-r.delta,NULL) reserved, f.id IS NOT NULL refunded,
                 COALESCE((%1$s),FALSE) snapshotAvailable

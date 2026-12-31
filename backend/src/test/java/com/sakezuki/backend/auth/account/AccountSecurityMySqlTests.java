@@ -306,7 +306,7 @@ class AccountSecurityMySqlTests {
         recommendation(general, boundary + 3, "SAKE", "RESERVED", "닭꼬치 소금", null, null);
         UUID expired = recommendation(general, boundary + 4, "SAKE", "COMPLETED", "만료 음식",
                 "{\"recommendations\":[{\"no\":9999993}]}", 1L);
-        recommendation(general, boundary + 5, "FOOD", "COMPLETED", "9999994",
+        UUID exempt = recommendation(general, boundary + 5, "FOOD", "COMPLETED", "9999994",
                 "{\"sake\":{\"no\":9999994},\"recommends\":[{\"name\":\"음식\"}]}", later);
         recommendation(general, boundary - 1, "SAKE", "RESERVED", "초밥", null, null);
         recommendation(general, boundary + 86400, "SAKE", "RESERVED", "초밥", null, null);
@@ -353,7 +353,11 @@ class AccountSecurityMySqlTests {
         assertEquals(Boolean.FALSE, detail.pairing().request().personalized());
         assertEquals(Integer.valueOf(1), detail.pairing().request().charged());
         assertEquals(List.of("RESERVE","COMMIT"), detail.events().stream().map(RecommendationAdminRead.LedgerEvent::kind).toList());
-        assertEquals(List.of("RESERVE","REFUND"), recommendations.detail(jwt, failed).events().stream()
+        var refunded = recommendations.detail(jwt, failed);
+        assertTrue(refunded.pairing().request().refunded());
+        assertNull(refunded.pairing().request().charged());
+        assertEquals(Integer.valueOf(0), recommendations.detail(jwt, exempt).pairing().request().charged());
+        assertEquals(List.of("RESERVE","REFUND"), refunded.events().stream()
                 .map(RecommendationAdminRead.LedgerEvent::kind).toList());
         assertEquals(2L, detail.completedSeconds());
         assertNull(recommendations.detail(jwt, expired).pairing().request().input());
@@ -378,8 +382,9 @@ class AccountSecurityMySqlTests {
         assertTrue(second.items().stream().noneMatch(row -> first.items().stream().anyMatch(item -> item.id().equals(row.id()))));
         assertNull(second.next());
         assertEquals(30, first.items().stream().map(RecommendationAdminRead.Row::id).distinct().count());
-        var exact = recommendations.search(jwt, new RecommendationAdminRead.Search(date,date,scope,
-                RecommendationAdminRead.Status.COMPLETED,general,"야키토리",paid,null));
+        var paidSearch = new RecommendationAdminRead.Search(date,date,scope,
+                RecommendationAdminRead.Status.COMPLETED,general,"야키토리",paid,null);
+        var exact = recommendations.search(jwt, paidSearch);
         assertEquals(List.of(paid.toString()), exact.items().stream().map(RecommendationAdminRead.Row::id).toList());
         assertEquals("COMMITTED", exact.items().getFirst().creditState());
         var plan = db.queryForObject("""
@@ -389,6 +394,19 @@ class AccountSecurityMySqlTests {
                 """, String.class, general, boundary, boundary + 86400);
         assertTrue(plan.contains("status") && plan.contains("created_at_epoch"), plan);
         System.out.println("Recommendation directory EXPLAIN: " + plan);
+
+        // 정상 확정 요청에 환불도 기록된 비정상 원장 조합을 격리 픽스처에서 재현한다.
+        db.update("""
+                INSERT INTO CREDIT_LEDGER(member_no,reference_id,kind,delta,balance_after,created_at_epoch)
+                VALUES (?,?,'REFUND',1,10,?)
+                """, general, paid.toString(), boundary + 3);
+        var refundedRow = recommendations.search(jwt, paidSearch).items().getFirst();
+        assertEquals("REFUNDED", refundedRow.creditState());
+        assertNull(refundedRow.charged());
+        var refundedDetail = recommendations.detail(jwt, paid).pairing().request();
+        assertTrue(refundedDetail.refunded());
+        assertNull(refundedDetail.charged());
+        assertEquals(0, recommendations.analytics(jwt, date, date, scope).totals().spent());
     }
 
     private java.net.http.HttpResponse<String> recommendationHttp(String path, String bearer) throws Exception {
