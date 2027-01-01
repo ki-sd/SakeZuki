@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from migration_driver import Driver, bounded_json, scoped_grants, run
+from migration_driver import Driver, bounded_json, read_json, scoped_grants, run
 from release import DeployError
 
 
@@ -64,6 +64,28 @@ class DriverTests(unittest.TestCase):
             with self.assertRaises(subprocess.TimeoutExpired):
                 run(["/bin/sh", "-c", program, "fixture", str(marker)], timeout=0.1)
             self.assertFalse(marker.exists())
+
+    def test_anchor_seals_history_authority_and_schema(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            driver = Driver.__new__(Driver)
+            driver.scratch_root = Path(tmp)
+            driver.approval_key = driver.scratch_root / "synthetic-key"
+            driver.approval_key.write_bytes(b"fixture-only-key" * 4)
+            driver.verify = lambda path: path
+            history = [[32, "32", "fixture", 11, 1]]
+            proof = {"database": "fixture", "history": "a" * 64, "schema": "b" * 64, "view_authority": "c" * 64}
+            driver.store_anchor(history, proof)
+            self.assertEqual(driver.check_anchor(history, proof=proof)["proof"], proof)
+            with self.assertRaisesRegex(DeployError, "Missing approved"):
+                driver.check_anchor([[32, "32", "fixture", 12, 1]], proof=proof)
+            with self.assertRaisesRegex(DeployError, "authority drifted"):
+                driver.check_anchor(history, proof=proof | {"view_authority": "d" * 64})
+            path = driver.anchor_path(history)
+            value = read_json(path)
+            value["receipt"]["proof"]["schema"] = "f" * 64
+            driver.write_bundle(path, value)
+            with self.assertRaisesRegex(DeployError, "signature differs"):
+                driver.check_anchor(history, proof=proof)
 
     def test_restore_and_sql_paths_must_be_protected(self):
         driver = Driver.__new__(Driver)

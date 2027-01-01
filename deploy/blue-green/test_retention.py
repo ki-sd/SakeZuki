@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 from migration_driver import Driver, fingerprint, read_json
 from release import DeployError, replace
-from retention import DAY, create_daily, exclusive, execute, expired
+from retention import DAY, create_daily, exclusive, execute, expired, select_daily
 
 
 class RetentionTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class RetentionTests(unittest.TestCase):
         driver = self.driver = object.__new__(Driver)
         driver.root, driver.storage = self.root, self.store
         driver.label = "fixture"
-        driver.verify = lambda path: path
+        driver.verify = lambda path, **_: path
         driver.db = {"uuid": "local"}
         driver.db_identity = Mock()
         driver.docker = Mock(return_value=b"")
@@ -140,6 +140,18 @@ class RetentionTests(unittest.TestCase):
                 execute(self.driver, "run")
             path.unlink()
         self.driver.docker.assert_not_called()
+
+    def test_daily_selection_uses_post_baseline_backup_and_rejects_tampering(self):
+        with patch("time.time", return_value=self.now - 40):
+            create_daily(self.driver)
+        self.assertIsNone(select_daily(self.driver, self.now - 20, self.now))
+        with patch("time.time", return_value=self.now - 10):
+            dump, metadata = create_daily(self.driver)
+        self.assertEqual(select_daily(self.driver, self.now - 20, self.now),
+                         (dump, metadata, fingerprint(metadata)))
+        dump.write_bytes(b"forged" * dump.stat().st_size)
+        with self.assertRaisesRegex(DeployError, "Invalid backup pair"):
+            select_daily(self.driver, self.now - 20, self.now)
 
 
 class ComposeTests(unittest.TestCase):

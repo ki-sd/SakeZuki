@@ -13,6 +13,7 @@ RANK = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
 INTEGER = {"tinyint", "smallint", "mediumint", "int", "bigint"}
 TEXT = {"char", "varchar", "binary", "varbinary"}
 LARGE_TABLE = 100_000
+TABLE_SCHEMA = "tables-v1"
 TOKENS = re.compile(r'''
     --(?=\s)[^\n]*|\#[^\n]*|/\*(?![!+]).*?\*/|/\*[!+]|
     '(?:''|\\.|[^'\\])*'|"(?:""|\\.|[^"\\])*"|`(?:``|[^`])*`|
@@ -43,7 +44,8 @@ def hex_value(value):
 
 def validate(contract):
     fields = {"before", "after", "risk", "max_rows", "max_seconds", "tables"}
-    require(isinstance(contract, dict) and set(contract) == fields
+    require(isinstance(contract, dict) and (set(contract) == fields or
+            set(contract) == fields | {"schema"} and contract["schema"] == TABLE_SCHEMA)
             and all(isinstance(contract[k], str) and HASH.fullmatch(contract[k]) for k in ("before", "after"))
             and isinstance(contract["risk"], str) and contract["risk"] in RANK
             and count(contract["max_rows"]) and type(contract["max_seconds"]) is int
@@ -77,6 +79,11 @@ def validate(contract):
                     "Invalid bounded backfill")
             name(backfill["column"])
             name(backfill["where"])
+
+
+def schema_digest(metadata, rule):
+    # 환경별 뷰 정의는 별도 승인 기준에 묶고, 선언한 테이블 구조는 그대로 검증한다.
+    return digest(metadata["tables"] if rule.get("schema") == TABLE_SCHEMA else metadata)
 
 
 def admit_sql(raw):
@@ -214,7 +221,7 @@ def predicate(column, value):
 def prepare(query, source, rule):
     tables = source["tables"]
     mappings, transformed, originals, counts = {}, {}, {}, {}
-    require(digest(source) == rule["before"], "Unexpected schema before migration")
+    require(schema_digest(source, rule) == rule["before"], "Unexpected schema before migration")
     require(all(table in tables or item == {"empty": True} for table, item in rule["tables"].items()),
             "Declared source table does not exist")
     for table, meta in tables.items():
@@ -262,7 +269,7 @@ def prepare(query, source, rule):
 
 def verify(query, source, target, rule, prepared):
     mappings, hashes, expected_data, counts = prepared
-    require(digest(target) == rule["after"], "Unexpected schema after migration")
+    require(schema_digest(target, rule) == rule["after"], "Unexpected schema after migration")
     require(source["views"] == target["views"], "View changes require a separate review")
     created = {table for table, data in rule["tables"].items() if data == {"empty": True}}
     require(set(target["tables"]) == mappings.keys() | created and not mappings.keys() & created,
