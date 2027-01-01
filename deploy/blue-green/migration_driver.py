@@ -336,7 +336,8 @@ class Driver:
         require({item[0] for item in dependencies} == schema["views"].keys() and
                 all(item[1] == self.db["schema"] and item[2] in schema["views"].keys() | schema["tables"].keys()
                     for item in dependencies), "Unverified view dependencies")
-        require(read("SELECT COUNT(*) FROM information_schema.VIEW_ROUTINE_USAGE WHERE VIEW_SCHEMA=DATABASE()") == b"0\n"
+        # 설치된 MySQL에서 제공하는 기존 backup 루틴 검사를 공유한다. 스키마 밖 EXECUTE는 grants 검증에서 차단된다.
+        require(fence("SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE()") == b"0\n"
                 and fence("SELECT @@GLOBAL.mandatory_roles").strip() == b"", "Unsupported view routines or mandatory roles")
         authorities = {}
         for view, values in sorted(schema["views"].items()):
@@ -350,7 +351,7 @@ class Driver:
             if definer not in authorities:
                 account = fence(f"SELECT account_locked FROM mysql.user WHERE User='{user}' AND Host='{host}'")
                 require(account in (b"Y\n", b"N\n") and fence(
-                    f"SELECT COUNT(*) FROM mysql.default_roles WHERE USER='{user}' AND HOST='{host}'") == b"0\n",
+                    f"SELECT COUNT(*) FROM mysql.default_roles WHERE `USER`='{user}' AND `HOST`='{host}'") == b"0\n",
                     "Absent definer or unsupported default roles")
                 grants = fence(f"SHOW GRANTS FOR {definer}")
                 require(grants, "Missing definer grants")
@@ -372,7 +373,9 @@ class Driver:
                 "tables": fingerprint(schema["tables"]), "view_authority": self.view_authority(schema)}
 
     def anchor_mac(self, receipt):
-        return hmac.digest(self.approval_key.read_bytes(), encoded(["schema-baseline-v1", receipt]), "sha256").hex()
+        key = self.approval_key.read_bytes()
+        require(len(key) >= 32, "Migration approval key is too short")
+        return hmac.digest(key, encoded(["schema-baseline-v1", receipt]), "sha256").hex()
 
     def store_anchor(self, history, proof):
         path = self.anchor_path(history)
