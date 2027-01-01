@@ -3,12 +3,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import collect
 
@@ -124,6 +125,89 @@ class CollectTests(unittest.TestCase):
     def test_checkout_target_changed(self):
         with self.assertRaises(DeployError):
             collect.check_approved_inputs(Mock(return_value="wrong revision"), Path("/unused"), m, d)
+
+    def test_git_ignores_injected_environment_and_disables_fsmonitor(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            repo = root / "checkout"
+            marker = root / "external-ran"
+            helper = root / "git"
+            helper.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 99\n")
+            helper.chmod(0o755)
+            config = root / "injected-config"
+            config.write_text(f"[core]\nfsmonitor = {helper}\n")
+            subprocess.run(["/usr/bin/git", "init", "--quiet", str(repo)], check=True)
+            subprocess.run(["/usr/bin/git", "-C", str(repo), "config", "core.fsmonitor", str(helper)], check=True)
+            env = {"PATH": str(root), "GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_SYSTEM": str(config),
+                   "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.fsmonitor",
+                   "GIT_CONFIG_VALUE_0": str(helper), "GIT_DIR": str(root / "missing"),
+                   "GIT_EXEC_PATH": str(root), "GIT_ASKPASS": str(helper)}
+            with patch.dict(os.environ, env):
+                self.assertEqual(collect.git_checkout(repo, SimpleNamespace(protected=lambda path, **kw: path,
+                                                                          require=d.require)), repo)
+                self.assertEqual(collect.git_read(repo, "status", "--porcelain"), "")
+                actual = Path(os.environ["SAKEZUKI_QA_CHECKOUT"])
+                sql = collect.git_read(actual, "show", f"{collect.TARGET}:{m.MIGRATIONS}/"
+                                       "V33__recommendation_observation.sql", binary=True)
+                self.assertEqual(hashlib.sha256(sql).hexdigest(), collect.SQL_SHA)
+            self.assertFalse(marker.exists())
+
+    def test_git_rejects_local_include_and_filter(self):
+        verifier = SimpleNamespace(protected=lambda path, **kw: path, require=d.require)
+        with tempfile.TemporaryDirectory() as work:
+            repo = Path(work)
+            subprocess.run(["/usr/bin/git", "init", "--quiet", str(repo)], check=True)
+            config = repo / ".git" / "config"
+            original = config.read_text()
+            for external in ('[include]\npath = /dev/null\n', '[filter "test"]\nprocess = /bin/false\n'):
+                with self.subTest(external=external):
+                    config.write_text(original + external)
+                    with self.assertRaisesRegex(DeployError, "Unexpected local Git configuration"):
+                        collect.git_checkout(repo, verifier)
+
+    def test_installed_file_rejected_before_import_on_hardlink_or_tamper(self):
+        installed_fixture = Path(os.environ["SAKEZUKI_QA_CHECKOUT"]) / "deploy/blue-green"
+        original_lstat = Path.lstat
+
+        def synthetic_root_stat(path):
+            entry = original_lstat(path)
+            fields = list(entry)
+            fields[stat.ST_UID] = 0
+            if path in root.parents:
+                fields[stat.ST_MODE] &= ~0o022
+            return os.stat_result(fields)
+
+        for mode, error in (("hardlink", PermissionError), ("tampered", ValueError), ("symlink", PermissionError)):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                for filename in collect.PYTHON_FILES:
+                    (root / filename).write_bytes((installed_fixture / filename).read_bytes())
+                module = root / "migration.py"
+                if mode == "hardlink":
+                    os.link(module, root / "alias")
+                elif mode == "tampered":
+                    module.write_bytes(b"raise AssertionError('Unverified module executed')\n")
+                else:
+                    module.rename(root / "alias")
+                    module.symlink_to(root / "alias")
+                with patch.object(collect, "INSTALLED", root), patch.object(Path, "lstat", synthetic_root_stat), \
+                        patch("builtins.__import__", side_effect=AssertionError("Import before verification")) as load:
+                    with self.assertRaises(error):
+                        collect.installed_api()
+                    load.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for filename in collect.PYTHON_FILES:
+                (root / filename).write_bytes((installed_fixture / filename).read_bytes())
+            with patch.object(collect, "INSTALLED", root), patch.object(Path, "lstat", synthetic_root_stat), \
+                    patch.dict(sys.modules):
+                for filename in collect.PYTHON_FILES:
+                    if filename.endswith(".py"):
+                        sys.modules.pop(Path(filename).stem, None)
+                verified = collect.installed_api()
+                self.assertEqual([Path(module.__file__).parent for module in verified], [root] * 4)
+                self.assertEqual(verified[1].digest({}), c.digest({}))
 
 
 if __name__ == "__main__":

@@ -3,11 +3,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
+from types import ModuleType
 
 INSTALLED = Path("/opt/sakezuki-release")
 BASE = "f19de38683ff5115989bbf1f8b425cd49c350184"
@@ -18,6 +21,9 @@ PYTHON_FILES = (
     "retention.py", "github_gate.py", "reconciliation-schema.json",
 )
 INSTALLED_SHA = "bcebf4afbfa5da939c4b4d79fe7e413f28d5b3b005c5cdc1b548bb9289fbfa53"
+GIT_ENV = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "",
+           "GIT_NO_LAZY_FETCH": "1", "GIT_ATTR_NOSYSTEM": "1"}
 
 # -I와 보호된 설치 경로를 사용한다. PR checkout에서 Python을 import하지 않는다.
 def installed_api():
@@ -25,21 +31,53 @@ def installed_api():
         info = path.lstat()
         if info.st_uid != 0 or info.st_mode & 0o022 or not stat.S_ISDIR(info.st_mode):
             raise PermissionError("Unprotected installed directory")
-    checksums = []
+    sources = {}
     for filename in PYTHON_FILES:
         path = INSTALLED / filename
         info = path.lstat()
-        if info.st_uid != 0 or info.st_mode & 0o022 or not stat.S_ISREG(info.st_mode):
+        if (info.st_uid != 0 or info.st_mode & 0o022 or not stat.S_ISREG(info.st_mode)
+                or info.st_nlink != 1):
             raise PermissionError("Unprotected installed module")
-        checksums.append(hashlib.sha256(path.read_bytes()).digest())
-    if hashlib.sha256(b"".join(checksums)).hexdigest() != INSTALLED_SHA:
+        sources[filename] = path.read_bytes()
+    checksums = b"".join(hashlib.sha256(source).digest() for source in sources.values())
+    if hashlib.sha256(checksums).hexdigest() != INSTALLED_SHA:
         raise ValueError("Unexpected installed source revision")
-    sys.path.insert(0, str(INSTALLED))
-    import migration
-    import migration_contract
-    import migration_driver
-    import retention
-    return migration, migration_contract, migration_driver, retention
+    # 해시를 확인한 소스 바이트만 실행해 설치 경로의 bytecode 캐시를 사용하지 않는다.
+    order = ("release", "github_gate", "migration_contract", "migration", "migration_driver", "retention")
+    if set(order) & sys.modules.keys():
+        raise ValueError("Installed module was already loaded")
+    for name in order:
+        filename = name + ".py"
+        module = ModuleType(name)
+        module.__file__ = str(INSTALLED / filename)
+        sys.modules[name] = module
+        exec(compile(sources[filename], module.__file__, "exec"), module.__dict__)
+    return tuple(sys.modules[name] for name in ("migration", "migration_contract", "migration_driver", "retention"))
+
+
+def git_read(checkout, *args, binary=False):
+    if not args or args[0] not in {"config", "rev-parse", "status", "show", "ls-tree", "cat-file"}:
+        raise ValueError("Unsupported Git evidence command")
+    output = subprocess.check_output([
+        "/usr/bin/git", "--no-pager", "--no-optional-locks", "--no-replace-objects",
+        "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false",
+        f"--git-dir={checkout / '.git'}", f"--work-tree={checkout}", *args,
+    ], env=GIT_ENV, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
+    return output if binary else output.decode("utf-8")
+
+
+def git_checkout(checkout, d):
+    checkout = d.protected(checkout, directory=True)
+    git_dir = d.protected(checkout / ".git", directory=True)
+    config = d.protected(git_dir / "config")
+    d.require(not os.path.lexists(git_dir / "commondir"), "Expected an independent checkout")
+    # 로컬 설정의 include와 필터도 차단해 status가 외부 프로그램을 호출하지 않게 한다.
+    keys = git_read(checkout, "config", "--file", str(config), "--no-includes", "--name-only", "--null", "--list")
+    allowed = re.compile(r"(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|"
+                         r"precomposeunicode|autocrlf|eol|safecrlf|fsmonitor)|remote\..+\.(?:url|fetch|tagopt)|"
+                         r"branch\..+\.(?:remote|merge))")
+    d.require(all(allowed.fullmatch(key) for key in keys.split("\0") if key), "Unexpected local Git configuration")
+    return checkout
 
 
 def write_file(path, data):
@@ -149,20 +187,20 @@ def collect(checkout, backup):
     if os.geteuid() != 0:
         raise PermissionError("Root operator required")
     m, c, d, retention = installed_api()
-    checkout = d.protected(checkout, directory=True)
-    d.protected(checkout / ".git", directory=True)
+    checkout = git_checkout(checkout, d)
 
     def git(*args, binary=False):
-        # status에서 인덱스 갱신이나 저장소의 fsmonitor 실행을 요청하지 않는다.
-        out = d.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false",
-                     "-C", str(checkout), *args])
-        return out if binary else out.decode()
+        return git_read(checkout, *args, binary=binary)
 
     active, target = check_approved_inputs(git, INSTALLED, m, d)
     d.require(retention.DAILY.fullmatch(backup), "Select an existing approved daily backup")
     driver = d.Driver(d.read_json(d.protected(d.CONFIG, secret=True)))
     d.require(driver.storage == Path("/var/lib/sakezuki-schema-backup") and
               driver.root == Path("/var/lib/sakezuki-release"), "Unexpected OCI paths")
+    collect_evidence(driver, c, d, m, retention, backup, active, target)
+
+
+def collect_evidence(driver, c, d, m, retention, backup, active, target):
     with retention.exclusive(driver.root / "lock"), retention.exclusive(driver.storage / "driver.lock"):
         retention.available(driver)
         d.require(not driver.docker("ps", "-aq", "--filter", f"label={driver.label}").strip(),

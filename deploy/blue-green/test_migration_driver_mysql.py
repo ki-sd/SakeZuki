@@ -9,6 +9,7 @@ import secrets
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
@@ -704,6 +705,12 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
                 driver.remove_container(container)
         print("PASS: V32 scheduled backup and offline MySQL restore", flush=True)
         print("PASS: writer and backup gates, migration, login, session refresh, unchanged credit and recommendation replay")
+        # 수집기 테스트만 합성 V32 호스트와 정기 백업을 공유한다.
+        sys.path.insert(0, str(ROOT / "deploy/tools/v33-evidence"))
+        from docker_rehearsal import migrate_isolated_fixture
+        target_tree = git("rev-parse", f"{revision}:{MIGRATIONS}").strip()
+        migrate_isolated_fixture(Driver(settings, verify=fixture_path), root_query, daily, files,
+                                 sql_files(git, revision, target_tree))
         managed_cutovers(root, settings, release_config, env, sql, cleanup, revision, root_query, jar)
 
 
