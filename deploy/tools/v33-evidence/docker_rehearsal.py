@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import time
 from unittest.mock import patch
 
@@ -13,6 +14,19 @@ import migration
 import migration_contract as contract
 import migration_driver as db
 import retention
+
+
+def run_cli(callback, daily, output):
+    # CLI가 등록한 신호 처리기를 기존 OPS 하네스에 남기지 않는다.
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        with patch.object(collect, "collect", side_effect=callback), \
+                patch.object(collect.sys, "argv", ["collect.py", str(daily), daily.name, "--reviewed-a1-2"]), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            collect.main()
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
 
 
 def migrate_isolated_fixture(driver, root_query, daily, active, target):
@@ -91,11 +105,8 @@ def migrate_isolated_fixture(driver, root_query, daily, active, target):
             patch.object(driver, "flyway", side_effect=migrate_checked):
         # 운영 호스트·설치 경계 대신 합성 fixture를 주입하되 CLI 진입·출력 경로는 그대로 실행한다.
         output = io.StringIO()
-        with patch.object(collect, "collect", side_effect=lambda *_: collect.collect_evidence(
-                driver, contract, db, migration, retention, daily.name, active, target)), \
-                patch.object(collect.sys, "argv", ["collect.py", str(daily), daily.name, "--reviewed-a1-2"]), \
-                contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            collect.main()
+        run_cli(lambda *_: collect.collect_evidence(driver, contract, db, migration, retention,
+                                                    daily.name, active, target), daily, output)
         message = output.getvalue()
     no_leftovers()
     receipt, = scratch.glob("v33-evidence-*")
@@ -136,7 +147,12 @@ def migrate_isolated_fixture(driver, root_query, daily, active, target):
     bad_record = bad / f"{bad.name}.json"
     bad_dump.write_bytes(b"bad dump")
     bad_record.write_bytes(migration.encoded(meta | {"name": bad.name, "bytes": bad_dump.stat().st_size}))
-    rejects("backup digest mismatch", "Invalid backup pair", lambda: capture(bad.name))
+    try:
+        rejects("backup digest mismatch", "Invalid backup pair", lambda: capture(bad.name))
+    finally:
+        bad_dump.unlink()
+        bad_record.unlink()
+        bad.rmdir()
 
     def schema_drift(path, metadata):
         result = restore_checked(path, metadata)
@@ -175,15 +191,12 @@ def migrate_isolated_fixture(driver, root_query, daily, active, target):
         rejects("Flyway V33 DDL failure", "Protected command failed", capture)
         # 예외 원문이나 접속 값 대신 유형만 내보내는 실제 CLI 실패 출력도 확인한다.
         output = io.StringIO()
-        with patch.object(collect, "collect", side_effect=db.DeployError("qa-secret-marker")), \
-                patch.object(collect.sys, "argv", ["collect.py", str(daily), daily.name, "--reviewed-a1-2"]), \
-                contextlib.redirect_stderr(output):
-            try:
-                collect.main()
-            except SystemExit as error:
-                assert error.code == 1
-            else:
-                raise AssertionError("Expected CLI failure")
+        try:
+            run_cli(db.DeployError("qa-secret-marker"), daily, output)
+        except SystemExit as error:
+            assert error.code == 1
+        else:
+            raise AssertionError("Expected CLI failure")
         assert output.getvalue() == "V33 evidence BLOCKED (evidence collection, DeployError)\n"
 
     no_leftovers()
