@@ -176,24 +176,14 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
         baseline = driver.execute("inspect", {})
         assert len(baseline["history"]) == before_version
         if version == 34:
-            query("ALTER TABLE MEMBER ADD INDEX ops_drift (name)")
-            expect_failure(lambda: driver.execute("inspect", {}), "authority drifted")
-            query("ALTER TABLE MEMBER DROP INDEX ops_drift")
+            query("CREATE TABLE OPS_ONLY_DRIFT (id INT PRIMARY KEY)")
+            expect_failure(lambda: driver.execute("inspect", {}), "Unexpected or missing reconciliation tables")
+            query("DROP TABLE OPS_ONLY_DRIFT")
             query("UPDATE flyway_schema_history SET checksum=checksum+1 WHERE version='32'")
             expect_failure(lambda: driver.execute("inspect", {}), "Missing approved operating baseline")
             query("UPDATE flyway_schema_history SET checksum=checksum-1 WHERE version='32'")
-            view_user = query("SELECT DISTINCT DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA=DATABASE()")
-            assert view_user == b"ops_migrator@%\n"
-            query(f"REVOKE SELECT ON `{SCHEMA}`.* FROM 'ops_migrator'@'%'")
-            expect_failure(lambda: driver.execute("inspect", {}), "")
-            query(f"GRANT ALL PRIVILEGES ON `{SCHEMA}`.* TO 'ops_migrator'@'%'")
-            query("CREATE ROLE 'ops_fixture_view_role'; GRANT 'ops_fixture_view_role' TO 'ops_migrator'@'%';"
-                  "SET DEFAULT ROLE 'ops_fixture_view_role' TO 'ops_migrator'@'%'")
-            enrollment.work = root
-            expect_failure(lambda: enrollment.view_authority(baseline_schema), "unsupported default roles")
-            query("SET DEFAULT ROLE NONE TO 'ops_migrator'@'%'; DROP ROLE 'ops_fixture_view_role'")
             assert driver.execute("inspect", {}) == baseline
-            print("PASS: baseline drift, Flyway checksum, revoked view privileges and unsupported default roles", flush=True)
+            print("PASS: baseline drift and Flyway checksum guards", flush=True)
         assert driver.normal_env.read_bytes() == env.read_bytes() == normal
         assert b"AUTH_SIGNUP_MODE=CLOSED\n" in driver.cutover_env.read_bytes()
         assert b"MEMBER_ADMIN_ENABLED=false\n" in driver.cutover_env.read_bytes()
@@ -283,6 +273,17 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
     assert "OPS_FIXTURE_DROP" not in risk_contract.schema(query)["tables"]
     assert env.read_bytes() == normal
     assert retention.expired(Path(settings["storage"]), settings["database"]["uuid"], int(time.time())) == []
+    # 권한 변경은 정상 전환이 마무리된 후 합성 호스트에만 삽입한다.
+    view_user = query("SELECT DISTINCT DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA=DATABASE()")
+    assert view_user == b"ops_migrator@%\n"
+    query("CREATE ROLE 'ops_fixture_view_role'; GRANT 'ops_fixture_view_role' TO 'ops_migrator'@'%';"
+          "SET DEFAULT ROLE 'ops_fixture_view_role' TO 'ops_migrator'@'%'")
+    enrollment.work = root
+    expect_failure(lambda: enrollment.view_authority(active_schema), "unsupported default roles")
+    query("SET DEFAULT ROLE NONE TO 'ops_migrator'@'%'; DROP ROLE 'ops_fixture_view_role'")
+    query(f"REVOKE SELECT ON `{SCHEMA}`.* FROM 'ops_migrator'@'%'")
+    expect_failure(lambda: enrollment.view_authority(active_schema), "")
+    print("PASS: revoked view privileges and unsupported default roles", flush=True)
     print("PASS: actual V33 SQL and synthetic V34–V36, automatic daily/fresh backups, approved schema evidence, "
           "constraint and truncation guards, consecutive changes, "
           "affected-data drift, writer recovery and operating environment",
