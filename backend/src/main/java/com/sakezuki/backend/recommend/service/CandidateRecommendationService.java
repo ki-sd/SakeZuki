@@ -14,7 +14,6 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static com.sakezuki.backend.recommend.CandidateRecommendationPolicy.INPUT_LIMIT;
-import static com.sakezuki.backend.recommend.observation.RecommendationObservation.*;
 
 @Service @RequiredArgsConstructor @Slf4j
 class CandidateRecommendationService {
@@ -29,20 +28,14 @@ class CandidateRecommendationService {
     SakeRecommendResponse recommend(PairingFood food,Taste taste) {
         long started=System.nanoTime();
         String key=CandidateRecommendationPolicy.digest("SAKE\nko\n"+food.name()+"\n"+food.preparation()+"\n"+food.seasoning());
-        Usable usable=lookup(key);
+        Usable usable=usable(cache.fresh(cache.read(key)));
         boolean hit=usable!=null;
-        cache(hit ? Cache.HIT : Cache.MISS);
-        if (!hit) usable=guard.generate(() -> {
-            var rechecked=lookup(key);
-            if (rechecked!=null) cache(Cache.RECHECK_HIT);
-            return rechecked;
-        },()->generate(food,key));
+        if (!hit) usable=guard.generate(()->usable(cache.fresh(cache.read(key))),()->generate(food,key));
         Map<Long,CandidateSnapshot> snapshots=usable.snapshots();
         Map<Long,CandidateFacts> facts=snapshots.values().stream()
                 .collect(Collectors.toMap(CandidateSnapshot::sakeNo,CandidateSnapshot::facts));
         long rankingStarted=System.nanoTime();
-        var rated=usable.rated();
-        var result=timed(Stage.VALIDATION_RANK, () -> CandidateRanker.rank(rated,facts,taste,policy.rise()));
+        var result=CandidateRanker.rank(usable.rated(),facts,taste,policy.rise());
         long rankingNanos=System.nanoTime()-rankingStarted;
         var recommendations=result.top().stream().map(item->{
             var assessment=item.assessment();
@@ -56,52 +49,22 @@ class CandidateRecommendationService {
     }
 
     private Usable generate(PairingFood food,String key) {
-        var observed=cached(()->cache.read(key));
+        var observed=cache.read(key);
         var existing=usable(cache.fresh(observed));
-        if (existing!=null) {
-            cache(Cache.RECHECK_HIT);
-            return existing;
-        }
-        String generation=cached(()->cache.claim(key,food,observed));
-        var analysis=gemini.analyzeFood(food.display());
-        SakeRecommendCondition condition=timed(Stage.VALIDATION_RANK, () -> structured(analysis));
-        var ids=timed(Stage.CANDIDATES, () -> mapper.getSakeRecommendCandidates(condition)).stream().limit(INPUT_LIMIT).map(SakeRecommendCandidate::getNo).toList();
-        if (ids.size()<3) throw insufficientCandidates();
+        if (existing!=null) return existing;
+        String generation=cache.claim(key,food,observed);
+        SakeRecommendCondition condition=structured(gemini.analyzeFood(food.display()));
+        var ids=mapper.getSakeRecommendCandidates(condition).stream().limit(INPUT_LIMIT).map(SakeRecommendCandidate::getNo).toList();
+        if (ids.size()<3) throw unavailable();
         var facts=facts(ids);
         var offered=ids.stream().map(facts::get).filter(Objects::nonNull).toList();
-        if (offered.size()<3) throw insufficientCandidates();
-        var answer=gemini.assessCandidates(food,offered);
-        List<CandidateRanker.Rated> rated;
-        try {
-            rated=timed(Stage.VALIDATION_RANK, () -> CandidateRanker.validate(answer,facts));
-        } catch (IllegalStateException malformed) {
-            failure(Failure.RESPONSE_FORMAT);
-            throw malformed;
-        }
+        if (offered.size()<3) throw unavailable();
+        var rated=CandidateRanker.validate(gemini.assessCandidates(food,offered),facts);
         var evaluation=new CandidateEvaluationCache.Evaluation(condition,rated);
         var verified=usable(evaluation);
         if (verified==null || verified.rated().size()!=rated.size()) throw unavailable();
-        cached(() -> { cache.publish(key,generation,evaluation); return null; });
+        cache.publish(key,generation,evaluation);
         return verified;
-    }
-
-    private Usable lookup(String key) {
-        return usable(cached(()->cache.fresh(cache.read(key))));
-    }
-
-    private <T> T cached(java.util.function.Supplier<T> operation) {
-        try {
-            return timed(Stage.CACHE, operation);
-        } catch (RuntimeException error) {
-            cache(Cache.ERROR);
-            failure(Failure.CACHE_ERROR);
-            throw error;
-        }
-    }
-
-    private static IllegalStateException insufficientCandidates() {
-        failure(Failure.NO_CANDIDATES);
-        return unavailable();
     }
 
     private Usable usable(CandidateEvaluationCache.Evaluation evaluation) {
@@ -126,17 +89,12 @@ class CandidateRecommendationService {
     private static SakeRecommendCondition structured(SakeRecommendCondition input) {
         if (input==null || !range(input.getSakeMeterMin(),input.getSakeMeterMax(),-100,100)
                 || !range(input.getAcidityMin(),input.getAcidityMax(),0,20)
-                || !range(input.getPolishingRatioMin(),input.getPolishingRatioMax(),1,100)) throw malformedAnalysis();
+                || !range(input.getPolishingRatioMin(),input.getPolishingRatioMax(),1,100)) throw unavailable();
         List<String> types=input.getSakeTypes()==null ? List.of() : input.getSakeTypes().stream().distinct().toList();
-        if (types.stream().anyMatch(type->type==null || !CandidateFacts.TYPES.contains(type))) throw malformedAnalysis();
+        if (types.stream().anyMatch(type->type==null || !CandidateFacts.TYPES.contains(type))) throw unavailable();
         // 검색 조건의 수치와 분류만 캐시한다. 분석 이유의 자유 문장은 폐기한다.
         return new SakeRecommendCondition(types,input.getSakeMeterMin(),input.getSakeMeterMax(),
                 input.getAcidityMin(),input.getAcidityMax(),input.getPolishingRatioMin(),input.getPolishingRatioMax(),null);
-    }
-
-    private static IllegalStateException malformedAnalysis() {
-        failure(Failure.RESPONSE_FORMAT);
-        return unavailable();
     }
 
     private static boolean range(Double min,Double max,double floor,double ceiling) {

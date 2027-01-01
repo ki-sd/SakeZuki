@@ -50,7 +50,6 @@ class RecommendationAdminRead {
 
     private final MemberLifecycle lifecycle;
     private final MemberAdminRead memberRead;
-    private final RecommendationObservationRead observations;
     private final JdbcClient db;
     private final Clock clock;
 
@@ -64,8 +63,7 @@ class RecommendationAdminRead {
                String input, long createdAt, String status, Integer resultCount, String creditState, Long charged) {}
     record Page(List<Row> items, Cursor next) {}
     record LedgerEvent(String kind, long quantity, long occurredAt) {}
-    record Detail(Member member, MemberAdminRead.PairingDetail pairing, List<LedgerEvent> events, Long completedSeconds,
-                  com.sakezuki.backend.recommend.observation.RecommendationObservation.Metrics observation) {}
+    record Detail(Member member, MemberAdminRead.PairingDetail pairing, List<LedgerEvent> events, Long completedSeconds) {}
     record Totals(long requested, long completed, long failed, long timedOut, long reserved, long members, long spent) {}
     record Day(LocalDate date, long requested, long completed, long failed, long timedOut, long reserved) {}
     record Food(String label, long requested, long completed) {}
@@ -74,8 +72,7 @@ class RecommendationAdminRead {
     record Timing(long samples, Double averageSeconds, Long p50Seconds, Long p95Seconds) {}
     record Cache(long ready, long pending, long expired) {}
     record Analytics(LocalDate from, LocalDate through, Scope scope, Totals totals, List<Day> days,
-                     long foodRequests, List<Food> foods, List<Sake> sakes, Timing timing, Cache cache,
-                     RecommendationObservationRead.Analytics observation) {}
+                     long foodRequests, List<Food> foods, List<Sake> sakes, Timing timing, Cache cache) {}
 
     private record Window(LocalDate from, LocalDate through, long start, long end, long now) {
         Map<String, Object> params() {
@@ -165,7 +162,7 @@ class RecommendationAdminRead {
         var seconds = db.sql("SELECT completed_at_epoch-created_at_epoch FROM RECOMMEND_REQUEST q WHERE q.id=:id"
                 + " AND q.status='COMPLETED' AND " + ELAPSED)
                 .param("id", id.toString()).query(Long.class).optional().orElse(null);
-        return new Detail(member, pairing, events, seconds, observations.detail(id.toString(), clock.instant().getEpochSecond()));
+        return new Detail(member, pairing, events, seconds);
     }
 
     @Transactional(readOnly = true, timeout = 8)
@@ -198,8 +195,7 @@ class RecommendationAdminRead {
                        COUNT(IF(expires_at<=:now,1,NULL)) expired
                 FROM RECOMMEND_CANDIDATE_EVALUATION
                 """).param("now", window.now()).query(Cache.class).single();
-        return new Analytics(window.from(), window.through(), selectedScope, totals, days, foodRequests, foods, sakes, timing, cache,
-                observations.analytics(FROM, where, args));
+        return new Analytics(window.from(), window.through(), selectedScope, totals, days, foodRequests, foods, sakes, timing, cache);
     }
 
     private List<Day> days(Window window, Map<String, Object> args, String where) {

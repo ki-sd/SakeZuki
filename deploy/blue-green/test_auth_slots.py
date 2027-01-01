@@ -1055,8 +1055,7 @@ def main():
                        capture_output=True).strip() == "LEGACY:10:0"
             assert run(*mysql, input="SELECT COUNT(*) FROM RECOMMEND_CANDIDATE_EVALUATION;",
                        capture_output=True).strip() == "0"
-            assert run(*mysql, input="SELECT COUNT(*) FROM RECOMMEND_OBSERVATION;", capture_output=True).strip() == "0"
-            print("PASS: V20 through V31 readiness rejected; V33 preserves credentials, links, legacy credit, sessions and history")
+            print("PASS: V20 through V31 readiness rejected; V32 preserves credentials, links, legacy credit, sessions and history")
             check_or_apply(mysql)
             check_or_apply(mysql)
             processes = []
