@@ -13,6 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import static com.sakezuki.backend.recommend.observation.RecommendationObservation.*;
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -29,10 +30,13 @@ public class RecommendServiceImpl implements RecommendService {
     @Override
     public FoodRecommendResponse foodRecommendList(Long sakeNo) {
         if (sakeNo == null || sakeNo < 1) throw new IllegalArgumentException("사케를 선택해 주세요.");
-        List<RecommendedFoodResponse> recommends=rMapper.getFoodRecommendList(sakeNo);
+        cache(Cache.NOT_APPLICABLE);
+        List<RecommendedFoodResponse> recommends=timed(Stage.CACHE, () -> rMapper.getFoodRecommendList(sakeNo));
+        if (!recommends.isEmpty()) reusedLegacy();
         if(recommends.isEmpty()){
             recommends=generationGuard.generate(() -> {
-                var cached = rMapper.getFoodRecommendList(sakeNo);
+                var cached = timed(Stage.CACHE, () -> rMapper.getFoodRecommendList(sakeNo));
+                if (!cached.isEmpty()) reusedLegacy();
                 return cached.isEmpty() ? null : cached;
             }, () -> {
             SakeDetailResponse sake=sService.getSakeDetail(sakeNo);
@@ -60,29 +64,33 @@ public class RecommendServiceImpl implements RecommendService {
     @Override
     public SakeRecommendResponse sakeRecommendList(String food, Taste taste) {
         if (candidatePolicy.enabled()) return candidateRecommendations.recommend(PairingFood.parse(food),taste);
+        cache(Cache.NOT_APPLICABLE);
         if(food==null || food.isBlank() || food.trim().length()>200){
             throw new IllegalArgumentException("음식명이 비어있습니다.");
         }
 
         String normalizedFood=food.trim();
 
-        List<RecommendedSakeResponse> recommendations=rMapper.getSakeRecommendList(normalizedFood);
+        List<RecommendedSakeResponse> recommendations=timed(Stage.CACHE, () -> rMapper.getSakeRecommendList(normalizedFood));
+        if (!recommendations.isEmpty()) reusedLegacy();
 
         log.info("기존 사케 추천 조회: count={}",recommendations.size());
 
         if(recommendations.isEmpty()){
             recommendations=generationGuard.generate(() -> {
-                var cached = rMapper.getSakeRecommendList(normalizedFood);
+                var cached = timed(Stage.CACHE, () -> rMapper.getSakeRecommendList(normalizedFood));
+                if (!cached.isEmpty()) reusedLegacy();
                 return cached.isEmpty() ? null : cached;
             }, () -> {
             // Gemini는 후보 검색 조건을 만들고, 실제 후보 제품은 MyBatis가 DB에서 가져온다.
             SakeRecommendCondition condition=gService.analyzeFood(normalizedFood);
 
-            List<SakeRecommendCandidate> candidates=rMapper.getSakeRecommendCandidates(condition);
+            List<SakeRecommendCandidate> candidates=timed(Stage.CANDIDATES, () -> rMapper.getSakeRecommendCandidates(condition));
 
             log.info("사케 추천 후보 조회: count={}",candidates.size());
 
             if(candidates.isEmpty()){
+                failure(Failure.NO_CANDIDATES);
                 throw new IllegalStateException("추천 가능한 사케 후보가 없습니다.");
             }
 

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { getRecommendationAnalytics, scopes, type Analytics, type Scope } from "@/app/api/adminRecommendations";
+import { failureReasons, getRecommendationAnalytics, scopes, type Analytics, type ObservationAnalytics, type Scope } from "@/app/api/adminRecommendations";
 import AdminPageHeading from "./AdminPageHeading";
 import { formatCount, PeriodFields, QueryError, rate, recentPeriod, ScopeField, useRecommendationQuery } from "./RecommendationAdminUi";
 
@@ -15,7 +15,7 @@ function Metrics({ rows }: { rows: [string, ReactNode][] }) {
 }
 
 function Dashboard({ data }: { data: Analytics }) {
-    const { totals, days, foods, sakes, timing, cache } = data;
+    const { totals, days, foods, sakes, timing, cache, observation } = data;
     const failures = totals.failed + totals.timedOut;
     const terminal = totals.completed + failures;
     const maximum = Math.max(1, ...days.map(day => day.requested));
@@ -83,9 +83,90 @@ function Dashboard({ data }: { data: Analytics }) {
                 ["p95", formatCount(timing.p95Seconds)]]} />
             <p className="border-t border-stone-200 pt-3 text-sm text-stone-600">조회 시점의 전체 공용 평가 캐시 상태입니다. 기간·계정 분류 필터가 적용되지 않습니다.</p>
             <Metrics rows={[["유효 평가", formatCount(cache.ready)], ["평가 선점", formatCount(cache.pending)], ["만료 행", formatCount(cache.expired)]]} />
-            <p className="text-sm text-stone-600">미수집 지표 · 캐시 적중·미적중, Gemini 호출·재시도, 토큰·비용, 세부 실패 원인</p>
+            <p className="text-sm text-stone-600">미수집 지표 · 실제 청구 비용</p>
         </section>
+        <ObservationReport report={observation} total={totals.requested} />
     </>;
+}
+
+const latencyLabels: Record<string, string> = { REQUEST: "요청 전체", CACHE_REUSE: "공용 캐시 재사용 요청",
+    WITH_PROVIDER: "외부 호출이 있는 요청", PROVIDER: "Gemini 전송~응답 헤더" };
+
+function ObservationReport({ report, total }: { report?: ObservationAnalytics; total: number }) {
+    const coverage = report?.coverage;
+    if (!report || !coverage?.observed) return <section className="ui-panel space-y-2 p-4 sm:p-6">
+        <h2 className="text-lg font-semibold">추천 요청 관측</h2>
+        <p className="text-sm text-stone-600">전체 {formatCount(total)}건 중 관측 표본이 없습니다. 적중률과 호출량을 산출할 수 없습니다.</p>
+        {report?.failures.length ? <p className="text-sm text-stone-600">
+            실패·시간 초과 중 미관측 {formatCount(report.failures.find(row => row.type === "UNOBSERVED")?.requests ?? 0)}건
+        </p> : null}
+    </section>;
+    const { usage, models, latency, failures, days } = report;
+    const cacheSamples = coverage.hit + coverage.miss + coverage.recheckHit;
+    const peak = Math.max(1, ...days.map(day => day.attempts));
+    return <section className="ui-panel space-y-5 p-4 sm:p-6" aria-labelledby="recommendation-samples">
+        <div className="space-y-2">
+            <h2 id="recommendation-samples" className="text-lg font-semibold">추천 요청 관측</h2>
+            <p className="text-sm text-stone-600">전체 {formatCount(total)}건 중 관측 {formatCount(coverage.observed)}건 ·
+                미관측 {formatCount(total - coverage.observed)}건 · 전송 불완전 {formatCount(coverage.observed - coverage.completeTransport)}건</p>
+        </div>
+        <div className="space-y-2 border-t border-stone-200 pt-4">
+            <h3 className="font-semibold">공용 캐시 효율</h3>
+            <Metrics rows={[["캐시 대상", coverage.cacheEligible], ["즉시 적중", coverage.hit], ["미적중", coverage.miss],
+                ["재확인 후 재사용", coverage.recheckHit], ["오류", coverage.cacheError],
+                ["대상 아님", coverage.notApplicable], ["캐시 미관측", coverage.cacheUnobserved],
+                ["적중률", rate(coverage.hit, cacheSamples)],
+                ["재사용률", rate(coverage.hit + coverage.recheckHit, cacheSamples)]]} />
+            <p className="text-sm text-stone-600">분모는 즉시 적중·미적중·재확인 후 재사용의 합입니다. 재사용률은 즉시 적중과 재확인 후 재사용을 합산합니다.</p>
+        </div>
+        <div className="space-y-2 border-t border-stone-200 pt-4">
+            <h3 className="font-semibold">Gemini 사용량</h3>
+            <Metrics rows={[["관측된 전송", usage.attempts], ["HTTP 성공", usage.succeeded], ["실패", usage.failed],
+                ["재시도", usage.retries], ["시간 초과", usage.timeouts], ["요청 제한 (429)", usage.limited],
+                ["관측 요청당 전송", formatCount(coverage.completeTransport ? coverage.completeAttempts / coverage.completeTransport : null)],
+                ["외부 호출 없이 완료", coverage.withoutCalls], ["공용 캐시 재사용으로 완료", coverage.reusedWithoutCalls],
+                ["기존 결과 재사용으로 완료", coverage.legacyWithoutCalls]]} />
+            <p className="text-sm text-stone-600">평균 전송은 전송 관측이 완전한 요청 기준입니다. HTTP 성공은 공급자 응답 상태입니다.</p>
+            <div className="flex h-16 items-end gap-px border-b border-stone-300" aria-hidden="true">
+                {days.map(day => <div key={day.date} className="flex-1 bg-stone-600"
+                    style={{ height: (100 * day.attempts / peak) + "%" }} />)}
+            </div>
+            <details className="text-sm">
+                <summary className="cursor-pointer py-2 font-medium">일별 Gemini 전송 수치 보기 (KST)</summary>
+                <dl className="divide-y divide-stone-200">{days.map(day => <div key={day.date} className="flex justify-between gap-2 py-1">
+                    <dt>{day.date}</dt><dd>{day.observed ? formatCount(day.attempts) : "미수집"}</dd>
+                </div>)}</dl>
+            </details>
+        </div>
+        <div className="space-y-2 border-t border-stone-200 pt-4">
+            <h3 className="font-semibold">토큰 사용량</h3>
+            <Metrics rows={[["입력", formatCount(usage.inputTokens)], ["출력", formatCount(usage.outputTokens)],
+                ["전체", formatCount(usage.totalTokens)], ["캐시", formatCount(usage.cachedTokens)],
+                ["추론", formatCount(usage.thoughtTokens)], ["기본 토큰 정보 누락 전송", usage.missingUsage]]} />
+            {models.length > 0 && <details className="text-sm">
+                <summary className="cursor-pointer py-2 font-medium">모델별 전송과 토큰 보기</summary>
+                <ul className="divide-y divide-stone-200">{models.map(model => <li key={model.model ?? "unknown"} className="space-y-2 py-2">
+                    <p className="break-words font-medium">{model.model ?? "모델 미수집"}</p>
+                    <Metrics rows={[["전송", model.attempts], ["입력", formatCount(model.inputTokens)], ["출력", formatCount(model.outputTokens)],
+                        ["전체", formatCount(model.totalTokens)], ["캐시", formatCount(model.cachedTokens)],
+                        ["추론", formatCount(model.thoughtTokens)], ["토큰 정보 누락", model.missingUsage]]} />
+                </li>)}</ul>
+            </details>}
+        </div>
+        <div className="space-y-2 border-t border-stone-200 pt-4">
+            <h3 className="font-semibold">처리 시간 표본</h3>
+            <ul className="divide-y divide-stone-200 text-sm">{latency.map(row => <li key={row.metric} className="space-y-2 py-2">
+                <p className="font-medium">{latencyLabels[row.metric]} · {formatCount(row.samples)}건</p>
+                <Metrics rows={[["평균 (ms)", formatCount(row.averageMillis)], ["p50 (ms)", formatCount(row.p50Millis)],
+                    ["p95 (ms)", formatCount(row.p95Millis)]]} />
+            </li>)}</ul>
+        </div>
+        <div className="space-y-2 border-t border-stone-200 pt-4">
+            <h3 className="font-semibold">실패 원인</h3>
+            <Metrics rows={[["시간 초과 요청", coverage.timedOutRequests],
+                ...failures.map((row): [string, ReactNode] => [failureReasons[row.type] ?? row.type, row.requests])]} />
+        </div>
+    </section>;
 }
 
 export default function RecommendationAnalytics() {

@@ -2,6 +2,8 @@ package com.sakezuki.backend.credit;
 
 import com.sakezuki.backend.image.RecommendationImageProjection;
 import com.sakezuki.backend.recommend.service.RecommendService;
+import com.sakezuki.backend.recommend.observation.ObservationStore;
+import com.sakezuki.backend.recommend.observation.RecommendationObservation;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -16,6 +18,7 @@ public class PaidRecommendationService {
     private final RecommendService recommendations;
     private final ObjectMapper json;
     private final RecommendationImageProjection images;
+    private final ObservationStore observations;
     private final com.sakezuki.backend.sake.service.SakeService sakes;
 
     public String recommend(Long member, String key, String kind, String food, Long sakeNo) {
@@ -34,22 +37,27 @@ public class PaidRecommendationService {
             return replay(request);
         }
         // 외부 AI 호출은 예약 트랜잭션이 끝난 뒤 수행한다. DB 연결·행 잠금을 대기 시간 내내 점유하지 않는다.
-        String snapshot;
-        try {
-            Object result;
-            if ("SAKE".equals(kind)) result = recommendations.sakeRecommendList(input, reservation.taste());
-            else {
-                var recommended = recommendations.foodRecommendList(sakeNo);
-                // 음식 추천도 당시 선택한 제품 정보를 함께 저장해 이후 공용 DB 변경과 분리한다.
-                result = java.util.Map.of("sakeNo", sakeNo, "sake", sakes.getSakeDetail(sakeNo), "recommends", recommended.getRecommends());
+        try (var observation = RecommendationObservation.open()) {
+            String snapshot;
+            try {
+                Object result;
+                if ("SAKE".equals(kind)) result = recommendations.sakeRecommendList(input, reservation.taste());
+                else {
+                    var recommended = recommendations.foodRecommendList(sakeNo);
+                    // 당시 선택한 제품 정보도 이후 공용 DB 변경과 분리한다.
+                    result = java.util.Map.of("sakeNo", sakeNo, "sake", sakes.getSakeDetail(sakeNo), "recommends", recommended.getRecommends());
+                }
+                snapshot = transactions.complete(member, request.id(), json.writeValueAsString(result));
+            } catch (RuntimeException error) {
+                RecommendationObservation.failure(RecommendationObservation.Failure.INTERNAL);
+                try { transactions.refund(member, request.id(), false); }
+                catch (RuntimeException recovery) { error.addSuppressed(recovery); }
+                throw error;
+            } finally {
+                observations.save(request.id(), observation.snapshot());
             }
-            snapshot = transactions.complete(member, request.id(), json.writeValueAsString(result));
-        } catch (RuntimeException error) {
-            try { transactions.refund(member, request.id(), false); }
-            catch (RuntimeException recovery) { error.addSuppressed(recovery); }
-            throw error;
+            return images.currentImages(snapshot);
         }
-        return images.currentImages(snapshot);
     }
 
     public String replay(CreditMapper.Request request) {

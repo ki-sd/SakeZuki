@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { getRecommendation, recommendationRoot, scopes, statuses } from "@/app/api/adminRecommendations";
+import { cacheResults, failureReasons, getRecommendation, recommendationRoot, scopes, statuses, type Observation } from "@/app/api/adminRecommendations";
 import AdminPageHeading from "./AdminPageHeading";
-import { formatTime, QueryError, useRecommendationQuery } from "./RecommendationAdminUi";
+import { formatCount, formatTime, QueryError, useRecommendationQuery } from "./RecommendationAdminUi";
 
 const eventLabels = { RESERVE: "예약", COMMIT: "확정", REFUND: "반환" };
 
@@ -45,6 +45,7 @@ export default function RecommendationDetails({ id }: { id: string }) {
                 </div>)}
             </dl>
         </section>
+        <ObservationDetail sample={detail.data.observation} />
         <section className="space-y-3" aria-labelledby="saved-recommendations">
             <h2 id="saved-recommendations" className="text-lg font-semibold">추천 당시의 결과</h2>
             {!request.snapshotAvailable ? <p className="ui-state">저장된 추천 결과가 없거나 열람 기간이 지났습니다.</p> :
@@ -71,4 +72,39 @@ export default function RecommendationDetails({ id }: { id: string }) {
                 </ul>}
         </section>
     </>;
+}
+
+const stageLabels = { CANDIDATES: "DB 후보 검색", CACHE: "캐시 처리", MODEL: "모델 호출과 응답 해석",
+    VALIDATION_RANK: "검증과 순위 결정" } as const;
+
+function ObservationDetail({ sample }: { sample?: Observation | null }) {
+    return <section className="ui-panel space-y-3 p-4 sm:p-6" aria-labelledby="request-observation">
+        <h2 id="request-observation" className="text-lg font-semibold">추천 처리 관측</h2>
+        {!sample ? <p className="text-sm text-stone-600">관측 기록 미수집</p> : <>
+            <p className="text-sm text-stone-600">{sample.transportComplete ? "관측 완료" : "전송 관측 불완전"} ·
+                공용 캐시 {cacheResults[sample.cache]}{sample.legacyReuse ? " · 기존 추천 재사용" : ""}</p>
+            <p className="text-sm">Gemini 전송 {sample.transportComplete || sample.attempts.length ? sample.attempts.length + "건" : "미수집"}
+                {" · "}HTTP 성공 {sample.attempts.filter(item => item.httpStatus != null && item.httpStatus >= 200 && item.httpStatus < 300).length}
+                {" · "}실패 {sample.attempts.filter(item => item.httpStatus == null || item.httpStatus < 200 || item.httpStatus >= 300).length}
+                {" · "}재시도 {sample.attempts.filter(item => item.retry).length}</p>
+            {sample.failure && <p className="text-sm">실패 원인 · {failureReasons[sample.failure] ?? sample.failure}</p>}
+            <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
+                <div><dt>전체 처리</dt><dd>{formatCount(sample.totalMillis)} ms</dd></div>
+                {Object.entries(stageLabels).map(([stage, label]) => {
+                    const value = sample.stageMillis[stage as keyof typeof stageLabels];
+                    return <div key={stage}><dt>{label}</dt><dd>{value == null ? "미수집" : formatCount(value) + " ms"}</dd></div>;
+                })}
+            </dl>
+            {sample.attempts.length > 0 && <details className="text-sm">
+                <summary className="cursor-pointer py-2 font-medium">모델과 토큰 상세</summary>
+                <ol className="divide-y divide-stone-200">
+                    {sample.attempts.map((entry, index) => <li key={index} className="space-y-1 break-words py-2">
+                        <p className="font-medium">{entry.model ?? "모델 미수집"} · {entry.timeout ? "시간 초과" : entry.httpStatus ?? "응답 없음"} · {entry.millis} ms</p>
+                        <p className="text-stone-600">입력 {formatCount(entry.tokens?.input ?? null)} · 출력 {formatCount(entry.tokens?.output ?? null)} ·
+                            전체 {formatCount(entry.tokens?.total ?? null)} · 캐시 {formatCount(entry.tokens?.cached ?? null)} · 추론 {formatCount(entry.tokens?.thoughts ?? null)}</p>
+                    </li>)}
+                </ol>
+            </details>}
+        </>}
+    </section>;
 }

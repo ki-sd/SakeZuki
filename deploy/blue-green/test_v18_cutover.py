@@ -226,6 +226,10 @@ def main(legacy_ref, rehearse_restore=False):
         assert query("SELECT COUNT(*) FROM MEMBER WHERE account_class<>'UNCLASSIFIED' OR admin_revision<>0;") == "0"
         assert query(SNAPSHOT) == before
 
+        flyway("upgrade-v33")
+        assert query("SELECT COUNT(*) FROM RECOMMEND_OBSERVATION;") == "0"
+        assert query(SNAPSHOT) == before
+
         query(f"CREATE USER 'cutover_runtime'@'%' IDENTIFIED BY '{runtime_password}';"
               f"GRANT SELECT, INSERT, UPDATE, DELETE ON `{SCHEMA}`.* TO 'cutover_runtime'@'%';")
         check_or_apply(mysql)
@@ -331,7 +335,7 @@ def main(legacy_ref, rehearse_restore=False):
         if rehearse_restore:
             for sql in (ROOT / MIGRATIONS).glob("V*__*.sql"):
                 shutil.copyfile(sql, temp / sql.name)
-            (temp / "V33__synthetic_partial_failure.sql").write_text(
+            (temp / "V34__synthetic_partial_failure.sql").write_text(
                 "CREATE TABLE PARTIAL_DDL_PROBE(id INT PRIMARY KEY);\n"
                 "INSERT INTO TABLE_THAT_MUST_NOT_EXIST VALUES (1);\n")
             try:
@@ -340,10 +344,10 @@ def main(legacy_ref, rehearse_restore=False):
                 pass
             else:
                 raise AssertionError("Flyway accepted a deliberately broken migration")
-            assert query("SELECT version,success FROM flyway_schema_history WHERE version='33';") == "33\t0"
+            assert query("SELECT version,success FROM flyway_schema_history WHERE version='34';") == "34\t0"
             assert query("SELECT COUNT(*) FROM PARTIAL_DDL_PROBE;") == "0"
             print("PASS: failed Flyway history and committed partial DDL are both observable", flush=True)
-        print(f"PASS: MySQL {query('SELECT VERSION();')}, Flyway V18 → V25 → V26 → V27 → V28 → V29 → V30 → V31 → V32, data preserved, V32 readiness and offline withdrawal replay")
+        print(f"PASS: MySQL {query('SELECT VERSION();')}, Flyway V18 → V25 → V26 → V27 → V28 → V29 → V30 → V31 → V32 → V33, data preserved, V33 readiness and offline withdrawal replay")
 
 
 if __name__ == "__main__":
