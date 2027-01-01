@@ -25,7 +25,8 @@ from release import DIGEST, HERE, SHA, DeployError, Deployment, replace, require
 
 CONFIG = Path("/etc/sakezuki/migration/driver.json")
 PHASES = ("inspect", "probe-candidate", "rehearse", "quiesce", "final-backup", "migrate",
-          "preflight-candidate", "check-candidate", "check-normal-candidate", "restore-writers")
+          "preflight-candidate", "check-candidate", "check-normal-candidate", "restore-writers",
+          "baseline-evidence", "enroll-baseline")
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 ACCOUNT_HOST = re.compile(r"[a-zA-Z0-9%_.:-]{1,255}")
 HISTORY = ("SELECT installed_rank,version,script,checksum,success "
@@ -191,7 +192,8 @@ class Driver:
         inputs = [sha_file(self.verify(path)) for path in (self.credentials, self.ca, self.trust, self.connector,
                                              release_config, backend_env, Path(__file__).resolve(),
                                              HERE / 'slot.yaml', HERE / 'slot-tls.yaml', HERE / 'release.py',
-                                             HERE / 'migration.py', HERE / 'migration_contract.py', SCHEMA_MANIFEST)]
+                                             HERE / 'migration.py', HERE / 'migration_contract.py', HERE / 'retention.py',
+                                             SCHEMA_MANIFEST)]
         if self.managed:
             inputs += [sha_file(self.verify(path)) for path in (self.normal_env, self.cutover_env, self.policy_path)]
         return hmac.digest(key, encoded([self.config, inputs]), "sha256").hex()
@@ -314,9 +316,113 @@ class Driver:
         self.schema_columns(query, len(history), self.policy)
         if len(history) > BASE_VERSION:
             schema = risk_contract.schema(lambda sql: self.mysql("backup", sql))
-            require(fingerprint(schema) == self.policy[str(len(history))]["contract"]["after"],
+            rule = self.policy[str(len(history))]["contract"]
+            require(risk_contract.schema_digest(schema, rule) == rule["after"],
                     "Unexpected deployed schema metadata")
+        if self.anchored(len(history)):
+            self.check_anchor(history, schema if len(history) > BASE_VERSION else None)
         return {"database": database, "history": history, "preconditions": self.preconditions()}
+
+    def anchored(self, version):
+        return any(self.policy.get(str(number), {}).get("contract", {}).get("schema") == risk_contract.TABLE_SCHEMA
+                   for number in (version, version + 1))
+
+    def view_authority(self, schema):
+        read = lambda sql: self.mysql("backup", "START TRANSACTION READ ONLY; " + sql + "; ROLLBACK;")
+        fence = lambda sql: self.mysql("fence", "START TRANSACTION READ ONLY; " + sql + "; ROLLBACK;")
+        raw = read("SELECT HEX(JSON_ARRAY(VIEW_NAME,TABLE_SCHEMA,TABLE_NAME)) FROM information_schema.VIEW_TABLE_USAGE "
+                   "WHERE VIEW_SCHEMA=DATABASE() ORDER BY VIEW_NAME,TABLE_SCHEMA,TABLE_NAME")
+        dependencies = [json.loads(bytes.fromhex(line.decode())) for line in raw.splitlines()]
+        require({item[0] for item in dependencies} == schema["views"].keys() and
+                all(item[1] == self.db["schema"] and item[2] in schema["views"].keys() | schema["tables"].keys()
+                    for item in dependencies), "Unverified view dependencies")
+        # 설치된 MySQL에서 제공하는 기존 backup 루틴 검사를 공유한다. 스키마 밖 EXECUTE는 grants 검증에서 차단된다.
+        require(fence("SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE()") == b"0\n"
+                and fence("SELECT @@GLOBAL.mandatory_roles").strip() == b"", "Unsupported view routines or mandatory roles")
+        authorities = {}
+        for view, values in sorted(schema["views"].items()):
+            require(values[2] == "DEFINER", "Unsupported view security mode")
+            user, host = values[3].split("@", 1)
+            identifier(user, SQL_NAME)
+            identifier(host, ACCOUNT_HOST)
+            require(user not in {self.accounts["runtime"]["user"], *self.config["extra_writers"]},
+                    "A fenced application writer owns a view")
+            definer = f"'{user}'@'{host}'"
+            if definer not in authorities:
+                account = fence(f"SELECT account_locked FROM mysql.user WHERE User='{user}' AND Host='{host}'")
+                require(account in (b"Y\n", b"N\n") and fence(
+                    f"SELECT COUNT(*) FROM mysql.default_roles WHERE `USER`='{user}' AND `HOST`='{host}'") == b"0\n",
+                    "Absent definer or unsupported default roles")
+                grants = fence(f"SHOW GRANTS FOR {definer}")
+                require(grants, "Missing definer grants")
+                # 역할·전역 SELECT·부분 REVOKE는 기존 grants 허용 목록에서 차단된다.
+                scoped_grants(grants, self.db["schema"], migrator=True)
+                authorities[definer] = [account.decode().strip(), sorted(grants.decode().splitlines())]
+            require(not read(f"SELECT 1 FROM {risk_contract.qname(view)} LIMIT 0"), "View privilege check failed")
+        return fingerprint([dependencies, authorities])
+
+    def anchor_path(self, history):
+        return self.scratch_root / f"baseline-{fingerprint(history)}.json"
+
+    def anchor_proof(self, history, schema=None):
+        for role in ("backup", "fence"):
+            self.db_identity(role)
+        if schema is None:
+            schema = risk_contract.schema(lambda sql: self.mysql("backup", sql))
+        return {"database": self.db["uuid"], "history": fingerprint(history), "schema": fingerprint(schema),
+                "tables": fingerprint(schema["tables"]), "view_authority": self.view_authority(schema)}
+
+    def anchor_mac(self, receipt):
+        key = self.approval_key.read_bytes()
+        require(len(key) >= 32, "Migration approval key is too short")
+        return hmac.digest(key, encoded(["schema-baseline-v1", receipt]), "sha256").hex()
+
+    def store_anchor(self, history, proof):
+        path = self.anchor_path(history)
+        if os.path.lexists(path):
+            self.check_anchor(history, proof=proof)
+            return
+        receipt = {"proof": proof, "recorded": int(time.time())}
+        self.write_bundle(path, {"receipt": receipt, "signature": self.anchor_mac(receipt)})
+
+    def check_anchor(self, history, schema=None, *, proof=None):
+        path = self.anchor_path(history)
+        require(os.path.lexists(path), "Missing approved operating baseline")
+        value = read_json(self.verify(path))
+        exact(value, "receipt signature")
+        receipt = value["receipt"]
+        exact(receipt, "proof recorded")
+        require(hmac.compare_digest(identifier(value["signature"], HEX256), self.anchor_mac(receipt)),
+                "Operating baseline signature differs")
+        require(receipt["proof"] == (proof if proof is not None else self.anchor_proof(history, schema)),
+                "Operating schema or view authority drifted since approved baseline")
+        return receipt
+
+    def enroll_baseline(self, phase, request):
+        require(os.geteuid() == 0, "Root operator required for baseline enrollment")
+        # 기존 배포 lock → driver lock 순서 아래에서만 도달한다.
+        from retention import available
+        available(self)
+        self.db_identity("inspect")
+        query = lambda sql: self.mysql("inspect", sql)
+        history = self.history(query)
+        self.schema_columns(query, len(history), self.policy)
+        require(all(rule["contract"].get("schema") is None for rule in self.policy.values()),
+                "A dynamic baseline must be advanced only by an approved migration")
+        schema = risk_contract.schema(lambda sql: self.mysql("backup", sql))
+        if len(history) > BASE_VERSION:
+            require(fingerprint(schema) == self.policy[str(len(history))]["contract"]["after"],
+                    "Existing static baseline differs")
+        proof = self.anchor_proof(history, schema)
+        approval = fingerprint(proof)
+        if phase == "enroll-baseline":
+            exact(request, "baseline_sha256")
+            require(request["baseline_sha256"] == approval, "Independently approved baseline differs")
+            self.store_anchor(history, proof)
+        else:
+            exact(request, "")
+        return {"baseline_sha256": approval, "version": len(history),
+                **{key: proof[key] for key in ("history", "schema", "tables", "view_authority")}}
 
     def account_sql(self, role):
         value = self.accounts[role]
@@ -661,7 +767,7 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
                 not modes & {"ANSI_QUOTES", "NO_BACKSLASH_ESCAPES"}, "Unsupported MySQL migration session policy")
         return sorted(modes)
 
-    def risk_steps(self, query, metadata, sql, expected, version, flyway, *, final_proof=None):
+    def risk_steps(self, query, metadata, sql, expected, version, flyway, *, final_proof=None, view_authority=None):
         mode = self.migration_sql_mode(query)
         directory = Path(tempfile.mkdtemp(prefix="version-sql-", dir=self.work))
         for row in expected[:version]:
@@ -671,9 +777,15 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
         for number in range(version + 1, len(expected) + 1):
             contract = self.policy[str(number)]["contract"]
             prepared = risk_contract.prepare(query, before, contract)
+            bound = {"scope": {}, "all_rows": prepared[1]}
+            using_anchor = contract.get("schema") == risk_contract.TABLE_SCHEMA
+            if using_anchor:
+                require(view_authority is not None, "Missing approved view authority")
+                bound.update(before_schema=fingerprint(before), view_authority=view_authority)
             if final_proof is not None:
-                require(prepared[1] == final_proof[number - version - 1]["all_rows"],
-                        "Operating rows changed before the next migration")
+                approved = final_proof[number - version - 1]
+                require(all(approved.get(key) == value for key, value in bound.items() if key != "scope"),
+                        "Operating schema, authority or rows changed before the next migration")
             path = expected[number - 1][2]
             replace(directory / path, (sql / path).read_bytes())
             started = time.monotonic()
@@ -683,11 +795,17 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
             require(self.history(query) == expected[:number], "Unexpected per-version Flyway history")
             after = risk_contract.schema(metadata)
             finding, affected = risk_contract.verify(query, before, after, contract, prepared)
+            if using_anchor:
+                bound["after_schema"] = fingerprint(after)
+                finding.update({key: bound[key] for key in ("before_schema", "after_schema", "view_authority")})
+            bound["scope"] = affected
+            if final_proof is not None:
+                require(bound == approved, "Operating schema or rows differ from final isolated rehearsal")
             review.append(finding | {"version": number, "contract_sha256": fingerprint(contract),
                                      "ddl_seconds": elapsed, "max_seconds": contract["max_seconds"],
                                      "locking": "writers fenced; MySQL metadata locks depend on DDL",
                                      "recovery": "after DDL, maintenance and operator recovery only"})
-            proof.append({"scope": affected, "all_rows": prepared[1]})
+            proof.append(bound)
             for view in after["views"]:
                 metadata(f"SELECT 1 FROM {risk_contract.qname(view)} LIMIT 0")
             self.invariant(query)
@@ -702,13 +820,20 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
                 for entry in review]
 
     def isolated_migration(self, request, sql, expected, dump, meta, *, smoke):
-        version = len(request["baseline"]["history"])
+        history = request["baseline"]["history"]
+        version = len(history)
+        authority = None
         if len(expected) > BASE_VERSION:
             operating = risk_contract.schema(lambda sql: self.mysql("backup", sql))
-            require(fingerprint(operating) == self.policy[str(version + 1)]["contract"]["before"],
+            rule = self.policy[str(version + 1)]["contract"]
+            require(risk_contract.schema_digest(operating, rule) == rule["before"],
                     "Unexpected operating schema before backup rehearsal")
+            if self.uses_generated_evidence(version, len(expected)):
+                authority = self.check_anchor(history, operating)["proof"]["view_authority"]
         database, query, password, uuid = self.restore_mysql(dump, meta)
-        require(self.history(query) == request["baseline"]["history"], "Restored Flyway history differs")
+        require(self.history(query) == history, "Restored Flyway history differs")
+        if authority is not None:
+            require(risk_contract.schema(query) == operating, "Restored schema differs from approved operating baseline")
         self.invariant(query)
         network = f"container:{database}"
         # Flyway와 앱은 network=none인 복원 DB의 루프백만 공유한다.
@@ -723,7 +848,8 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
             review, proof, mode = self.risk_steps(
                 query, query, sql, expected, version,
                 lambda directory, phase, seconds: self.flyway(network, directory, phase, url=url,
-                                                               credentials=account, seconds=seconds))
+                                                               credentials=account, seconds=seconds),
+                view_authority=authority)
             live_mode = self.migration_sql_mode(lambda sql: self.mysql("inspect", sql))
             require(mode == live_mode, "Operating and isolated MySQL session policies differ")
         else:
@@ -737,9 +863,21 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
         readiness = self.isolated_candidate(database, query, request["release"]) if smoke else None
         return uuid, readiness, review, proof, mode, before
 
+    def uses_generated_evidence(self, version, target):
+        return any(self.policy[str(number)]["contract"].get("schema") == risk_contract.TABLE_SCHEMA
+                   for number in range(max(version, BASE_VERSION) + 1, target + 1))
+
     def rehearse(self, request, sql, expected):
         self.baseline(request)
-        dump, meta, backup = self.backup("rehearsal")
+        history = request["baseline"]["history"]
+        selected = None
+        if self.uses_generated_evidence(len(history), len(expected)):
+            anchor = self.check_anchor(history)
+            if all(self.policy[str(number)]["contract"]["risk"] == "LOW"
+                   for number in range(len(history) + 1, len(expected) + 1)):
+                from retention import select_daily
+                selected = select_daily(self, anchor["recorded"], int(time.time()))
+        dump, meta, backup = selected if selected is not None else self.backup("rehearsal")
         uuid, readiness, review, proof, mode, before = self.isolated_migration(
             request, sql, expected, dump, meta, smoke=True)
         scope = [item["scope"] for item in proof]
@@ -859,8 +997,15 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         record = read_json(self.verify(self.storage / f"{identifier(rehearsal['backup'], HEX256)}-rehearsal.json"))
         require(record["evidence"] == rehearsal and record["baseline"] == request["baseline"] and
                 record["release"] == request["release"], "Rehearsal evidence does not match approval")
-        rehearsal_meta = self.from_evidence(self.storage / f"{identifier(record['backup'])}.json", rehearsal["backup"])
-        require(sha_file(self.verify(self.storage / f"{rehearsal_meta['name']}.sql")) == rehearsal_meta["sha256"],
+        backup_name = identifier(record["backup"])
+        if backup_name.startswith("daily-"):
+            from retention import daily_bundle
+            rehearsal_meta, (rehearsal_dump, _) = daily_bundle(self, backup_name, int(time.time()))
+            require(fingerprint(rehearsal_meta) == rehearsal["backup"], "Approved daily backup metadata changed")
+        else:
+            rehearsal_meta = self.from_evidence(self.storage / f"{backup_name}.json", rehearsal["backup"])
+            rehearsal_dump = self.verify(self.storage / f"{backup_name}.sql")
+        require(sha_file(rehearsal_dump) == rehearsal_meta["sha256"],
                 "Approved rehearsal backup changed")
         self.drained(request)
         query = lambda q, **options: self.mysql("inspect", q, **options)
@@ -903,13 +1048,16 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         self.drained(request)
         # 실제 DDL 직전에 승인된 SQL tree와 기존 이력을 다시 확인한다.
         self.migration_inputs(request)
+        authority = None
         if len(expected) > BASE_VERSION:
             require(approved and self.migration_sql_mode(query) == approved["mode"],
                     "Missing final risk evidence or changed MySQL session policy")
+            if self.uses_generated_evidence(version, len(expected)):
+                authority = self.check_anchor(request["baseline"]["history"])["proof"]["view_authority"]
             review, proof, _ = self.risk_steps(
                 query, lambda sql: self.mysql("backup", sql), sql, expected, version,
                 lambda directory, phase, seconds: self.flyway(self.config["network"], directory, phase, seconds=seconds),
-                final_proof=approved["proof"])
+                final_proof=approved["proof"], view_authority=authority)
             require(self.reviewed_effects(review) == self.reviewed_effects(approved["review"]) and
                     proof == approved["proof"], "Operating migration differs from final isolated verification")
         else:
@@ -921,6 +1069,11 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
             self.invariant(query)
         require(self.db_identity("inspect") == metadata["database"] and self.history(query) == expected,
                 "Operating migration changed identity or history")
+        if authority is not None:
+            next_anchor = self.anchor_proof(expected)
+            require(next_anchor["view_authority"] == authority and next_anchor["schema"] == review[-1]["after_schema"],
+                    "Deployed schema or view authority changed before receipt")
+            self.store_anchor(expected, next_anchor)
         self.write_bundle(self.evidence_file(request["plan"], "applied"),
                           {"target": request["release"], "final": request["final"], "history": expected})
         return {"validated": True, "reconciled": True}
@@ -1039,13 +1192,20 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
 
     def execute(self, phase, request):
         require(phase in PHASES, "Unknown migration driver phase")
-        with (self.storage / "driver.lock").open("a") as lock:
+        enrollment = phase in ("baseline-evidence", "enroll-baseline")
+        with contextlib.ExitStack() as locks:
+            if enrollment:
+                from retention import exclusive
+                locks.enter_context(exclusive(self.root / "lock"))
+            lock = locks.enter_context((self.storage / "driver.lock").open("a"))
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             require(not self.docker("ps", "-aq", "--filter", f"label={self.label}").strip(),
                     "A schema driver container from an interrupted run still exists")
             with tempfile.TemporaryDirectory(prefix="driver-", dir=self.storage) as tmp:
                 self.work = Path(tmp)
                 try:
+                    if enrollment:
+                        return self.enroll_baseline(phase, request)
                     if phase == "inspect":
                         exact(request, "")
                         return self.inspect()

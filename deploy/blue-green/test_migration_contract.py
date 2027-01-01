@@ -100,6 +100,20 @@ class MigrationContractTests(unittest.TestCase):
         with self.assertRaisesRegex(DeployError, "schema after"):
             self.check(rule)
 
+    def test_tables_intent_checks_full_table_shape_without_allowing_view_changes(self):
+        rule = self.rule() | {"schema": "tables-v1", "before": contract.digest(self.before["tables"]),
+                              "after": contract.digest(self.after["tables"])}
+        contract.validate(rule)
+        self.before["views"]["V"] = self.after["views"]["V"] = ["SELECT 1", "synthetic@%"]
+        self.check(rule)
+        self.after["views"]["V"] = ["SELECT 2", "synthetic@%"]
+        with self.assertRaisesRegex(DeployError, "View changes"):
+            self.check(rule)
+        self.after["views"] = self.before["views"].copy()
+        self.after["tables"]["ENTRY"]["columns"]["value"][4] = "42"
+        with self.assertRaisesRegex(DeployError, "schema after"):
+            self.check(rule)
+
     def test_constraints_change_is_medium_and_data_must_be_preserved(self):
         self.after["tables"]["ENTRY"]["constraints"].append(["constraint", "entry_value", "CHECK", "YES"])
         result, _ = self.check(self.rule("MEDIUM"))

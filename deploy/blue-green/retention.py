@@ -48,6 +48,26 @@ def elapsed(meta, files, now):
     return now - max(meta["captured"], *(int(path.stat().st_mtime) for path in files))
 
 
+def daily_bundle(driver, name, now):
+    require(DAILY.fullmatch(name), "Expected a daily backup bundle")
+    return bundle(private(driver.verify(driver.storage / name, directory=True)), name, driver.db["uuid"], now)
+
+
+def select_daily(driver, baseline_epoch, now):
+    candidates = []
+    for entry in driver.storage.glob("daily-*"):
+        if DAILY.fullmatch(entry.name):
+            directory = private(driver.verify(entry, directory=True))
+            captured = read_json(regular(directory / f"{entry.name}.json"))["captured"]
+            require(type(captured) is int and 0 < captured <= now, "Invalid daily backup timestamp")
+            if captured >= max(baseline_epoch, now - DAY):
+                candidates.append((captured, entry.name))
+    if not candidates:
+        return None
+    meta, (dump, _) = daily_bundle(driver, max(candidates)[1], now)
+    return dump, meta, fingerprint(meta)
+
+
 def create_daily(driver):
     # 명령 옵션 파일은 공개할 백업 묶음과 분리한다.
     with tempfile.TemporaryDirectory(dir=driver.storage, prefix=".work-") as work, \
@@ -87,6 +107,13 @@ def expired(storage, database, now):
             age = now - meta["captured"]
             fresh |= age < DAY
             if elapsed(meta, files, now) >= 14 * DAY:
+                digest = fingerprint(meta)
+                path = storage / (digest + "-rehearsal.json")
+                if os.path.lexists(path):
+                    receipt = read_json(regular(path))
+                    require(receipt["backup"] == entry.name and receipt["evidence"]["backup"] == digest,
+                            "Daily rehearsal receipt mismatch")
+                    files.append(path)
                 candidates.append((entry.name, files, entry))
         elif entry.suffix == ".json" and SCHEMA.fullmatch(entry.stem):
             meta, files = bundle(storage, entry.stem, database, now)

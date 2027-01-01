@@ -63,7 +63,7 @@ def release_policy(raw):
     require(isinstance(policy, dict) and len(policy) <= 128 and
             set(policy) == {str(i) for i in range(BASE_VERSION + 1, BASE_VERSION + 1 + len(policy))},
             "Expected a contiguous reconciliation policy")
-    previous = None
+    previous = previous_mode = None
     for version in range(BASE_VERSION + 1, BASE_VERSION + 1 + len(policy)):
         rule = policy[str(version)]
         require(isinstance(rule, dict) and set(rule) == {"sql_sha256", "contract"}
@@ -71,8 +71,11 @@ def release_policy(raw):
                 "Invalid version reconciliation rule")
         contract = rule["contract"]
         migration_contract.validate(contract)
-        require(previous is None or previous == contract["before"], "Reconciliation schema chain is broken")
-        previous = contract["after"]
+        mode = contract.get("schema")
+        require(previous_mode is None or mode == previous_mode, "Cannot revert to an older reconciliation format")
+        require(previous is None or mode != previous_mode or previous == contract["before"],
+                "Reconciliation schema chain is broken")
+        previous, previous_mode = contract["after"], mode
     return policy
 
 

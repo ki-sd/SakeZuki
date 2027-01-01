@@ -174,6 +174,18 @@ class SchemaMigrationTests(unittest.TestCase):
         return {"plan": plan["id"], "approver": approver, "release": self.release,
                 "signature": hmac.digest(self.host.key, encoded([plan["id"], approver]), "sha256").hex()}
 
+    def test_static_prefix_can_transition_to_tables_intent_without_downgrade(self):
+        static = {"before": "a" * 64, "after": "b" * 64, "risk": "LOW", "max_rows": 0,
+                  "max_seconds": 60, "tables": {}}
+        portable = static | {"schema": "tables-v1", "before": "c" * 64, "after": "d" * 64}
+        def entry(rule):
+            return {"sql_sha256": "e" * 64, "contract": rule}
+        chain = {"33": entry(static), "34": entry(portable)}
+        self.assertEqual(release_policy(encoded(chain)), chain)
+        for invalid in (static, portable):
+            with self.assertRaises(DeployError):
+                release_policy(encoded(chain | {"35": entry(invalid)}))
+
     def test_risk_review_cannot_be_changed_under_existing_approval(self):
         review = [{"version": 2, "risk": "HIGH", "effects": [{"table": "fixture", "operation": "drop-table"}]}]
         step = self.host.step
