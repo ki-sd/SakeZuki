@@ -9,7 +9,6 @@ import secrets
 import shutil
 import stat
 import subprocess
-import sys
 import tempfile
 import time
 import zipfile
@@ -483,7 +482,6 @@ def check_reconciliation_types(query):
 
 
 def test(root):
-    global BACKEND
     ca, cert, key, store = tls(root)
     jar = root / "app.jar"
     image_container = docker("create", BACKEND).decode().strip()
@@ -491,14 +489,6 @@ def test(root):
         docker("cp", f"{image_container}:/app/app.jar", str(jar))
     finally:
         docker("rm", "-v", image_container)
-    # 역사적 V32 및 V33–V36 합성 전환에는 실서비스 V33 SQL을 섞지 않는다.
-    legacy_jar = root / "app-v32-fixture.jar"
-    with zipfile.ZipFile(jar) as source, zipfile.ZipFile(legacy_jar, "w") as target:
-        for entry in source.infolist():
-            if entry.filename.startswith("BOOT-INF/classes/db/migration/V33__"):
-                continue
-            target.writestr(entry, source.read(entry))
-    legacy_jar.chmod(0o644)
     connector = root / "mysql-connector-j.jar"
     with zipfile.ZipFile(jar) as archive:
         path, = [name for name in archive.namelist() if name.startswith("BOOT-INF/lib/mysql-connector-j-")]
@@ -508,17 +498,6 @@ def test(root):
     network = f"sakezuki-driver-{secrets.token_hex(6)}"
     root_password = "root-" + secrets.token_hex(20)
     with contextlib.ExitStack() as cleanup:
-        legacy_image = f"sakezuki-ops-qa-backend:v32-fixture-{secrets.token_hex(4)}"
-        with contextlib.ExitStack() as staging:
-            container = docker("create", "--pull", "never", BACKEND).decode().strip()
-            staging.callback(docker, "rm", "-v", container)
-            docker("cp", str(legacy_jar), f"{container}:/app/app.jar")
-            docker("commit", container, legacy_image)
-        BACKEND = legacy_image
-        FixtureDeployment.image_name = legacy_image
-        FixtureDriver.image_name = legacy_image
-        cleanup.callback(docker, "image", "rm", legacy_image)
-        jar = legacy_jar
         docker("network", "create", "--internal", network)
         cleanup.callback(docker, "network", "rm", network)
         source = docker("run", "-d", "--pull", "never", "--network", network, "--network-alias", "driver-source", "--network-alias", "wrong-san",
@@ -574,10 +553,7 @@ def test(root):
         def git(*args, binary=False):
             return subprocess.check_output(["git", *args], cwd=ROOT, text=not binary)
         tree = git("rev-parse", f"{revision}:{MIGRATIONS}").strip()
-        files = {number: row for number, row in sql_files(git, revision, tree).items() if number <= 32}
-        raw_tree = b"".join(b"100644 " + name.encode() + b"\0" + bytes.fromhex(blob)
-                            for name, blob, _, _ in sorted(files.values()))
-        tree = hashlib.sha1(f"tree {len(raw_tree)}\0".encode() + raw_tree).hexdigest()
+        files = sql_files(git, revision, tree)
         for version, (name, blob, checksum, contents) in files.items():
             replace(sql / name, contents)
             if version <= 18:
@@ -750,12 +726,6 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
                 driver.remove_container(container)
         print("PASS: V32 scheduled backup and offline MySQL restore", flush=True)
         print("PASS: writer and backup gates, migration, login, session refresh, unchanged credit and recommendation replay")
-        # 수집기 테스트만 합성 V32 호스트와 정기 백업을 공유한다.
-        sys.path.insert(0, str(ROOT / "deploy/tools/v33-evidence"))
-        from docker_rehearsal import migrate_isolated_fixture
-        target_tree = git("rev-parse", f"{revision}:{MIGRATIONS}").strip()
-        migrate_isolated_fixture(Driver(settings, verify=fixture_path), root_query, daily, files,
-                                 sql_files(git, revision, target_tree))
         managed_cutovers(root, settings, release_config, env, sql, cleanup, revision, root_query, jar)
 
 

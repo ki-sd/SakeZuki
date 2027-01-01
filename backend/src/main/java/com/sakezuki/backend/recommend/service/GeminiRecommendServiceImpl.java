@@ -3,9 +3,6 @@ package com.sakezuki.backend.recommend.service;
 import com.sakezuki.backend.recommend.PairingFood;
 import com.sakezuki.backend.recommend.CandidateRecommendationPolicy;
 import com.sakezuki.backend.recommend.dto.*;
-import com.sakezuki.backend.recommend.observation.RecommendationObservation;
-import org.springframework.ai.google.genai.metadata.GoogleGenAiUsage;
-import com.google.genai.types.GenerateContentResponseUsageMetadata;
 import com.sakezuki.backend.sake.dto.SakeDetailResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.client.ChatClient;
@@ -88,7 +85,16 @@ public class GeminiRecommendServiceImpl implements GeminiRecommendService {
         ) + REASON_WRITING_GUIDE;
 
         // 구조화 출력으로 DTO 형태를 요청하더라도 필드가 비거나 개수가 틀릴 수 있어 뒤에서 다시 검증한다.
-        AiFoodRecommendResponse response=call(prompt, AiFoodRecommendResponse.class);
+        AiFoodRecommendResponse response=builder.build()
+                .prompt()
+                .user(prompt)
+                .call()
+                .entity(
+                        AiFoodRecommendResponse.class,
+                        spec->spec
+                                .useProviderStructuredOutput()
+                                .validateSchema()
+                );
 
         // DB에 저장하기 전에 개수와 사용자에게 보여줄 필수 문구를 확인한다.
         // 검증
@@ -99,17 +105,17 @@ public class GeminiRecommendServiceImpl implements GeminiRecommendService {
 
     private void validateResponse(AiFoodRecommendResponse response){
         if(response==null || response.getRecommends()==null){
-            throw invalidResponse("AI 음식 추천 결과가 없습니다.");
+            throw new IllegalStateException("AI 음식 추천 결과가 없습니다.");
         }
         if(response.getRecommends().size()!=3){
-            throw invalidResponse("AI의 추천 결과가 3개거 아닙니다.");
+            throw new IllegalStateException("AI의 추천 결과가 3개거 아닙니다.");
         }
         for(RecommendedFoodResponse recommend:response.getRecommends()){
             if(recommend.getName()==null || recommend.getName().isBlank()){
-                throw invalidResponse("추천 음식명이 비어있습니다.");
+                throw new IllegalStateException("추천 음식명이 비어있습니다.");
             }
             if(recommend.getReason()==null || recommend.getReason().isBlank()){
-                throw invalidResponse("추천 이유가 비어있습니다.");
+                throw new IllegalStateException("추천 이유가 비어있습니다.");
             }
         }
     }
@@ -150,10 +156,19 @@ public class GeminiRecommendServiceImpl implements GeminiRecommendService {
             - 실제 제품명이나 존재하지 않는 제품 정보를 만들어내지 마세요.
             """.formatted(food);
 
-        SakeRecommendCondition condition=call(prompt, SakeRecommendCondition.class);
+        SakeRecommendCondition condition=builder.build()
+                .prompt()
+                .user(prompt)
+                .call()
+                .entity(
+                        SakeRecommendCondition.class,
+                        spec->spec
+                                .useProviderStructuredOutput()
+                                .validateSchema()
+                );
 
         if(condition==null){
-            throw invalidResponse("사케 추천 검색조건 생성에 실패했습니다.");
+            throw new IllegalStateException("사케 추천 검색조건 생성에 실패했습니다.");
         }
 
         return condition;
@@ -244,12 +259,21 @@ public class GeminiRecommendServiceImpl implements GeminiRecommendService {
                 candidateText
         ) + REASON_WRITING_GUIDE;
 
-        SakeRerankResponse response=call(prompt, SakeRerankResponse.class);
+        SakeRerankResponse response=builder.build()
+                .prompt()
+                .user(prompt)
+                .call()
+                .entity(
+                        SakeRerankResponse.class,
+                        spec->spec
+                                .useProviderStructuredOutput()
+                                .validateSchema()
+                );
 
         if(response==null
                 || response.getRecommendations()==null
                 || response.getRecommendations().size()!=3){
-            throw invalidResponse("사케 추천 결과가 올바르지 않습니다.");
+            throw new IllegalStateException("사케 추천 결과가 올바르지 않습니다.");
         }
 
         List<Long> candidateNos=candidates.stream()
@@ -262,11 +286,11 @@ public class GeminiRecommendServiceImpl implements GeminiRecommendService {
 
         // JSON 형식이 맞아도 중복 번호나 후보 밖 번호는 존재하지 않는 추천과 같은 문제를 만든다.
         if(resultNos.stream().distinct().count()!=3){
-            throw invalidResponse("중복된 사케가 추천되었습니다.");
+            throw new IllegalStateException("중복된 사케가 추천되었습니다.");
         }
 
         if(!candidateNos.containsAll(resultNos)){
-            throw invalidResponse("후보에 없는 사케가 추천되었습니다.");
+            throw new IllegalStateException("후보에 없는 사케가 추천되었습니다.");
         }
 
         return response.getRecommendations();
@@ -289,42 +313,9 @@ public class GeminiRecommendServiceImpl implements GeminiRecommendService {
 
                 %s
                 """.formatted(food.display(),CandidateRecommendationPolicy.OUTPUT_LIMIT,facts);
-        var result=call(prompt,CandidateAssessment.Response.class);
+        var result=builder.build().prompt().user(prompt).call().entity(CandidateAssessment.Response.class,
+                spec->spec.useProviderStructuredOutput().validateSchema());
         return result==null ? null : result.candidates();
-    }
-
-    private <T> T call(String prompt, Class<T> type) {
-        var request = builder.build().prompt().user(prompt).call();
-        var observation = RecommendationObservation.current();
-        if (observation == null)
-            return request.entity(type, spec -> spec.useProviderStructuredOutput().validateSchema());
-        int first = observation.beginModel();
-        var result = RecommendationObservation.timed(RecommendationObservation.Stage.MODEL, () -> {
-            try {
-                return request.responseEntity(type, spec -> spec.useProviderStructuredOutput().validateSchema());
-            } catch (RuntimeException error) {
-                observation.modelFinished(first, null, error);
-                throw error;
-            }
-        });
-        RecommendationObservation.Tokens tokens = null;
-        try {
-            if (result.response() != null && result.response().getMetadata().getUsage() instanceof GoogleGenAiUsage usage
-                    && usage.getNativeUsage() instanceof GenerateContentResponseUsageMetadata nativeUsage) {
-                tokens = new RecommendationObservation.Tokens(nativeUsage.promptTokenCount().orElse(null),
-                        nativeUsage.candidatesTokenCount().orElse(null), nativeUsage.totalTokenCount().orElse(null),
-                        nativeUsage.cachedContentTokenCount().orElse(null), nativeUsage.thoughtsTokenCount().orElse(null));
-            }
-        } catch (RuntimeException unreadableMetadata) {
-            // 응답 DTO와 정산 결과는 부가 사용량 정보의 해석 실패와 독립적이다.
-        }
-        observation.modelFinished(first, tokens, null);
-        return result.entity();
-    }
-
-    private static IllegalStateException invalidResponse(String message) {
-        RecommendationObservation.failure(RecommendationObservation.Failure.RESPONSE_FORMAT);
-        return new IllegalStateException(message);
     }
 
     private String value(Object value){

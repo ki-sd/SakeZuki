@@ -1,7 +1,6 @@
 package com.sakezuki.backend.recommend.service;
 
 import com.sakezuki.backend.credit.CreditProperties;
-import com.sakezuki.backend.recommend.observation.RecommendationObservation;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -43,14 +42,9 @@ public class GenerationGuard {
         return new ResponseStatusException(HttpStatus.CONFLICT, "추천 생성 또는 다른 수정이 진행 중입니다.");
     }
 
-    static ResponseStatusException generationRejected(String message) {
-        RecommendationObservation.failure(RecommendationObservation.Failure.GENERATION_BUSY);
-        return new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, message);
-    }
-
     public <T> T generate(Supplier<T> cached, Supplier<T> generate) {
         if (shared != null) return shared.generate(cached, generate);
-        if (!lock.tryLock()) throw generationRejected("추천 생성이 혼잡합니다. 잠시 후 다시 시도해 주세요.");
+        if (!lock.tryLock()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "추천 생성이 혼잡합니다. 잠시 후 다시 시도해 주세요.");
         try {
             // 대기 중 다른 요청이 저장한 캐시는 다시 사용한다. 캐시 조회 자체는 일일 생성 한도를 소비하지 않는다.
             T existing = cached.get();
@@ -58,7 +52,7 @@ public class GenerationGuard {
             LocalDate today = LocalDate.now(ZoneOffset.UTC);
             if (!date.equals(today)) { date = today; attempts = 0; }
             if (attempts >= properties.getDailyGenerationLimit())
-                throw generationRejected("오늘의 추천 생성 한도에 도달했습니다. 잠시 후 다시 이용해 주세요.");
+                throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "오늘의 추천 생성 한도에 도달했습니다. 잠시 후 다시 이용해 주세요.");
             attempts++;
             // 실패도 사업자 비용이 발생할 수 있어 생성 시도 한도에 포함한다. 사용자 예약은 별도로 환불한다.
             return generate.get();

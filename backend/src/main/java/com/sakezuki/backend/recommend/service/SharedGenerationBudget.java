@@ -36,7 +36,7 @@ class SharedGenerationBudget {
     <T> T generate(Supplier<T> cached, Supplier<T> generate) {
         try (var lock = new MysqlNamedLock(source, "sakezuki-generation", 0)) {
             if (!lock.acquired()) {
-                throw GenerationGuard.generationRejected("추천 생성이 혼잡합니다. 잠시 후 다시 시도해 주세요.");
+                throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "추천 생성이 혼잡합니다. 잠시 후 다시 시도해 주세요.");
             }
             T existing = cached.get();
             if (existing != null) return existing;
