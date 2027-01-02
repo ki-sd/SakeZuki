@@ -784,6 +784,7 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
         # 덤프의 기존 뷰를 실행할 수 있도록 접근이 잠긴 읽기 전용 DEFINER를 격리 DB에만 준비한다.
         definers = self.mysql("backup", "SELECT DISTINCT DEFINER FROM information_schema.views "
                               "WHERE table_schema=DATABASE() ORDER BY DEFINER").decode().splitlines()
+        dedicated = []
         for definer in definers:
             user, host = definer.split("@", 1)
             identifier(user, SQL_NAME)
@@ -791,21 +792,22 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
             account = f"'{user}'@'{host}'"
             if user in VIEW_OWNERS.values():
                 require(host == DEFINER_HOST, "VIEW_AUTHORITY_ACCOUNT_INVALID")
-                query(f"CREATE USER {definer_account(user)} ACCOUNT LOCK;")
-            else:
-                query(f"CREATE USER IF NOT EXISTS {account} ACCOUNT LOCK;"
-                      f"GRANT SELECT ON `{schema}`.* TO {account};")
-        with dump.open("rb") as stream:
-            query(stdin=stream, stdout=subprocess.DEVNULL)
-        # 객체 단위 GRANT는 덤프 복원으로 대상 객체가 생긴 뒤에 적용한다.
-        for definer in definers:
-            user = definer.split("@", 1)[0]
-            if user in VIEW_OWNERS.values():
                 self.db_identity("fence")
                 check_dedicated_definer(lambda sql: self.mysql("fence", sql), schema, user)
-                for statement in definer_grant_statements(schema, user):
-                    query(statement)
-                check_dedicated_definer(query, schema, user)
+                dedicated.append(user)
+            # mysqldump는 중첩 VIEW 생성 중에도 DEFINER의 SELECT를 검사한다.
+            # 네트워크가 없는 복원 컨테이너에서만 임시 SELECT로 정의를 로드한다.
+            query(f"CREATE USER IF NOT EXISTS {account} ACCOUNT LOCK;"
+                  f"GRANT SELECT ON `{schema}`.* TO {account};")
+        with dump.open("rb") as stream:
+            query(stdin=stream, stdout=subprocess.DEVNULL)
+        for user in dedicated:
+            account = definer_account(user)
+            query(f"REVOKE SELECT ON `{schema}`.* FROM {account}")
+            for statement in definer_grant_statements(schema, user):
+                query(statement)
+            # 리허설 및 후보 기동으로 넘어가기 전에 정확한 객체·열 권한만 남긴다.
+            check_dedicated_definer(query, schema, user)
         return container, query, password, uuid
 
     def http(self, container, path):

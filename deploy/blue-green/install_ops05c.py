@@ -30,7 +30,7 @@ LEGACY = {
 }
 UPGRADE = {
     "migration.py": "59b86719ad54b1909a4d2dc7384d3568e241193736a589daa45081610964a066",
-    "migration_driver.py": "4e7b2a2de9da1171f6a1a36f3f99a1f55c07f8e6ea2ae61c14882c8429302fa6",
+    "migration_driver.py": "3f4742dadd09f92b6b5ca78d7ba074e216619ce044597a9eceef08d71032ebdb",
     "migration_contract.py": "b5bde9e6e459860cabfa391ec36187811a561a1d0d9ccf77ded2e06f890c6a75",
     "retention.py": "67a48de720016eaff199accedc71c442ad7cd80e2fdb6c9cc8f1b50365e3380c",
 }

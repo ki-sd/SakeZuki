@@ -57,7 +57,7 @@ python3 -B deploy/blue-green/test_migration_driver.py
 
 운영자의 기존 A1-2에서 검토된 설치기를 보호된 root 경로에 스테이징한다. 아래 예시 경로는 기존 DBA 클라이언트 파일을 가리킨다. 이 경로와 파일을 사용할 수 있는지 권한 담당자가 먼저 확인한다. CLI는 이미 존재하는 root 소유 0600 일반 파일의 `[client]`, `user`, `password`만 받는다. 기존 DB 네트워크와 TLS VERIFY_IDENTITY를 사용한다. 현재 지원하는 DBA 세션은 직접 부여된 계정 관리·뷰 DDL·권한 위임과 DEFINER 지정 권한을 사전점검으로 증명해야 한다. 지원되는 기존 경로가 없으면 BLOCKED다. Jenkins, runtime, migrator, fence의 권한을 확대하지 않는다.
 
-새 기준의 조회 DEFINER는 `sakezuki_view_definer@localhost`이며 조회용 4개 뷰의 직접 의존 객체에만 SELECT를 갖는다. 쓰기 DEFINER는 `sakezuki_catalog_definer@localhost`이며 `CATALOG_IMAGE_JOB`, `IMAGE_ASSET`, `IMAGE_OBJECT`를 조회하고 이미지 작업자가 실제로 변경하는 열에만 INSERT·UPDATE가 있다. 두 계정은 잠겨 있으며 역할, 전역 권한, DDL, DELETE, GRANT OPTION을 갖지 않는다. 운영에 접속할 수 있는 계정으로 만들지 않는다. 정확한 열과 의존 객체는 `migration_driver.py`의 권한 목록과 일치해야 한다.
+새 기준의 조회 DEFINER는 `sakezuki_view_definer@localhost`이며 조회용 4개 뷰의 직접 의존 객체에만 SELECT를 갖는다. 쓰기 DEFINER는 `sakezuki_catalog_definer@localhost`이며 `CATALOG_IMAGE_JOB`, `IMAGE_ASSET`, `IMAGE_OBJECT`를 조회하고 이미지 작업자가 실제로 변경하는 열에만 INSERT·UPDATE가 있다. 두 계정은 잠겨 있으며 역할, 전역 권한, DDL, DELETE, GRANT OPTION을 갖지 않는다. 운영에 접속할 수 있는 계정으로 만들지 않는다. 정확한 열과 의존 객체는 `migration_driver.py`의 권한 목록과 일치해야 한다. 네트워크가 없는 복원 컨테이너에서 덤프의 중첩 뷰를 만드는 동안에만 잠긴 DEFINER에 스키마 SELECT를 부여한다. 로드 후 이를 회수하고 정확한 객체·열 권한을 확인한 뒤 리허설과 후보 기동을 진행한다.
 
 ### 1. 준비
 
