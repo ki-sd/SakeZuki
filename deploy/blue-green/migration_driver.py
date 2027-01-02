@@ -25,7 +25,7 @@ from release import DIGEST, HERE, SHA, DeployError, Deployment, replace, require
 
 CONFIG = Path("/etc/sakezuki/migration/driver.json")
 PHASES = ("inspect", "probe-candidate", "rehearse", "quiesce", "final-backup", "migrate",
-          "preflight-candidate", "check-candidate", "check-normal-candidate", "restore-writers",
+          "preflight-candidate", "check-candidate", "check-normal-candidate", "restore-writers", "refence-writers",
           "baseline-evidence", "enroll-baseline")
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 ACCOUNT_HOST = re.compile(r"[a-zA-Z0-9%_.:-]{1,255}")
@@ -1031,6 +1031,10 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
         return rows
 
     def drained(self, request):
+        self.writers_drained()
+        self.baseline(request)
+
+    def writers_drained(self):
         self.writer_containers()
         self.db_identity("fence")
         require(all(row[2] == "Y" for row in self.fenced_accounts()), "A database writer account is unlocked")
@@ -1053,7 +1057,30 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
         if sessions[5] == b"1":
             require(self.mysql("fence", "SELECT COUNT(*) FROM SUBMISSION_IMAGE_EDIT WHERE NOT ready AND "
                                "lease_until > UTC_TIMESTAMP(6)").strip() == b"0", "Image edit lease is still active")
-        self.baseline(request)
+    def refence_writers(self, request):
+        require(self.managed, "Writer refence requires managed cutover")
+        journal = read_json(self.verify(self.root / "state.json"))["schema_change"]
+        phase = journal["phase"]
+        require(phase in (*RECOVERABLE, "ddl-possibly-applied", "staging", "restoring-environment",
+                          "switching", "traffic-ready") and journal["baseline"] == request["baseline"],
+                "Writer refence requires the interrupted migration journal")
+        self.migration_journal({"plan": request["plan"], "release": journal["target"]}, phase)
+        require(request["baseline"]["preconditions"] == self.preconditions(), "Recovery configuration changed")
+        self.writer_containers()
+        self.db_identity("fence")
+        accounts = self.fenced_accounts()
+        path = self.evidence_file(request["plan"], "writers")
+        if not os.path.lexists(path):
+            require(phase in RECOVERABLE, "Missing prior writer inventory")
+            self.baseline(request)
+            self.write_bundle(path, {"accounts": accounts})
+        original = read_json(self.verify(path))["accounts"]
+        require([row[:2] for row in accounts] == [row[:2] for row in original], "Writer account inventory changed")
+        self.mysql("fence", "ALTER USER " + ",".join(f"'{user}'@'{host}'" for user, host, _ in accounts) +
+                   " ACCOUNT LOCK")
+        # DDL 이후에도 이전 Flyway 이력으로의 복귀 없이 writer 차단을 검증한다.
+        self.writers_drained()
+        return {"writes": "blocked", "workers": "drained"}
 
     def quiesce(self, request):
         self.migration_journal(request, "maintenance")
@@ -1322,6 +1349,9 @@ AND table_name='SUBMISSION_IMAGE_EDIT';
                     if phase == "restore-writers":
                         exact(request, "plan baseline")
                         return self.restore_writers(request)
+                    if phase == "refence-writers":
+                        exact(request, "plan baseline")
+                        return self.refence_writers(request)
                     keys = "sql baseline release pending" if phase == "rehearse" else (
                         "sql baseline release pending plan active evidence" +
                         (" final" if phase in ("migrate", "preflight-candidate", "check-candidate", "check-normal-candidate") else "") +

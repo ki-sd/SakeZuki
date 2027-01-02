@@ -1,5 +1,11 @@
 # 현재 프로젝트 상태
 
+## OPS-NEXT-05 기준 상태
+
+운영자 보고 기준 A1-2는 Blue generation 135, MySQL V32, 활성 SHA `48b6bd2f5b3d464298d93f4dde50609d4cbaa8bb`다. OPS-05D 전용 DEFINER 전환, 새 실행기 설치, 503 긴급 복구가 완료됐다. 독립 구조 비교는 통과했으며 V32 서명 등록 결과는 미확인이다. FINAL 변경의 운영 실행기 반영 및 V33 적용도 아직 확인되지 않았다. [현재 상태와 증거](OPS-NEXT-05_FINAL.md)
+
+## 이전 기준 상태 (보존)
+
 2026-12-12 KST OPS-03 최초 운영 기준선은 `9c0e4bfefe98a0808b50eef98dca5e4d1c1e39fa`([PR #56](https://github.com/ki-sd/SakeZuki/pull/56) 병합)다. [main CI 및 ARM64 발행](https://github.com/ki-sd/SakeZuki/actions/runs/48936041357/attempts/2)이 통과했다. AUTH-NEXT-09가 [PR #53](https://github.com/ki-sd/SakeZuki/pull/53)으로 병합됐다. [병합 후 CI](https://github.com/ki-sd/SakeZuki/actions/runs/48787095209)와 [PR HEAD CI](https://github.com/ki-sd/SakeZuki/actions/runs/48737034440)가 통과했다. Antigravity 독립 QA 판정은 사용자 제공 기준 READY다.
 
 | 영역 | main 구현 |

@@ -170,6 +170,21 @@ def main():
         deployment.maintenance(False)
         deployment.wait(lambda: apply("status"), "Isolated proxy reopened after maintenance")
 
+        # 정지 슬롯에서는 503이 계속 동작해도 static upstream 설정 검사가 실패한다.
+        active = apply("status").state["active"]
+        deployment.maintenance(True)
+        deployment.compose(active, "stop", timeout=90)
+        missing = subprocess.run(["docker", "exec", name, "nginx", "-t"],
+                                 text=True, capture_output=True, timeout=10)
+        assert missing.returncode != 0 and "host not found in upstream" in missing.stderr
+        deployment.maintenance(True)
+        deployment.compose(active, "start", timeout=90)
+        deployment.refresh_slot(active)
+        deployment.maintenance(False)
+        deployment.wait(lambda: deployment.verify_https(active, True), "Restarted loopback slot")
+        deployment.wait(lambda: deployment.verify_https(active, False), "Restarted public slot")
+        print("PASS: stopped Docker DNS, maintenance 503, direct readiness and Nginx reload/drain on restart", flush=True)
+
         finished = threading.Event()
         timings, failures = [], []
         sampler = threading.Thread(target=request_sequence,

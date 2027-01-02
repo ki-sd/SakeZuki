@@ -442,11 +442,7 @@ class HostMigration:
                     require(deployment.slot_policy(target)[0] == plan["signup_policy"],
                             "Candidate did not preserve the effective signup policy")
                 advance("switching")
-                maintenance_workers = deployment.workers()
-                require(maintenance_workers, "Cannot identify maintenance workers before switch")
-                replace(deployment.routes, deployment.rendered(target))
-                deployment.reload()
-                deployment.drain(maintenance_workers)
+                deployment.refresh_slot(target, switch=True)
                 # 공개 직전에 새 기준선과 차단 journal을 함께 저장한다. 중단되어도 이전 앱은 재개되지 않는다.
                 deployment.state.update(active=target, previous=None, high_water=target["generation"])
                 advance("traffic-ready")
@@ -462,24 +458,45 @@ class HostMigration:
                 deployment.state.pop("schema_change")
                 deployment.save()
         except BaseException as failure:
-            if self.managed and journal["phase"] in RECOVERABLE:
+            failed_phase = journal["phase"]
+            probe = re.search(r"HTTPS_CHECK_FAILED scope=(?:loopback|public) path="
+                              r"(?:/__sakezuki_release|/api/health/ready|/api/sake/list\?page=1|/)$", str(failure))
+            diagnostic = f" ({probe[0]})" if probe else ""
+            if self.managed and failed_phase in RECOVERABLE:
                 try:
                     self.recover_before_ddl()
-                except Exception:
-                    raise DeployError(f"Migration failed at {journal['phase']}; pre-DDL recovery could not be verified") from None
-                raise DeployError(f"Migration failed at {journal['phase']}; previous release restored") from None
-            # 스키마가 불명확하면 예전 슬롯으로 전환하지 않고 접근 차단을 다시 요청한다.
-            try:
-                deployment.maintenance(True)
-            except (DeployError, OSError, ValueError, subprocess.SubprocessError):
-                raise ValueError(f"Migration failed at {journal['phase']}; verify public maintenance immediately") from failure
+                except Exception as recovery:
+                    raise DeployError(f"Migration failed at {failed_phase}; pre-DDL recovery could not be verified"
+                                      f"{diagnostic}: {recovery}") from failure
+                raise DeployError(f"Migration failed at {failed_phase}; previous release restored{diagnostic}") from None
             if not self.managed:
+                deployment.maintenance(True)
                 raise
-            raise DeployError(f"Migration failed at {journal['phase']}; maintenance retained") from None
+            try:
+                self.refence(journal)
+            except Exception:
+                raise DeployError(f"Migration failed at {failed_phase}; maintenance or writer fence unverified"
+                                  f"{diagnostic}") from failure
+            raise DeployError(f"Migration failed at {failed_phase}; maintenance retained{diagnostic}") from failure
         # 완료 상태는 영속화됐으므로 계획 파일 정리 실패로 유지보수 모드를 다시 켜지 않는다.
         with contextlib.suppress(OSError):
             self.plan_file.unlink(missing_ok=True)
         return completed
+
+    def refence(self, journal):
+        deployment = self.deployment
+        gate_error = None
+        try:
+            deployment.maintenance(True)
+        except Exception as error:
+            gate_error = error
+        # 유지보수 확인 실패와 별개로 후보·이전 슬롯과 DB writer를 차단한다.
+        for slot in (journal["active"], journal["target"]):
+            deployment.compose(slot, "stop", timeout=90)
+        require(self.step("refence-writers", {"plan": journal["plan"], "baseline": journal["baseline"]}) ==
+                {"writes": "blocked", "workers": "drained"}, "Writer fence was not verified")
+        if gate_error is not None:
+            raise gate_error
 
     def recover_before_ddl(self):
         deployment = self.deployment
@@ -487,24 +504,27 @@ class HostMigration:
         require(self.managed and journal["phase"] in RECOVERABLE and deployment.state["active"] == journal["active"],
                 "Automatic recovery requires an unchanged pre-DDL baseline")
         with redirect_stdout(io.StringIO()):
-            deployment.maintenance(True)
-            deployment.reload()
-            require(self.history() == journal["baseline"], "Database or environment differs from the pre-DDL baseline")
-            require(self.step("restore-writers", {"plan": journal["plan"], "baseline": journal["baseline"]}) == {"restored": True},
-                    "Previous writer states could not be restored")
-            active = journal["active"]
-            deployment.stage(active, pull=False, backend_env=self.directory / "backend.normal.env")
-            require(deployment.slot_policy(active)[0] == journal["signup_policy"],
-                    "Previous effective signup policy was not restored")
-            deployment.maintenance(False)
             try:
+                deployment.maintenance(True)
+                require(self.history() == journal["baseline"], "Database or environment differs from the pre-DDL baseline")
+                require(self.step("restore-writers", {"plan": journal["plan"], "baseline": journal["baseline"]}) ==
+                        {"restored": True}, "Previous writer states could not be restored")
+                active = journal["active"]
+                deployment.stage(active, pull=False, backend_env=self.directory / "backend.normal.env")
+                require(deployment.slot_policy(active)[0] == journal["signup_policy"],
+                        "Previous effective signup policy was not restored")
+                deployment.refresh_slot(active)
+                deployment.maintenance(False)
                 deployment.wait(lambda: deployment.verify_https(active, True), "Recovered loopback verification")
                 deployment.wait(lambda: deployment.verify_https(active, False), "Recovered public verification")
                 deployment.state.pop("schema_change")
                 deployment.save()
-            except BaseException:
+            except BaseException as failure:
                 deployment.state["schema_change"] = journal
-                deployment.maintenance(True)
+                try:
+                    self.refence(journal)
+                except Exception:
+                    raise DeployError("Recovery failed; maintenance or writer fence unverified") from failure
                 raise
         with contextlib.suppress(OSError):
             self.plan_file.unlink(missing_ok=True)

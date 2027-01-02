@@ -87,3 +87,9 @@ MySQL의 시도·토큰 고유성과 실행 임대를 양 슬롯이 공유한다
 ## AUTH-NEXT-08 인증 세션
 
 정상 Refresh 및 Bearer 읽기에서 CSRF 세션을 유지한다. 폐기 커밋 후 새 Bearer 요청을 차단하며, 기존 JWT에 family가 없으면 유효한 Refresh로 전환한다. V24 이하 슬롯은 V25 전환 후 사용할 수 없다. [세션 보안 결정과 QA](AUTH-NEXT-08_SESSION_MANAGEMENT.md)
+
+## OPS-NEXT-05 FINAL
+
+- 유지보수는 요청 시 파일로 검사한다. 정지 슬롯의 DNS에 의존하는 사전 reload를 복구 경로에서 제거한다. 슬롯을 시작해 직접 readiness를 확인한 뒤 기존 Nginx reload와 worker drain을 완료하고 공개 검증으로 이어간다.
+- HTTPS 실패 시 다시 유지보수와 writer 차단을 시도한다. 공개 경로 확인 실패를 이유로 writer 차단을 건너뛰지 않는다. DDL 이후에는 이전 Flyway 이력을 전제로 하는 복구를 호출하지 않는다.
+- 운영자 소유 실행기 교체를 별도 승인 단계로 유지한다. 자동 다운로드 설치 또는 정적 upstream의 전면적인 DNS 구성 변경은 이번 장애에 필요한 변경보다 범위가 크므로 채택하지 않았다. [장애 근거와 대안](OPS-NEXT-05_FINAL.md)

@@ -35,6 +35,11 @@ class SchemaMigrationTests(unittest.TestCase):
                 self.deployment._reload()
 
         self.deployment.reload = reload
+        def refresh_slot(release, *, switch=False):
+            if switch:
+                self.deployment.routes.write_bytes(self.deployment.rendered(release))
+            reload()
+        self.deployment.refresh_slot = Mock(side_effect=refresh_slot)
         self.host = HostMigration.__new__(HostMigration)
         self.host.deployment = self.deployment
         self.host.directory = self.root
@@ -76,6 +81,7 @@ class SchemaMigrationTests(unittest.TestCase):
                 "check-candidate": {"compatible": True, "policy": "approved"},
                 "check-normal-candidate": {"compatible": True, "policy": "normal"},
                 "restore-writers": {"restored": True},
+                "refence-writers": {"writes": "blocked", "workers": "drained"},
             }[name]
 
         self.host.step = step
@@ -141,7 +147,28 @@ class SchemaMigrationTests(unittest.TestCase):
         self.assertEqual("restoring-environment", self.deployment.state["schema_change"]["phase"])
         self.assertNotIn("restore-writers", self.steps)
         self.assertNotIn("open", self.steps)
-        self.assertEqual("hold", self.steps[-1])
+        self.assertEqual(["hold", "refence-writers"], self.steps[-2:])
+
+    def test_post_ddl_https_failure_refences_even_if_gate_probe_fails(self):
+        self.enable_managed()
+        previous_gate = self.deployment.maintenance
+
+        def maintenance(enabled):
+            previous_gate(enabled)
+            if enabled and "open" in self.steps:
+                raise DeployError("Synthetic failed public maintenance probe")
+
+        def verify(release, local):
+            raise DeployError("HTTPS_CHECK_FAILED scope=loopback path=/api/health/ready")
+
+        self.deployment.maintenance = maintenance
+        self.deployment.verify_https = verify
+        with patch("migration.protected", side_effect=lambda path: path), self.assertRaisesRegex(
+                DeployError, "writer fence unverified .*scope=loopback"):
+            self.host.execute(self.approve(self.host.prepare(self.release)))
+        self.assertIn("refence-writers", self.steps)
+        self.assertEqual("traffic-ready", self.deployment.state["schema_change"]["phase"])
+        self.assertNotIn("restore-writers", self.steps)
 
     def test_only_cutover_flags_change_in_private_environment(self):
         original = b"# synthetic\nAUTH_SIGNUP_MODE=GOOGLE_BETA\nGOOGLE_CLIENT_SECRET=synthetic\n" \

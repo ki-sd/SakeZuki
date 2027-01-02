@@ -369,6 +369,13 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
                 mode = "LEGACY" if expected_policy == "normal" else "CLOSED"
                 assert status == b"200" and json.loads(body)["signupPolicy"].startswith(f"auth-next-02:{mode}:false:")
         deployment.compose(target, "stop")
+        if version == 36:
+            journal("traffic-ready")
+            assert driver.execute("refence-writers", {"plan": plan, "baseline": baseline}) == {
+                "writes": "blocked", "workers": "drained"}
+            assert query("SELECT account_locked FROM mysql.user WHERE User='ops_runtime'") == b"Y\n"
+            assert len(driver.history(query)) == 36
+            print("PASS: MySQL writer refenced after DDL without restoring old Flyway history", flush=True)
         replace(directory / "reconciliation-current.json", driver.policy_path.read_bytes())
         (state / "proxy" / "maintenance.flag").unlink()
         old, files, previous = current, target_files, target
