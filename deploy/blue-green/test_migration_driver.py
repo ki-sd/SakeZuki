@@ -1,13 +1,16 @@
 """Driver admission and lifecycle tests without a database or Docker."""
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
+import install_ops05c as installer
 from migration_driver import Driver, bounded_json, read_json, scoped_grants, run
 from release import DeployError
 
@@ -101,6 +104,147 @@ class DriverTests(unittest.TestCase):
                 private(target)
             target.chmod(0o700)
             self.assertEqual(target, private(target))
+
+
+class InstallerTests(unittest.TestCase):
+    def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(tmp)
+        self.installed = self.root / "runner"
+        self.work = self.root / "work"
+        self.stage = self.work / "generation-fixture"
+        self.installed.mkdir(mode=0o700)
+        self.stage.mkdir(mode=0o700, parents=True)
+        for directory, label in ((self.installed, "old"), (self.stage, "new")):
+            (directory / "migration_driver.py").write_text(label)
+            (directory / "unchanged.conf").write_text("preserved")
+        self.enterContext(patch.object(installer, "INSTALL", self.installed))
+        self.enterContext(patch.object(installer, "protected", side_effect=lambda path, **_: path))
+        self.transaction = installer.InstallTransaction(self.installed, self.work, self.verify)
+
+    def verify(self, directory, expected):
+        installer.require((directory / "migration_driver.py").read_text() ==
+                          ("old" if expected == installer.LEGACY else "new"), "Unexpected fixture checksum")
+
+    def test_atomic_install_and_repeated_recovery(self):
+        self.transaction.begin(self.stage)
+        self.verify(self.installed, installer.UPGRADE)
+        self.verify(self.stage, installer.LEGACY)
+        self.assertEqual((self.installed / "unchanged.conf").read_text(), "preserved")
+        self.transaction.recover()
+        self.verify(self.installed, installer.LEGACY)
+        self.verify(self.stage, installer.UPGRADE)
+        self.assertFalse(self.transaction.journal.exists())
+
+    def test_failure_before_exchange_leaves_recoverable_journal(self):
+        with patch.object(installer, "exchange", side_effect=OSError("interrupted before switch")):
+            with self.assertRaises(OSError):
+                self.transaction.begin(self.stage)
+        self.assertTrue(self.transaction.journal.exists())
+        self.transaction.recover()
+        self.verify(self.installed, installer.LEGACY)
+
+    def test_recovery_rejects_changed_inode(self):
+        self.transaction.begin(self.stage)
+        self.stage.rename(self.work / "moved")
+        self.stage.mkdir()
+        with self.assertRaisesRegex(installer.InstallError, "orientation"):
+            self.transaction.recover()
+        self.assertTrue(self.transaction.journal.exists())
+        self.verify(self.installed, installer.UPGRADE)
+
+    def test_contended_lock_fails_closed(self):
+        if os.geteuid() != 0:
+            # flock는 일반 사용자에서도 동작하므로 테스트는 fstat의 소유자만 합성한다.
+            real = os.fstat
+            def root_owned(fd):
+                info = real(fd)
+                return SimpleNamespace(st_mode=info.st_mode, st_uid=0, st_nlink=info.st_nlink)
+            self.enterContext(patch.object(installer.os, "fstat", side_effect=root_owned))
+        path = self.root / "lock"
+        with installer.lock(path), self.assertRaises(BlockingIOError):
+            with installer.lock(path):
+                self.fail("Concurrent install entered the lock")
+
+    def test_active_deployment_approval_and_hold_block(self):
+        self.enterContext(patch.object(installer, "DEPLOYMENT", self.root))
+        state = self.root / "state.json"
+        installer.write_record(state, {"active": {"slot": "blue"}})
+        installer.require_idle(self.work)
+        for key in ("pending", "retiring", "schema_change"):
+            installer.write_record(state, {"active": {"slot": "blue"}, key: {"phase": "fixture"}})
+            with self.assertRaises(installer.InstallError):
+                installer.require_idle(self.work)
+        installer.write_record(state, {"active": {"slot": "blue"}})
+        (self.root / "migration").mkdir()
+        installer.write_record(self.root / "migration/plan.json", {"expires": 4000000000})
+        with self.assertRaisesRegex(installer.InstallError, "approval"):
+            installer.require_idle(self.work)
+
+    def test_wrong_installed_checksum_blocks_before_import(self):
+        expected = {"migration_driver.py": "0" * 64}
+        with patch.object(installer, "SHARED", {}):
+            with self.assertRaisesRegex(installer.InstallError, "checksum"):
+                installer.sources(self.installed, expected)
+
+    def test_wrong_active_sha_blocks_before_remote_verification(self):
+        active = {"sha": "b" * 40}
+        release = SimpleNamespace(Deployment=lambda _: SimpleNamespace(state={"active": active}))
+        migration = SimpleNamespace(HostMigration=Mock())
+        with self.assertRaisesRegex(installer.InstallError, "not the requested main revision"):
+            installer.approved_release(release, migration, SimpleNamespace(available=Mock()), Mock(), "a" * 40)
+        migration.HostMigration.assert_not_called()
+
+    def test_install_posts_evidence_and_rolls_back_failed_postcheck(self):
+        from contextlib import nullcontext
+        evidence = {"evidence": {"version": 32}}
+        self.enterContext(patch.object(installer, "sources", side_effect=self.verify))
+        self.enterContext(patch.object(installer, "api", return_value=nullcontext((None,) * 5)))
+        self.enterContext(patch.object(installer, "driver_session", return_value=nullcontext(None)))
+        self.enterContext(patch.object(installer, "approved_release", return_value=[]))
+        self.enterContext(patch.object(installer, "stage_release", return_value=self.stage))
+        with patch.object(installer, "collect_review", side_effect=[(evidence, {}), (evidence, {})]):
+            self.assertEqual(installer.install(self.work, self.transaction, {}, "a" * 40), evidence["evidence"])
+        self.verify(self.installed, installer.UPGRADE)
+        self.verify(self.stage, installer.LEGACY)
+        self.assertTrue((self.work / "review.json").exists())
+        self.assertFalse(self.transaction.journal.exists())
+        installer.exchange(self.installed, self.stage)
+        with patch.object(installer, "collect_review", side_effect=[(evidence, {}), ValueError("postcheck")]):
+            with self.assertRaisesRegex(ValueError, "postcheck"):
+                installer.install(self.work, self.transaction, {}, "a" * 40)
+        self.verify(self.installed, installer.LEGACY)
+        self.assertFalse(self.transaction.journal.exists())
+        self.assertFalse((self.work / "review.json").exists())
+
+    def test_independent_approval_and_enrollment_are_bound(self):
+        from contextlib import nullcontext
+        from migration import fingerprint
+        history = [[32, "32", "fixture", 1, 1]]
+        proof = {"history": fingerprint(history), "schema": "a" * 64}
+        claimed = fingerprint(proof)
+        evidence = {"baseline_sha256": claimed, "version": 32}
+        sha = "a" * 40
+        driver = SimpleNamespace(preconditions=Mock(return_value="settings"),
+                                 enroll_baseline=Mock(return_value=evidence),
+                                 check_anchor=Mock(return_value={"proof": proof}))
+        review = {"release": sha, "preconditions": "settings", "evidence": evidence}
+        self.enterContext(patch.object(installer, "sources"))
+        self.enterContext(patch.object(installer, "api", return_value=nullcontext(
+            (None, SimpleNamespace(fingerprint=fingerprint), None, None, None))))
+        self.enterContext(patch.object(installer, "driver_session", return_value=nullcontext(driver)))
+        self.enterContext(patch.object(installer, "approved_release", return_value=history))
+        installer.write_review(self.work, review, {"fixture": "private"})
+        with self.assertRaisesRegex(installer.InstallError, "differ"):
+            installer.enroll_review(self.work, {}, sha, "b" * 64)
+        driver.enroll_baseline.assert_called_once_with("baseline-evidence", {})
+        driver.enroll_baseline.reset_mock()
+        self.assertEqual(installer.enroll_review(self.work, {}, sha, claimed), evidence)
+        driver.enroll_baseline.assert_any_call("enroll-baseline", {"baseline_sha256": claimed})
+        driver.check_anchor.assert_called_once_with(history)
+        (self.work / "independent-evidence.json").write_text(json.dumps({"fixture": "changed"}))
+        with self.assertRaisesRegex(installer.InstallError, "evidence file changed"):
+            installer.enroll_review(self.work, {}, sha, claimed)
 
 
 if __name__ == "__main__":
