@@ -397,7 +397,7 @@ class TransitionRecoveryTests(unittest.TestCase):
             ("post-refence-failure", "WRITER_RESTART_FAILED", [("refence", "WRITER_STATE_DRIFT")], True, False),
             ("https-failure", "SERVICE_HTTPS_RESTORE_FAILED", [], True, True),
             ("https-maintenance-failure", "SERVICE_HTTPS_RESTORE_FAILED",
-             [("maintenance", "TRANSITION_CHECK_FAILED"), ("refence", "TRANSITION_CHECK_FAILED")], True, False),
+             [("maintenance", "TRANSITION_CHECK_FAILED"), ("refence", "TRANSITION_CHECK_FAILED")], True, True),
         ]
         for fault, code, errors, journal, locked in cases:
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temp:

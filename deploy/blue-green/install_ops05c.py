@@ -23,19 +23,20 @@ INSTALL = Path("/opt/sakezuki-release")
 DEPLOYMENT = Path("/var/lib/sakezuki-release")
 CONFIG = Path("/etc/sakezuki/migration/driver.json")
 LEGACY = {
+    "release.py": "818a4afe759e3ec8364736dcb56d471cf68e613a06ec291f92866f0e3117c5bf",
     "migration.py": "c5101c431563a93213b55451096087409b721c35717ea1b9e8ab80b72d82d8f9",
     "migration_driver.py": "6353f31ea1d7d681b1bc10615481cc718d69a4a252c8a51d59c2d2ee46bc870b",
     "migration_contract.py": "ff5e45553507796b58f82a434420b03553c5c2aee912f7aff9afd4402e854679",
     "retention.py": "2ede69135863fd1df2ddefafa63c6b3ca5f8bbaa5fb16ac3322567c099c5fad1",
 }
 UPGRADE = {
-    "migration.py": "59b86719ad54b1909a4d2dc7384d3568e241193736a589daa45081610964a066",
-    "migration_driver.py": "3f4742dadd09f92b6b5ca78d7ba074e216619ce044597a9eceef08d71032ebdb",
+    "release.py": "4b9ad7fdd89027506cc2f63711927e0d942e0be7bb3411d077840208e6fe8ac5",
+    "migration.py": "3d31b6bbc9c47cbb0ffafff698fb070ba9461ebdf1d65be4ab142348db5f3efb",
+    "migration_driver.py": "b0cdf428f932cce0959298c7cb544b03f38c094bcac8029af48b2b4928860349",
     "migration_contract.py": "b5bde9e6e459860cabfa391ec36187811a561a1d0d9ccf77ded2e06f890c6a75",
     "retention.py": "67a48de720016eaff199accedc71c442ad7cd80e2fdb6c9cc8f1b50365e3380c",
 }
 SHARED = {
-    "release.py": "818a4afe759e3ec8364736dcb56d471cf68e613a06ec291f92866f0e3117c5bf",
     "github_gate.py": "3ebdbbec4a166bc91dad2272d9b3e0e6d0d800842afdb69c3bd5fe1ea1bdd547",
     "reconciliation-schema.json": "78a201a0e730c1d52e6a435a25a1a15e3d94127022afb50844daa32cc44bef71",
 }
@@ -82,7 +83,7 @@ def digest(data):
 def sources(directory, expected):
     data = {}
     for name, sha in (expected | SHARED).items():
-        mode = 0o644 if name in expected else None
+        mode = (0o755 if name == "release.py" else 0o644) if name in expected else None
         raw = protected(directory / name, mode=mode).read_bytes()
         require(digest(raw) == sha, "Unknown installed module checksum")
         data[name] = raw
@@ -265,7 +266,7 @@ def stage_release(work, sha):
 
 
 def populate_stage(stage, sha):
-    # 인접한 임시 루트에서 원본 파일 전체의 메타데이터를 보존하고 네 파일만 바꾼다.
+    # 인접한 임시 루트에서 원본을 보존하고 고정된 실행기 파일만 바꾼다.
     for path in INSTALL.rglob("*"):
         protected(path, directory=path.is_dir())
         require(path.stat().st_dev == INSTALL.stat().st_dev, "Unexpected mount under installed runner")
@@ -277,7 +278,7 @@ def populate_stage(stage, sha):
             fd.write(raw)
             fd.flush()
             os.fsync(fd.fileno())
-        (stage / name).chmod(0o644)
+        (stage / name).chmod(0o755 if name == "release.py" else 0o644)
     for path in stage.rglob("*"):
         original = (INSTALL / path.relative_to(stage)).stat()
         os.chown(path, original.st_uid, original.st_gid)
@@ -656,7 +657,7 @@ def restore_service(dep, driver, active, state):
         driver.docker("start", container)
         require(driver.docker("inspect", "--format", "{{.State.Running}}", container).strip() == b"true",
                 "WRITER_RESTART_FAILED")
-    dep.wait(lambda: dep.slot_ready(active), "Restored active readiness")
+    dep.refresh_slot(active)
     maintenance = dep.proxy / "maintenance.flag"
     if maintenance.exists():
         dep.maintenance(False)
@@ -673,16 +674,19 @@ def restore_service(dep, driver, active, state):
 
 def ensure_fenced(dep, driver, state, plan):
     active = state["active"]
-    workers = dep.workers()
-    require(workers, "NGINX_DRAIN_UNAVAILABLE")
-    dep.maintenance(True)
-    dep.reload()
-    dep.drain(workers)
+    gate_error = None
+    try:
+        dep.maintenance(True)
+    except Exception as error:
+        gate_error = error
+    # 정지 슬롯의 DNS나 HTTPS 판정 실패가 DB writer 재차단을 막지 않는다.
     dep.compose(active, "stop", timeout=90)
     for container in state["containers"]:
         driver.docker("stop", container)
     writer_fence(driver, state["writers"], True)
     driver.drained({"baseline": {"history": plan["history"]}})
+    if gate_error is not None:
+        raise gate_error
 
 
 def apply_transition(work, transaction, release, module, m, retention, driver, config, args, query, admin_seal):
@@ -959,6 +963,15 @@ def error_details(error):
     return (code if code in PUBLIC_ERROR_CODES else "TRANSITION_CHECK_FAILED"), []
 
 
+def https_diagnostic(error):
+    primary = error
+    while isinstance(primary, RecoveryFailure):
+        primary = primary.primary
+    match = re.search(r"HTTPS_CHECK_FAILED scope=(loopback|public) path="
+                      r"(/__sakezuki_release|/api/health/ready|/api/sake/list\?page=1|/)$", str(primary))
+    return {"failed_https_scope": match[1], "failed_https_path": match[2]} if match else {}
+
+
 def failure_report(error, phase, work):
     code, failures = error_details(error)
     state = None
@@ -974,7 +987,7 @@ def failure_report(error, phase, work):
     except (OSError, ValueError):
         pass
     ddl_possible = state.get("phase") != "pre-ddl" if isinstance(state, dict) and "phase" in state else None
-    return {"phase": phase, "code": code, "database_ddl_possible": ddl_possible,
+    return {"phase": phase, "code": code, **https_diagnostic(error), "database_ddl_possible": ddl_possible,
             "runner_upgraded": installed, "recovery_required": recoverable,
             "recovery_failed": bool(failures), "recovery_errors": failures,
             "fencing_verified": None,

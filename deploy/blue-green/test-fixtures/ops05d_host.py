@@ -106,6 +106,9 @@ class Host:
     def wait(self, operation, _):
         operation()
 
+    def refresh_slot(self, active):
+        runner.require(self.read()["running"], "Synthetic slot is stopped")
+
     def slot_ready(self, _):
         pass
 

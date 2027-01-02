@@ -112,3 +112,79 @@ sudo /usr/bin/python3 -I -B /root/reviewed/install_ops05c.py recover \
 ```
 
 일반 로그의 `code`는 최초 실패를 표시한다. 서비스 복원, maintenance 재진입 또는 writer 재차단 중 추가 실패가 발생하면 `recovery_failed`와 `recovery_errors`에 시도한 작업과 공개용 코드가 따로 나온다. `fencing_verified`가 `null`이면 writer 차단 확인을 완료한 증거가 없다. 복구 저널과 실제 상태를 확인한 뒤 같은 승인 지문으로 복구한다. SQL, 전체 권한 원문, 인증정보, 덤프는 root 전용 상태·백업 경로에만 보관한다. 운영 밖에는 지문과 판정만 공유한다. 이 작업은 V33 복원·배포에 대한 승인을 포함하지 않는다.
+
+## FINAL 실행기 반영
+
+먼저 **기존 48b6bd2 운영 SHA**에서 위 `enroll`을 실행해 승인된 V32 기준을 등록하고, 서명과 Flyway 이력 결합 성공 메시지를 확인한다. 운영자 보고의 비교 증거와 승인 지문을 재사용한다. 이후 FINAL PR 검토·병합 및 동일 Flyway tree의 Jenkins 앱 배포를 완료한다. 제한 SSH receiver는 이미 설치된 `/opt/sakezuki-release/release.py`를 실행하므로 이 단계까지 실행기 바이트는 그대로다.
+
+후속 승인에서 병합된 SHA와 일치하는 검토본 `install_ops05c.py`를 기존 절차로 `/root/reviewed/install_ops05c-final.py`에 스테이징한다. 검토자가 독립적으로 계산한 설치기 SHA-256을 사용한다. 두 잠금과 원자적 교환을 재사용하며, V32 서명 영수증은 교체 전후에 검증한다. 미완료 마이그레이션·승인·복구가 있으면 중단한다. 이 단계는 V33을 시작하기 전에 한 번 수행한다.
+
+```bash
+sudo /usr/bin/python3 -I -B - '<승인된 활성 main SHA>' '<독립 검토한 FINAL 설치기 SHA-256>' <<'PY'
+from pathlib import Path
+import hashlib
+import json
+import os
+import sys
+import types
+
+sha, expected = sys.argv[1:]
+program = Path("/root/reviewed/install_ops05c-final.py")
+for path in (*reversed(program.parents), program):
+    info = path.lstat()
+    if path.is_symlink() or info.st_uid != 0 or info.st_mode & 0o022:
+        sys.exit("Unprotected reviewed installer")
+raw = program.read_bytes()
+if not program.is_file() or program.stat().st_nlink != 1 or hashlib.sha256(raw).hexdigest() != expected:
+    sys.exit("Reviewed installer checksum differs")
+r = types.ModuleType("reviewed_ops05_final")
+r.__file__ = str(program)
+exec(compile(raw, r.__file__, "exec"), r.__dict__)
+r.require(os.geteuid() == 0 and bool(r.SHA.fullmatch(sha)), "Verified main SHA required")
+os.umask(0o077)
+config = json.loads(r.protected(r.CONFIG, mode=0o600).read_bytes())
+r.require(Path(config["deployment"]) == r.DEPLOYMENT, "Unexpected deployment directory")
+storage = r.protected(Path(config["storage"]), directory=True, mode=0o700)
+parent = r.protected(r.INSTALL.parent / ".sakezuki-ops05c", directory=True, mode=0o700)
+work = parent / "final-runtime"
+old = r.UPGRADE | {
+    "release.py": "818a4afe759e3ec8364736dcb56d471cf68e613a06ec291f92866f0e3117c5bf",
+    "migration.py": "59b86719ad54b1909a4d2dc7384d3568e241193736a589daa45081610964a066",
+    "migration_driver.py": "3f4742dadd09f92b6b5ca78d7ba074e216619ce044597a9eceef08d71032ebdb",
+}
+
+def verify(pins):
+    with r.api(r.INSTALL, r.sources(r.INSTALL, pins)) as (release, migration, driver, _, retention):
+        with r.driver_session(driver, config) as session:
+            history = r.approved_release(release, migration, retention, session, sha)
+            session.check_anchor(history)
+
+with r.lock(r.DEPLOYMENT / "lock"), r.lock(storage / "driver.lock"):
+    r.require_idle(storage)
+    r.require(not any(os.path.lexists(parent / name) for name in
+                      ("view-transition.json", "transaction.json")), "Bootstrap operation outstanding")
+    work.mkdir(mode=0o700, exist_ok=True)
+    r.protected(work, directory=True, mode=0o700)
+    tx = r.InstallTransaction(r.INSTALL, work,
+                              verify=lambda path, pins: r.sources(path, old if pins == r.LEGACY else pins))
+    pins = r.UPGRADE if r.current_pins() == r.UPGRADE else old
+    verify(pins)
+    if tx.journal.exists():
+        tx.recover()
+        verify(old)
+        sys.exit("Previous runtime safely restored. Verify state and repeat this command.")
+    if pins == old:
+        stage = r.stage_release(work, sha)
+        try:
+            tx.begin(stage)
+            verify(r.UPGRADE)
+        except BaseException:
+            if tx.journal.exists():
+                tx.recover()
+            raise
+        tx.finish()
+    print("FINAL runtime and signed V32 anchor verified")
+PY
+```
+
+기존 실행기 사본은 `final-runtime` 아래에 남긴다. 성공 후 스키마 변경 계획은 새 호스트 봉인으로 생성한다. 예전 계획은 재사용하지 않는다. 실제 V33 복원 PR과 Jenkins 승인은 별도 단계다.

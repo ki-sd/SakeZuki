@@ -186,12 +186,30 @@ class Deployment:
                 require(body == "sakezuki schema maintenance\n503", "Nginx maintenance gate is not confirmed")
 
     def verify_https(self, release, local):
-        name = "loopback" if local else "public"
-        require(self.https("/__sakezuki_release", local, self.marker(release)), f"{name} HTTPS release mismatch")
-        require(json.loads(self.https("/api/health/ready", local)).get("status") == "UP", f"{name} HTTPS readiness failed")
-        require(isinstance(json.loads(self.https("/api/sake/list?page=1", local)).get("list"), list),
-                f"{name} HTTPS catalog API failed")
-        require("<html" in self.https("/", local).lower(), f"{name} HTTPS frontend failed")
+        scope = "loopback" if local else "public"
+        checks = (
+            ("/__sakezuki_release", lambda path: self.https(path, local, self.marker(release))),
+            ("/api/health/ready", lambda path: json.loads(self.https(path, local)).get("status") == "UP"),
+            ("/api/sake/list?page=1", lambda path: isinstance(json.loads(self.https(path, local)).get("list"), list)),
+            ("/", lambda path: "<html" in self.https(path, local).lower()),
+        )
+        for path, check in checks:
+            try:
+                require(check(path), "Unexpected HTTPS response")
+            except (DeployError, OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+                raise DeployError(f"HTTPS_CHECK_FAILED scope={scope} path={path}") from None
+
+    def refresh_slot(self, release, *, switch=False):
+        # 정지된 upstream은 시작과 직접 readiness 확인을 마친 뒤에만 다시 해석한다.
+        self.wait(lambda: self.slot_ready(release), "Direct slot readiness")
+        workers = self.workers()
+        require(workers, "Cannot identify Nginx workers before drain")
+        if switch:
+            replace(self.routes, self.rendered(release))
+        else:
+            require(self.routes.read_bytes() == self.rendered(release), "Unexpected routes during recovery")
+        self.reload()
+        self.drain(workers)
 
     def wait(self, operation, description, seconds=45):
         deadline = time.monotonic() + seconds
