@@ -43,6 +43,79 @@ COMPOSE_OVERRIDES = {"MYSQL_HOST", "MYSQL_PORT", "FORWARD_HEADERS_STRATEGY", "AU
 ROLES = ("inspect", "backup", "fence", "migrator", "runtime")
 
 
+# 운영과 격리 복원에서 동일한 직접 권한을 사용한다.
+VIEW_DEFINER = "sakezuki_view_definer"
+CATALOG_DEFINER = "sakezuki_catalog_definer"
+DEFINER_HOST = "localhost"
+VIEW_DEPENDENCIES = {
+    "IMAGE_CURRENT_PUBLIC_GRANT": {"IMAGE_ASSET", "IMAGE_RIGHTS_EVENT", "UGC_IMAGE_STOP"},
+    "IMAGE_DELIVERY_CANDIDATE": {"IMAGE_ASSET", "IMAGE_CURRENT_PUBLIC_GRANT", "IMAGE_OBJECT"},
+    "PUBLIC_SAKE_IMAGE": {"IMAGE_DELIVERY_CANDIDATE", "SAKE_IMAGE", "UGC_IMAGE_STOP"},
+    "UGC_VERIFIED_STAGING": {"IMAGE_ASSET", "IMAGE_OBJECT", "IMAGE_RIGHTS_EVENT", "UGC_IMAGE_STOP"},
+    "CATALOG_MIGRATION_ASSET": {"CATALOG_IMAGE_JOB", "IMAGE_ASSET"},
+    "CATALOG_MIGRATION_OBJECT": {"CATALOG_IMAGE_JOB", "IMAGE_OBJECT"},
+}
+VIEW_OWNERS = {view: CATALOG_DEFINER if view.startswith("CATALOG_MIGRATION_") else VIEW_DEFINER
+               for view in VIEW_DEPENDENCIES}
+DEFINER_WRITES = {
+    ("IMAGE_ASSET", "INSERT"): (
+        "id source_type evidence_ref original_mime original_bytes original_width original_height original_sha256 "
+        "transformed_mime transformed_bytes transformed_width transformed_height transformed_sha256 transform_version"
+    ).split(),
+    ("IMAGE_OBJECT", "INSERT"): "asset_id storage_area object_key object_version".split(),
+    ("IMAGE_OBJECT", "UPDATE"): "storage_state stored_bytes stored_sha256 verified_at attempt failure_code".split(),
+}
+
+
+def definer_account(user):
+    require(user in VIEW_OWNERS.values(), "Unknown dedicated view principal")
+    return f"'{user}'@'{DEFINER_HOST}'"
+
+
+def definer_grants(user):
+    definer_account(user)
+    privileges = {(obj, "SELECT", "") for view, dependencies in VIEW_DEPENDENCIES.items()
+                  if VIEW_OWNERS[view] == user for obj in dependencies}
+    if user == CATALOG_DEFINER:
+        privileges.update((obj, verb, column) for (obj, verb), columns in DEFINER_WRITES.items()
+                          for column in columns)
+    return privileges
+
+
+def definer_grant_statements(schema, user):
+    objects = {}
+    for obj, verb, column in sorted(definer_grants(user)):
+        objects.setdefault((obj, verb), []).append(column)
+    for (obj, verb), columns in objects.items():
+        suffix = "" if columns == [""] else " (" + ", ".join(map(risk_contract.qname, columns)) + ")"
+        yield f"GRANT {verb}{suffix} ON {risk_contract.qname(schema)}.{risk_contract.qname(obj)} TO {definer_account(user)}"
+
+
+def check_dedicated_definer(query, schema, user):
+    account = definer_account(user)
+    require(query(f"SELECT Host,account_locked FROM mysql.user WHERE User='{user}' ORDER BY Host")
+            == f"{DEFINER_HOST}\tY\n".encode(), "VIEW_AUTHORITY_ACCOUNT_INVALID")
+    require(query(f"SELECT COUNT(*) FROM mysql.default_roles WHERE `USER`='{user}'") == b"0\n" and
+            query(f"SELECT COUNT(*) FROM mysql.role_edges WHERE TO_USER='{user}'") == b"0\n",
+            "VIEW_AUTHORITY_ROLE_PRESENT")
+    actual = set()
+    usage = f"GRANT USAGE ON *.* TO `{user}`@`{DEFINER_HOST}`"
+    for grant in query(f"SHOW GRANTS FOR {account}").decode().splitlines():
+        if grant == usage:
+            continue
+        row = re.fullmatch(rf"GRANT (.+) ON `{re.escape(schema)}`\.`([A-Za-z0-9_]+)` "
+                           rf"TO `{user}`@`{DEFINER_HOST}`", grant)
+        require(row, "VIEW_AUTHORITY_UNEXPECTED_GRANT")
+        terms = re.split(r", (?![^()]*\))", row[1])
+        for term in terms:
+            privilege = re.fullmatch(r"(SELECT|INSERT|UPDATE)(?: \((`[A-Za-z0-9_]+`(?:, `[A-Za-z0-9_]+`)*)\))?", term)
+            require(privilege, "VIEW_AUTHORITY_UNEXPECTED_GRANT")
+            columns = re.findall(r"`([A-Za-z0-9_]+)`", privilege[2] or "") or [""]
+            actual.update((row[2], privilege[1], column) for column in columns)
+    require(actual == definer_grants(user), "VIEW_AUTHORITY_UNEXPECTED_GRANT")
+    return sorted(actual)
+
+
 def sha_file(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -340,15 +413,27 @@ class Driver:
         require(fence("SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE()") == b"0\n"
                 and fence("SELECT @@GLOBAL.mandatory_roles").strip() == b"", "Unsupported view routines or mandatory roles")
         authorities = {}
+        dedicated = any(values[3].split("@", 1)[0] in VIEW_OWNERS.values()
+                        for values in schema["views"].values())
+        if dedicated:
+            require({view: values[3] for view, values in schema["views"].items()} ==
+                    {view: f"{user}@{DEFINER_HOST}" for view, user in VIEW_OWNERS.items()},
+                    "VIEW_AUTHORITY_OWNER_DRIFT")
+            require({(view, obj) for view, _, obj in dependencies} ==
+                    {(view, obj) for view, objects in VIEW_DEPENDENCIES.items() for obj in objects},
+                    "VIEW_AUTHORITY_DEPENDENCY_DRIFT")
+        definitions = {}
         for view, values in sorted(schema["views"].items()):
             require(values[2] == "DEFINER", "Unsupported view security mode")
             user, host = values[3].split("@", 1)
             identifier(user, SQL_NAME)
             identifier(host, ACCOUNT_HOST)
             require(user not in {self.accounts["runtime"]["user"], *self.config["extra_writers"]},
-                    "A fenced application writer owns a view")
+                    "VIEW_AUTHORITY_FENCED_DEFINER: A fenced application writer owns a view")
             definer = f"'{user}'@'{host}'"
-            if definer not in authorities:
+            if dedicated and definer not in authorities:
+                authorities[definer] = check_dedicated_definer(fence, self.db["schema"], user)
+            elif definer not in authorities:
                 account = fence(f"SELECT account_locked FROM mysql.user WHERE User='{user}' AND Host='{host}'")
                 require(account in (b"Y\n", b"N\n") and fence(
                     f"SELECT COUNT(*) FROM mysql.default_roles WHERE `USER`='{user}' AND `HOST`='{host}'") == b"0\n",
@@ -359,7 +444,9 @@ class Driver:
                 scoped_grants(grants, self.db["schema"], migrator=True)
                 authorities[definer] = [account.decode().strip(), sorted(grants.decode().splitlines())]
             require(not read(f"SELECT 1 FROM {risk_contract.qname(view)} LIMIT 0"), "View privilege check failed")
-        return fingerprint([dependencies, authorities])
+            if dedicated:
+                definitions[view] = hashlib.sha256(read(f"SHOW CREATE VIEW {risk_contract.qname(view)}")).hexdigest()
+        return fingerprint([dependencies, authorities, definitions] if dedicated else [dependencies, authorities])
 
     def anchor_path(self, history):
         return self.scratch_root / f"baseline-{fingerprint(history)}.json"
@@ -657,7 +744,7 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
             dump.unlink(missing_ok=True)
             raise
 
-    def restore_mysql(self, dump, metadata):
+    def isolated_mysql(self, source_uuid):
         password = "rehearsal-" + secrets.token_hex(24)
         schema = self.db["schema"]
         container = self.create("none", self.config["mysql_image"], ["--event-scheduler=OFF", "--local-infile=OFF"],
@@ -686,21 +773,41 @@ SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE()
             time.sleep(1)
         else:
             raise DeployError("Isolated MySQL startup timed out")
-        require(uuid != metadata["database"] and version == self.db["mysql_version"] and
+        require(uuid != source_uuid and version == self.db["mysql_version"] and
                 state.splitlines()[1:] == [b"0"], "Restore target is not a distinct empty MySQL")
+        return container, query, password, uuid
+
+    def restore_mysql(self, dump, metadata):
+        container, query, password, uuid = self.isolated_mysql(metadata["database"])
+        schema = self.db["schema"]
         require(sha_file(dump) == metadata["sha256"], "Backup bytes changed before restore")
         # 덤프의 기존 뷰를 실행할 수 있도록 접근이 잠긴 읽기 전용 DEFINER를 격리 DB에만 준비한다.
         definers = self.mysql("backup", "SELECT DISTINCT DEFINER FROM information_schema.views "
                               "WHERE table_schema=DATABASE() ORDER BY DEFINER").decode().splitlines()
+        dedicated = []
         for definer in definers:
             user, host = definer.split("@", 1)
             identifier(user, SQL_NAME)
             identifier(host, ACCOUNT_HOST)
             account = f"'{user}'@'{host}'"
+            if user in VIEW_OWNERS.values():
+                require(host == DEFINER_HOST, "VIEW_AUTHORITY_ACCOUNT_INVALID")
+                self.db_identity("fence")
+                check_dedicated_definer(lambda sql: self.mysql("fence", sql), schema, user)
+                dedicated.append(user)
+            # mysqldump는 중첩 VIEW 생성 중에도 DEFINER의 SELECT를 검사한다.
+            # 네트워크가 없는 복원 컨테이너에서만 임시 SELECT로 정의를 로드한다.
             query(f"CREATE USER IF NOT EXISTS {account} ACCOUNT LOCK;"
                   f"GRANT SELECT ON `{schema}`.* TO {account};")
         with dump.open("rb") as stream:
             query(stdin=stream, stdout=subprocess.DEVNULL)
+        for user in dedicated:
+            account = definer_account(user)
+            query(f"REVOKE SELECT ON `{schema}`.* FROM {account}")
+            for statement in definer_grant_statements(schema, user):
+                query(statement)
+            # 리허설 및 후보 기동으로 넘어가기 전에 정확한 객체·열 권한만 남긴다.
+            check_dedicated_definer(query, schema, user)
         return container, query, password, uuid
 
     def http(self, container, path):

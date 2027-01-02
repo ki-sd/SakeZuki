@@ -18,6 +18,8 @@ from migration import HostMigration, MIGRATIONS, POLICY_PATH, encoded, fingerpri
 from migration_driver import Driver, DeployError, run
 from release import Deployment, replace
 import migration_contract as risk_contract
+import migration_driver as view_authority
+import install_ops05c as installer
 import retention
 from test_v18_cutover import ROOT, SCHEMA, SEED, V25_SEED
 
@@ -48,6 +50,107 @@ def fixture_path(path, *, directory=False, secret=False):
     assert (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode))
     assert not secret or not info.st_mode & 0o077
     return path
+
+
+def check_ops05d(driver, query, client):
+    views, tables, dependencies = installer.verify_views(query, view_authority)
+    target = installer.targets(views, view_authority)
+    assert set(views) == set(target)
+    runtime = driver.accounts["runtime"]["user"]
+    for name in ("CATALOG_MIGRATION_ASSET", "CATALOG_MIGRATION_OBJECT", "IMAGE_DELIVERY_CANDIDATE"):
+        view = views[name]
+        installer.alter_view(query, [view[0], runtime, "%", *view[3:]])
+    previous, _, _ = installer.verify_views(query, view_authority)
+    expect_failure(lambda: driver.view_authority(risk_contract.schema(query)), "VIEW_AUTHORITY_FENCED_DEFINER")
+    query("CREATE USER 'ops_catalog_fixture'@'localhost';")
+    grants = (ROOT / "scripts/catalog-image-db-roles.sql").read_text()
+    for statement in grants.split(";"):
+        if ".CATALOG_MIGRATION_" in statement:
+            query(statement.replace("__CATALOG_SCHEMA__", SCHEMA).replace(
+                "'catalog_image_migrator'", "'ops_catalog_fixture'@'localhost'"))
+    users = set(view_authority.VIEW_OWNERS.values())
+    callers = installer.caller_acl(query, SCHEMA, users)
+    now = int(time.time())
+    rows = installer.view_results(query, views, now)
+
+    def interrupted(kind, name, phase):
+        if (kind, name, phase) == ("view", "IMAGE_CURRENT_PUBLIC_GRANT", "after"):
+            raise InterruptedError()
+
+    try:
+        installer.normalize_views(query, view_authority, SCHEMA, previous, target, interrupted)
+    except InterruptedError:
+        first = "IMAGE_CURRENT_PUBLIC_GRANT"
+        assert installer.view_record(query, first) == target[first]
+        installer.change_view(query, first, target[first], previous[first])
+        assert installer.view_record(query, first) == previous[first]
+    else:
+        raise AssertionError("Partial DDL interruption was not simulated")
+    installer.normalize_views(query, view_authority, SCHEMA, previous, target, lambda *_: None)
+    assert installer.verify_views(query, view_authority) == (target, tables, dependencies)
+    assert installer.view_results(query, views, now) == rows
+    assert installer.caller_acl(query, SCHEMA, users) == callers
+    schema = risk_contract.schema(query)
+    assert driver.view_authority(schema)
+    for user in sorted(users):
+        expect_failure(lambda: client(user, "SELECT 1"), "Protected command failed")
+    catalog = "ops_catalog_fixture"
+    asset = "00000000-0000-0000-0000-000000000088"
+    sha = "b" * 64
+    query("INSERT INTO CATALOG_IMAGE_RUN(id,plan_sha,scope_sha,owner_no,execution_mode,max_jobs,allow_fallback)"
+          "VALUES('ops05d-fixture',REPEAT('d',64),REPEAT('e',64),99001,'DEVELOPMENT',1,0);"
+          "INSERT INTO CATALOG_IMAGE_JOB(run_id,sake_no,source_id,catalog_sha,legacy_url,preferred_url,fallback_url,asset_id)"
+          f"SELECT 'ops05d-fixture',MIN(no),1,REPEAT('a',64),'fixture','fixture','fixture','{asset}' FROM SAKE;")
+    columns = ",".join(view_authority.DEFINER_WRITES["IMAGE_ASSET", "INSERT"])
+    insert = (f"INSERT INTO CATALOG_MIGRATION_ASSET({columns}) VALUES("
+              f"'{asset}','{{source}}','fixture','image/jpeg',1,1,1,REPEAT('a',64),'image/jpeg',1,1,1,'{sha}','image-v1')")
+    expect_failure(lambda: client(catalog, insert.format(source="ADMIN")), "Protected command failed")
+    client(catalog, insert.format(source="SAKE_GUIDE"))
+    client(catalog, "INSERT INTO CATALOG_MIGRATION_OBJECT(asset_id,storage_area,object_key,object_version)"
+           f"VALUES('{asset}','STAGING','asset/{asset}/image-v1/{sha}.jpg','image-v1');"
+           f"UPDATE CATALOG_MIGRATION_OBJECT SET attempt=attempt+1 WHERE asset_id='{asset}'")
+    assert client(catalog, f"SELECT attempt FROM CATALOG_MIGRATION_OBJECT WHERE asset_id='{asset}'") == b"1\n"
+    expect_failure(lambda: client(catalog, f"UPDATE CATALOG_MIGRATION_OBJECT SET object_version='image-v2' WHERE asset_id='{asset}'"),
+                   "Protected command failed")
+    expect_failure(lambda: client(catalog, f"UPDATE IMAGE_OBJECT SET attempt=2 WHERE asset_id='{asset}'"),
+                   "Protected command failed")
+    ugc = "00000000-0000-0000-0000-000000000089"
+    query(f"CREATE USER 'ops_attachment_fixture'@'localhost';"
+          f"GRANT SELECT,UPDATE ON `{SCHEMA}`.SUBMISSION_ATTACHMENT TO 'ops_attachment_fixture'@'localhost';"
+          f"GRANT SELECT ON `{SCHEMA}`.UGC_VERIFIED_STAGING TO 'ops_attachment_fixture'@'localhost';"
+          f"INSERT INTO IMAGE_ASSET({columns}) VALUES('{ugc}','USER_SUBMISSION','fixture','image/jpeg',1,1,1,"
+          f"REPEAT('a',64),'image/jpeg',1,1,1,'{sha}','image-v1');"
+          "INSERT INTO IMAGE_OBJECT(asset_id,storage_area,object_key,object_version,stored_bytes,stored_sha256,"
+          "storage_state,verified_at) VALUES("
+          f"'{ugc}','STAGING','asset/{ugc}/image-v1/{sha}.jpg','image-v1',1,'{sha}','VERIFIED',UTC_TIMESTAMP(6));"
+          "INSERT INTO SUBMISSION_ATTACHMENT(id,owner_no,request_key,request_hash,reserved_bytes,status,"
+          f"generation,lease_until,expires_at) VALUES('{ugc}',99001,UUID(),'fixture',1,'UPLOADING',1,"
+          "UTC_TIMESTAMP(6)+INTERVAL 1 HOUR,UTC_TIMESTAMP(6)+INTERVAL 1 HOUR)")
+    client("ops_attachment_fixture", "UPDATE SUBMISSION_ATTACHMENT a JOIN UGC_VERIFIED_STAGING o ON o.asset_id=a.id "
+           "SET a.asset_id=o.asset_id,a.status='READY',a.lease_until=NULL,a.reserved_bytes=o.bytes "
+           f"WHERE a.owner_no=99001 AND a.id='{ugc}' AND a.status='UPLOADING' AND a.generation=1")
+    assert query(f"SELECT status FROM SUBMISSION_ATTACHMENT WHERE id='{ugc}'") == b"READY\n"
+    query(f"DELETE FROM SUBMISSION_ATTACHMENT WHERE id='{ugc}'")
+    query(f"ALTER USER '{runtime}'@'%' ACCOUNT LOCK")
+    assert driver.view_authority(schema)
+    assert client(catalog, "SELECT COUNT(*) FROM CATALOG_MIGRATION_ASSET") == b"1\n"
+    query(f"ALTER USER '{runtime}'@'%' ACCOUNT UNLOCK")
+    for grant, undo, message in (
+        (f"GRANT INSERT ON `{SCHEMA}`.IMAGE_ASSET TO 'sakezuki_view_definer'@'localhost'",
+         f"REVOKE INSERT ON `{SCHEMA}`.IMAGE_ASSET FROM 'sakezuki_view_definer'@'localhost'",
+         "VIEW_AUTHORITY_UNEXPECTED_GRANT"),
+        (f"REVOKE SELECT ON `{SCHEMA}`.IMAGE_ASSET FROM 'sakezuki_view_definer'@'localhost'",
+         f"GRANT SELECT ON `{SCHEMA}`.IMAGE_ASSET TO 'sakezuki_view_definer'@'localhost'",
+         "VIEW_AUTHORITY_UNEXPECTED_GRANT"),
+        ("ALTER USER 'sakezuki_view_definer'@'localhost' ACCOUNT UNLOCK",
+         "ALTER USER 'sakezuki_view_definer'@'localhost' ACCOUNT LOCK", "VIEW_AUTHORITY_ACCOUNT_INVALID"),
+    ):
+        query(grant)
+        expect_failure(lambda: driver.view_authority(schema), message)
+        query(undo)
+    assert driver.view_authority(schema)
+    print("PASS: MySQL 8.4.13 mixed DEFINER guard, definition/result/ACL, partial ALTER reversal, view DML and writer fencing",
+          flush=True)
 
 
 def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, query, jar):
@@ -275,15 +378,16 @@ def managed_cutovers(root, settings, config, env, old_sql, cleanup, revision, qu
     assert retention.expired(Path(settings["storage"]), settings["database"]["uuid"], int(time.time())) == []
     # 권한 변경은 정상 전환이 마무리된 후 합성 호스트에만 삽입한다.
     view_user = query("SELECT DISTINCT DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA=DATABASE()")
-    assert view_user == b"ops_migrator@%\n"
-    query("CREATE ROLE 'ops_fixture_view_role'; GRANT 'ops_fixture_view_role' TO 'ops_migrator'@'%';"
-          "SET DEFAULT ROLE 'ops_fixture_view_role' TO 'ops_migrator'@'%'")
+    assert set(view_user.splitlines()) == {b"sakezuki_view_definer@localhost", b"sakezuki_catalog_definer@localhost"}
+    query("CREATE ROLE 'ops_fixture_view_role'; GRANT 'ops_fixture_view_role' TO 'sakezuki_view_definer'@'localhost';"
+          "SET DEFAULT ROLE 'ops_fixture_view_role' TO 'sakezuki_view_definer'@'localhost'")
     enrollment.work = root
-    expect_failure(lambda: enrollment.view_authority(active_schema), "unsupported default roles")
-    query("SET DEFAULT ROLE NONE TO 'ops_migrator'@'%'; DROP ROLE 'ops_fixture_view_role'")
-    query(f"REVOKE SELECT ON `{SCHEMA}`.* FROM 'ops_migrator'@'%'")
-    expect_failure(lambda: enrollment.view_authority(active_schema), "")
-    print("PASS: revoked view privileges and unsupported default roles", flush=True)
+    expect_failure(lambda: enrollment.view_authority(active_schema), "VIEW_AUTHORITY_ROLE_PRESENT")
+    query("DROP ROLE 'ops_fixture_view_role'")
+    query(f"REVOKE SELECT ON `{SCHEMA}`.IMAGE_ASSET FROM 'sakezuki_view_definer'@'localhost'")
+    expect_failure(lambda: enrollment.view_authority(active_schema), "VIEW_AUTHORITY_UNEXPECTED_GRANT")
+    query(f"GRANT SELECT ON `{SCHEMA}`.IMAGE_ASSET TO 'sakezuki_view_definer'@'localhost'")
+    assert enrollment.view_authority(active_schema)
     print("PASS: actual V33 SQL and synthetic V34–V36, automatic daily/fresh backups, approved schema evidence, "
           "constraint and truncation guards, consecutive changes, "
           "affected-data drift, writer recovery and operating environment",
@@ -726,6 +830,20 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
                 driver.remove_container(container)
         print("PASS: V32 scheduled backup and offline MySQL restore", flush=True)
         print("PASS: writer and backup gates, migration, login, session refresh, unchanged credit and recommendation replay")
+        def client(user, sql):
+            return docker("exec", "-i", source, "mysql", "--batch", "--skip-column-names",
+                          "-u" + user, SCHEMA, data=sql.encode())
+
+        check_ops05d(driver, root_query, client)
+        views, tables, dependencies = installer.verify_views(root_query, view_authority)
+        with tempfile.TemporaryDirectory(dir=root, prefix="ops05d-independent-") as scratch:
+            driver.work = Path(scratch)
+            with patch.object(installer, "git_read", side_effect=git):
+                replay = installer.independent_replay(driver, view_authority, driver.history(root_query),
+                                                       views, tables, dependencies, revision)
+                assert len(replay) == 64
+        assert not driver.containers
+        print("PASS: independent V1–V32 Flyway replay and normalized view evidence", flush=True)
         managed_cutovers(root, settings, release_config, env, sql, cleanup, revision, root_query, jar)
 
 
