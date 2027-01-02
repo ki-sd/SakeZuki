@@ -187,6 +187,12 @@ class InstallerTests(unittest.TestCase):
             with self.assertRaisesRegex(installer.InstallError, "checksum"):
                 installer.sources(self.installed, expected)
 
+    def test_pinned_hashes_are_complete(self):
+        for manifest in (installer.LEGACY, installer.UPGRADE, installer.SHARED):
+            for filename, sha in manifest.items():
+                with self.subTest(filename=filename):
+                    self.assertRegex(sha, r"\A[0-9a-f]{64}\Z")
+
     def test_wrong_active_sha_blocks_before_remote_verification(self):
         active = {"sha": "b" * 40}
         release = SimpleNamespace(Deployment=lambda _: SimpleNamespace(state={"active": active}))

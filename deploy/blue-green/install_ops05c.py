@@ -36,7 +36,7 @@ UPGRADE = {
 SHARED = {
     "release.py": "818a4afe759e3ec8364736dcb56d471cf68e613a06ec291f92866f0e3117c5bf",
     "github_gate.py": "3ebdbbec4a166bc91dad2272d9b3e0e6d0d800842afdb69c3bd5fe1ea1bdd547",
-    "reconciliation-schema.json": "78a201a0e730c1d52e6a435a25a1a15e3d94127022afb50844bef71",
+    "reconciliation-schema.json": "78a201a0e730c1d52e6a435a25a1a15e3d94127022afb50844daa32cc44bef71",
 }
 MODULES = ("release", "github_gate", "migration_contract", "migration", "migration_driver", "retention")
 GIT = Path("/etc/sakezuki/migration/git")
