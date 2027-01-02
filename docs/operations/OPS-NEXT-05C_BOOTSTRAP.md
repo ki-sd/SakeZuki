@@ -70,7 +70,7 @@ sudo /usr/bin/python3 -I -B /root/reviewed/install_ops05c.py prepare \
   --sha "$APPROVED_MAIN" --dba-defaults "$EXISTING_DBA_CNF"
 ```
 
-출력은 `transition_sha256`, `expires`, `independent`, `backup_sha256`, `version`이다. 기존 승인 키로 SHA·설정·Flyway·백업과 권한 상태를 결합한다. 기존 V32에서 보호된 백업을 작성해 별도 네트워크의 같은 이름 스키마에 복원한다. 또한 운영 백업과 별개인 빈 MySQL에서 승인된 Git의 V1–V32를 Flyway로 적용·검증하고, 목표 뷰 정의·의존성과 전체 테이블 구조를 비교한다. 준비는 운영 스키마나 계정을 변경하지 않는다.
+출력은 `transition_sha256`, `expires`, `independent`, `backup_sha256`, `version`이다. 기존 승인 키로 SHA·설정·Flyway·백업과 권한 상태를 결합한다. 기존 V32에서 보호된 백업을 작성해 별도 네트워크의 같은 이름 스키마에 복원한다. 또한 운영 백업과 별개인 빈 MySQL에서 승인된 Git의 V1–V32를 Flyway로 적용·검증하고, 지문이 일치하는 `shared-schema.sql`도 격리 DB에 적용한다. 세션·OAuth·예산 공유 테이블을 포함한 전체 테이블 구조와 목표 뷰 정의·의존성을 비교한다. 준비는 운영 스키마나 계정을 변경하지 않는다.
 
 ### 2. 승인한 전환 적용과 설치
 

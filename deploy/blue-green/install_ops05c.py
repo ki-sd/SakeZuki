@@ -398,6 +398,7 @@ VIEW_HEADER = re.compile(
 # SHOW CREATE is parsed only at its fixed header. Quoted SQL remains opaque.
 SQL_TOKEN = re.compile(r"`(?:``|[^`])*`|'(?:''|\\.|[^'\\])*'|[^;'\x00`\\/#-]+|/(?!\*)|-(?!-)", re.S)
 TRANSITION_TTL = 3600
+SHARED_SCHEMA_SHA256 = "5bfd456be5b120ce9fa9f2dad76d1e430fc100cbd03215eb9896c9d2cfafa504"
 
 
 def unescape_mysql(value):
@@ -578,9 +579,15 @@ def independent_replay(driver, module, history, target, tables, relations, sha):
     url = f"jdbc:mysql://127.0.0.1:3306/{driver.db['schema']}?sslMode=DISABLED&allowPublicKeyRetrieval=true"
     for phase in ("migrate", "validate"):
         driver.flyway(f"container:{database}", sql, phase, url=url, credentials={"user": "root", "password": password})
+    # Flyway 이력 밖에서 설치하는 세션·OAuth·예산 테이블도 독립 기준에 포함한다.
+    shared = git_read("show", f"{sha}:deploy/blue-green/shared-schema.sql", binary=True)
+    require(digest(shared) == SHARED_SCHEMA_SHA256, "BASELINE_SHARED_SCHEMA_UNAPPROVED")
+    query(shared.decode())
     original, replay_tables, replay_relations = verify_views(query, module)
-    require(driver.history(query) == history and replay_tables == tables and replay_relations == relations and
-            targets(original, module) == target, "BASELINE_INDEPENDENT_REPLAY_MISMATCH")
+    require(driver.history(query) == history, "BASELINE_INDEPENDENT_FLYWAY_MISMATCH")
+    require(replay_tables == tables, "BASELINE_INDEPENDENT_TABLES_MISMATCH")
+    require(replay_relations == relations and targets(original, module) == target,
+            "BASELINE_INDEPENDENT_VIEWS_MISMATCH")
     normalize_views(query, module, driver.db["schema"], original, target, lambda *_: None)
     require(verify_views(query, module) == (target, tables, relations), "BASELINE_INDEPENDENT_REPLAY_MISMATCH")
     driver.remove_container(database)
