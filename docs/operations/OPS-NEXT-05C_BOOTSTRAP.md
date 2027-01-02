@@ -111,4 +111,4 @@ sudo /usr/bin/python3 -I -B /root/reviewed/install_ops05c.py recover \
   --approved-transition "$APPROVED_TRANSITION_SHA256"
 ```
 
-일반 로그는 단계, 오류 코드, DDL 가능 여부, 실행기 교체 여부, 복구 및 재시도 분류만 포함한다. SQL, 전체 권한 원문, 인증정보, 덤프는 root 전용 상태·백업 경로에만 보관한다. 운영 밖에는 지문과 판정만 공유한다. 이 작업은 V33 복원·배포에 대한 승인을 포함하지 않는다.
+일반 로그의 `code`는 최초 실패를 표시한다. 서비스 복원, maintenance 재진입 또는 writer 재차단 중 추가 실패가 발생하면 `recovery_failed`와 `recovery_errors`에 시도한 작업과 공개용 코드가 따로 나온다. `fencing_verified`가 `null`이면 writer 차단 확인을 완료한 증거가 없다. 복구 저널과 실제 상태를 확인한 뒤 같은 승인 지문으로 복구한다. SQL, 전체 권한 원문, 인증정보, 덤프는 root 전용 상태·백업 경로에만 보관한다. 운영 밖에는 지문과 판정만 공유한다. 이 작업은 V33 복원·배포에 대한 승인을 포함하지 않는다.

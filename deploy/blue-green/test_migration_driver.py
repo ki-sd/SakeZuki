@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -297,6 +298,134 @@ class InstallerTests(unittest.TestCase):
         (self.work / "independent-evidence.json").write_text(json.dumps({"fixture": "changed"}))
         with self.assertRaisesRegex(installer.InstallError, "evidence file changed"):
             installer.enroll_review(self.work, {}, sha, claimed)
+
+
+class TransitionRecoveryTests(unittest.TestCase):
+    fixture = Path(__file__).with_name("test-fixtures") / "ops05d_host.py"
+
+    def start(self, folder, action, fault="", approval=""):
+        return subprocess.run([sys.executable, "-B", str(self.fixture), str(folder), action, fault, approval],
+                              capture_output=True, text=True, timeout=20)
+
+    def state(self, folder, file):
+        return json.loads((folder / file).read_bytes())
+
+    def setup_host(self, folder):
+        process = self.start(folder, "setup")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        return process.stdout.strip()
+
+    def verify_restored(self, folder, expected_runner, expected_views):
+        host = self.state(folder, "host.json")
+        self.assertEqual(host["views"], expected_views)
+        self.assertFalse(host["locked"])
+        self.assertTrue(host["running"])
+        self.assertEqual(self.state(folder, "runner/migration_driver.py"), expected_runner)
+        self.assertNotIn("schema_change", self.state(folder, "deployment.json"))
+        for file in ("maintenance.flag", "work/view-transition.json", "work/transaction.json"):
+            self.assertFalse((folder / file).exists(), file)
+
+    def test_real_sigkill_and_fresh_recovery_at_seven_host_boundaries(self):
+        previous = {"FIRST_VIEW": ["old-first"], "SECOND_VIEW": ["old-second"]}
+        target = {"FIRST_VIEW": ["new-first"], "SECOND_VIEW": ["new-second"]}
+        cases = [
+            ("fencing", "pre-ddl", 0, "old", True, False, False),
+            ("account-grant", "ddl", 0, "old", True, False, False),
+            ("first-alter", "ddl", 1, "old", True, False, False),
+            ("before-exchange", "views-complete", 2, "old", True, False, False),
+            ("after-exchange", "views-complete", 2, "new", True, False, True),
+            ("service-restore", "installed", 2, "new", False, True, False),
+            ("https-recovery", "installed", 2, "new", False, True, False),
+        ]
+        for boundary, phase, actions, runner_before, locked, running, exchanging in cases:
+            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as temp:
+                folder = Path(temp)
+                signature = self.setup_host(folder)
+                killed = self.start(folder, "apply", boundary, signature)
+                self.assertEqual(killed.returncode, -signal.SIGKILL, killed.stderr)
+                self.assertTrue((folder / "maintenance.flag").exists())
+                journal = self.state(folder, "work/view-transition.json")
+                self.assertEqual(journal["phase"], phase)
+                self.assertEqual(journal["plan"], signature)
+                if boundary == "account-grant":
+                    self.assertEqual(journal["events"][-1][:3], ["grant", "dedicated:1", "before"])
+                if boundary == "first-alter":
+                    self.assertEqual(journal["events"][-1][:3], ["view", "FIRST_VIEW", "before"])
+                self.assertEqual(self.state(folder, "deployment.json")["schema_change"]["plan"], signature)
+                self.assertEqual((folder / "work/transaction.json").exists(), exchanging)
+                host = self.state(folder, "host.json")
+                self.assertEqual((len(host["ddl"]), host["locked"], host["running"]), (actions, locked, running))
+                if boundary == "account-grant":
+                    self.assertTrue(host["account"])
+                    self.assertEqual(host["grants"], ["GRANT first"])
+                self.assertEqual(self.state(folder, "runner/migration_driver.py"), runner_before)
+                if not exchanging:
+                    rejected = self.start(folder, "recover", approval="0" * 64)
+                    self.assertEqual(rejected.returncode, 1, rejected.stderr)
+                    self.assertEqual(json.loads(rejected.stderr)["code"], "TRANSITION_APPROVAL_MISMATCH")
+                    self.assertEqual(self.state(folder, "host.json"), host)
+                recovered = self.start(folder, "recover", approval=signature)
+                self.assertEqual(recovered.returncode, 0, recovered.stderr)
+                forward = boundary in ("service-restore", "https-recovery")
+                self.verify_restored(folder, "new" if forward else "old", target if forward else previous)
+                self.assertEqual(len(self.state(folder, "host.json")["ddl"]), actions if forward else actions * 2)
+                if boundary == "account-grant":
+                    self.assertEqual(self.state(folder, "host.json")["grants"], ["GRANT first"])
+
+    def test_unknown_view_blocks_recovery_without_new_ddl(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            signature = self.setup_host(folder)
+            stopped = self.start(folder, "apply", "first-alter", signature)
+            self.assertEqual(stopped.returncode, -signal.SIGKILL, stopped.stderr)
+            host = self.state(folder, "host.json")
+            host["views"]["FIRST_VIEW"] = ["unapproved"]
+            installer.write_record(folder / "host.json", host)
+            result = self.start(folder, "recover", approval=signature)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(json.loads(result.stderr)["code"], "VIEW_DEFINITION_DRIFT")
+            self.assertEqual(self.state(folder, "host.json")["ddl"], host["ddl"])
+            self.assertTrue((folder / "maintenance.flag").exists())
+            self.assertTrue((folder / "work/view-transition.json").exists())
+            self.assertIn("schema_change", self.state(folder, "deployment.json"))
+
+    def test_compound_failures_preserve_primary_and_safe_recovery_diagnostics(self):
+        cases = [
+            ("pre-recovered", "NGINX_DRAIN_UNAVAILABLE", [], False, False),
+            ("pre-restore-failure", "NGINX_DRAIN_UNAVAILABLE", [("restore-service", "WRITER_RESTART_FAILED")], True, False),
+            ("post-recovered", "WRITER_RESTART_FAILED", [], True, True),
+            ("post-refence-failure", "WRITER_RESTART_FAILED", [("refence", "WRITER_STATE_DRIFT")], True, False),
+            ("https-failure", "SERVICE_HTTPS_RESTORE_FAILED", [], True, True),
+            ("https-maintenance-failure", "SERVICE_HTTPS_RESTORE_FAILED",
+             [("maintenance", "TRANSITION_CHECK_FAILED"), ("refence", "TRANSITION_CHECK_FAILED")], True, False),
+        ]
+        for fault, code, errors, journal, locked in cases:
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temp:
+                folder = Path(temp)
+                signature = self.setup_host(folder)
+                result = self.start(folder, "apply", fault, signature)
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertNotIn("synthetic private", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                report = json.loads(result.stderr)
+                self.assertEqual(report["code"], code)
+                self.assertEqual(report["recovery_failed"], bool(errors))
+                self.assertEqual(report["recovery_errors"], [{"operation": op, "code": err} for op, err in errors])
+                self.assertIsNone(report["fencing_verified"])
+                self.assertEqual(report["recovery_required"], journal)
+                self.assertIs(report["database_ddl_possible"], (not fault.startswith("pre")) if journal else None)
+                self.assertEqual((folder / "work/view-transition.json").exists(), journal)
+                self.assertEqual("schema_change" in self.state(folder, "deployment.json"), journal)
+                self.assertEqual((folder / "maintenance.flag").exists(), journal and fault != "https-maintenance-failure")
+                self.assertEqual(self.state(folder, "host.json")["locked"], locked)
+                if fault.startswith("https"):
+                    recovered = self.start(folder, "recover", approval=signature)
+                    self.assertEqual(recovered.returncode, 0, recovered.stderr)
+                    self.verify_restored(folder, "new", {"FIRST_VIEW": ["new-first"], "SECOND_VIEW": ["new-second"]})
+
+    def test_unknown_error_like_private_code_is_not_published(self):
+        source = RuntimeError("WRITER_PRIVATE_TOKEN: secret")
+        self.assertEqual(installer.error_details(source), ("TRANSITION_CHECK_FAILED", []))
 
 
 if __name__ == "__main__":

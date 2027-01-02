@@ -49,6 +49,15 @@ class InstallError(ValueError):
     pass
 
 
+class RecoveryFailure(InstallError):
+    def __init__(self, primary, operation, failure):
+        # 원본 예외와 복구 예외를 보존하되 일반 출력에는 안전한 코드만 전달한다.
+        super().__init__("Transition recovery failed")
+        self.primary = primary
+        self.operation = operation
+        self.failure = failure
+
+
 def require(ok, reason):
     if not ok:
         raise InstallError(reason)
@@ -654,8 +663,11 @@ def restore_service(dep, driver, active, state):
     try:
         dep.wait(lambda: dep.verify_https(active, True), "Restored loopback verification")
         dep.wait(lambda: dep.verify_https(active, False), "Restored public verification")
-    except BaseException:
-        dep.maintenance(True)
+    except BaseException as primary:
+        try:
+            dep.maintenance(True)
+        except BaseException as failure:
+            raise RecoveryFailure(primary, "maintenance", failure) from primary
         raise
 
 
@@ -802,16 +814,20 @@ def apply_transition(work, transaction, release, module, m, retention, driver, c
         path.unlink()
         fsync_directory(path.parent)
         return {"status": "REVERSED", "locked_accounts_retained": True} if backward else report
-    except BaseException:
-        if not ddl_started:
-            restore_service(dep, driver, active, state)
-            dep.state.pop("schema_change")
-            dep.save()
-            path.unlink()
-            fsync_directory(path.parent)
-        else:
-            # 적용 이후 서비스 복원 중 실패한 경우에도 쓰기 유입을 다시 차단한다.
-            ensure_fenced(dep, driver, state, plan)
+    except BaseException as primary:
+        operation = "refence" if ddl_started else "restore-service"
+        try:
+            if not ddl_started:
+                restore_service(dep, driver, active, state)
+                dep.state.pop("schema_change")
+                dep.save()
+                path.unlink()
+                fsync_directory(path.parent)
+            else:
+                # 적용 이후 서비스 복원 중 실패한 경우에도 쓰기 유입을 다시 차단한다.
+                ensure_fenced(dep, driver, state, plan)
+        except BaseException as failure:
+            raise RecoveryFailure(primary, operation, failure) from primary
         raise
 
 
@@ -917,6 +933,54 @@ def main():
             print("V32 baseline signature and Flyway binding verified.")
 
 
+PUBLIC_ERROR_CODES = frozenset("""
+    BASELINE_INDEPENDENT_FLYWAY_MISMATCH BASELINE_INDEPENDENT_REPLAY_MISMATCH
+    BASELINE_INDEPENDENT_REVIEW_REQUIRED BASELINE_INDEPENDENT_TABLES_MISMATCH
+    BASELINE_INDEPENDENT_VIEWS_MISMATCH BASELINE_SHARED_SCHEMA_UNAPPROVED
+    DBA_CONFIGURATION_DRIFT DBA_IDENTITY_MISMATCH DEFINER_ADMIN_PRIVILEGE_MISSING NGINX_DRAIN_UNAVAILABLE
+    TRANSITION_APPROVAL_EXPIRED_OR_STALE TRANSITION_APPROVAL_MISMATCH TRANSITION_BACKUP_MISMATCH
+    TRANSITION_CONFIGURATION_DRIFT TRANSITION_JOURNAL_MISMATCH TRANSITION_JOURNAL_MISSING
+    TRANSITION_PARTIAL_DDL TRANSITION_PLAN_TAMPERED VIEW_AUTHORITY_ACCOUNT_INVALID
+    VIEW_AUTHORITY_DEPENDENCY_DRIFT VIEW_AUTHORITY_FENCED_DEFINER VIEW_AUTHORITY_OWNER_DRIFT
+    VIEW_AUTHORITY_ROLE_PRESENT VIEW_AUTHORITY_UNEXPECTED_GRANT VIEW_CALLER_ACL_DRIFT
+    VIEW_CALLER_ACL_UNSUPPORTED VIEW_DEFINITION_DRIFT VIEW_RESULT_DRIFT WRITER_CONTAINER_OVERLAP
+    WRITER_INVENTORY_DRIFT WRITER_RESTART_FAILED WRITER_STATE_DRIFT
+""".split())
+
+
+def error_details(error):
+    if isinstance(error, RecoveryFailure):
+        code, failures = error_details(error.primary)
+        recovery_code, nested = error_details(error.failure)
+        return code, [*failures, {"operation": error.operation, "code": recovery_code}, *nested]
+    code = str(error).partition(":")[0]
+    if code in ("Restored loopback verification", "Restored public verification"):
+        return "SERVICE_HTTPS_RESTORE_FAILED", []
+    return (code if code in PUBLIC_ERROR_CODES else "TRANSITION_CHECK_FAILED"), []
+
+
+def failure_report(error, phase, work):
+    code, failures = error_details(error)
+    state = None
+    transition_journal = work / "view-transition.json"
+    try:
+        state = json.loads(protected(transition_journal, mode=0o600).read_bytes())
+    except (OSError, ValueError):
+        pass
+    recoverable = os.path.lexists(transition_journal) or os.path.lexists(work / "transaction.json") or bool(failures)
+    installed = "unknown"
+    try:
+        installed = current_pins() == UPGRADE
+    except (OSError, ValueError):
+        pass
+    ddl_possible = state.get("phase") != "pre-ddl" if isinstance(state, dict) and "phase" in state else None
+    return {"phase": phase, "code": code, "database_ddl_possible": ddl_possible,
+            "runner_upgraded": installed, "recovery_required": recoverable,
+            "recovery_failed": bool(failures), "recovery_errors": failures,
+            "fencing_verified": None,
+            "retry": "approved-recovery" if recoverable else "recheck-preconditions"}
+
+
 if __name__ == "__main__":
     try:
         main()
@@ -924,23 +988,6 @@ if __name__ == "__main__":
         # 승인 입력과 보호된 증거의 내용은 오류 출력에 포함하지 않는다.
         phase = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in (
             "prepare", "apply", "install", "enroll", "recover") else "input"
-        code = str(error).split(":", 1)[0]
-        if not re.fullmatch(r"(?:VIEW|TRANSITION|DBA|DEFINER|BASELINE|WRITER|NGINX|INSTALLED)_[A-Z_]+", code):
-            code = "TRANSITION_CHECK_FAILED"
         work = INSTALL.parent / ".sakezuki-ops05c"
-        state = {}
-        try:
-            state = json.loads(protected(work / "view-transition.json", mode=0o600).read_bytes())
-        except (OSError, ValueError):
-            pass
-        recoverable = bool(state) or (work / "transaction.json").exists()
-        installed = "unknown"
-        try:
-            installed = current_pins() == UPGRADE
-        except (OSError, ValueError):
-            pass
-        print(json.dumps({"phase": phase, "code": code,
-                          "database_ddl_possible": bool(state and state.get("phase") != "pre-ddl"),
-                          "runner_upgraded": installed, "recovery_required": recoverable,
-                          "retry": "approved-recovery" if recoverable else "recheck-preconditions"}), file=sys.stderr)
+        print(json.dumps(failure_report(error, phase, work)), file=sys.stderr)
         sys.exit(1)
