@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import install_ops05c as installer
+import migration_driver as authority
 from migration_driver import Driver, bounded_json, read_json, scoped_grants, run
 from release import DeployError
 
@@ -104,6 +105,51 @@ class DriverTests(unittest.TestCase):
                 private(target)
             target.chmod(0o700)
             self.assertEqual(target, private(target))
+
+
+class DedicatedViewTests(unittest.TestCase):
+    def test_exact_column_grants_and_account_edges(self):
+        user = authority.CATALOG_DEFINER
+        statements = list(authority.definer_grant_statements("app", user))
+        suffix = f"TO `{user}`@`localhost`"
+        grants = [statement.replace(authority.definer_account(user), f"`{user}`@`localhost`")
+                  for statement in statements]
+
+        def check(rows, *, locked=b"localhost\tY\n", role=b"0\n"):
+            def query(sql):
+                if "mysql.user" in sql:
+                    return locked
+                if "mysql.role_edges" in sql or "mysql.default_roles" in sql:
+                    return role
+                self.assertTrue(sql.startswith("SHOW GRANTS FOR "))
+                return ("\n".join(rows) + "\n").encode()
+            return authority.check_dedicated_definer(query, "app", user)
+
+        self.assertEqual(sorted(authority.definer_grants(user)), check(grants))
+        for rows in (grants[:-1], grants + [f"GRANT SELECT ON *.* {suffix}"],
+                     grants + [f"GRANT UPDATE ON `app`.`IMAGE_OBJECT` {suffix}"],
+                     [grants[0] + " WITH GRANT OPTION", *grants[1:]]):
+            with self.assertRaisesRegex(DeployError, "VIEW_AUTHORITY_UNEXPECTED_GRANT"):
+                check(rows)
+        with self.assertRaisesRegex(DeployError, "VIEW_AUTHORITY_ROLE_PRESENT"):
+            check(grants, role=b"1\n")
+        with self.assertRaisesRegex(DeployError, "VIEW_AUTHORITY_ACCOUNT_INVALID"):
+            check(grants, locked=b"%\tY\nlocalhost\tY\n")
+
+    def test_view_header_is_changed_without_rewriting_sql_literals(self):
+        template = ("CATALOG_MIGRATION_OBJECT\tCREATE ALGORITHM=MERGE DEFINER=`old`@`%` "
+                    "SQL SECURITY DEFINER VIEW `CATALOG_MIGRATION_OBJECT` AS {}\tutf8mb4\tutf8mb4_0900_ai_ci\n")
+        body = "select 'DEFINER=`old`@`%`;literal' AS `description` WITH CASCADED CHECK OPTION"
+        query = Mock(return_value=template.format(body).encode())
+        record = installer.view_record(query, "CATALOG_MIGRATION_OBJECT")
+        result = installer.targets({"CATALOG_MIGRATION_OBJECT": record}, authority)["CATALOG_MIGRATION_OBJECT"]
+        installer.alter_view(query, result)
+        self.assertIn("DEFINER=`sakezuki_catalog_definer`@`localhost`", query.call_args.args[0])
+        self.assertTrue(query.call_args.args[0].endswith(body))
+        for unsafe in ("select 1; DROP VIEW PUBLIC_SAKE_IMAGE", "select 1 /*!80000 INTO OUTFILE 'x' */"):
+            query.return_value = template.format(unsafe).encode()
+            with self.assertRaisesRegex(installer.InstallError, "VIEW_DEFINITION_DRIFT"):
+                installer.view_record(query, "CATALOG_MIGRATION_OBJECT")
 
 
 class InstallerTests(unittest.TestCase):

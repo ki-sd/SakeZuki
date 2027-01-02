@@ -52,3 +52,63 @@ python3 -B deploy/blue-green/test_migration_driver.py
 ```
 
 운영 A1-2의 파일시스템 교환, 실제 설치 체크섬·소유권, 운영 V32 기준과 DEFINER 유효 권한, 최초 등록은 승인된 작업에서 확인할 항목이다. 이번에는 V33과 QUALITY-03A를 복원하지 않는다.
+
+## OPS-NEXT-05D 혼합 DEFINER 전환
+
+운영자의 기존 A1-2에서 검토된 설치기를 보호된 root 경로에 스테이징한다. 아래 예시 경로는 기존 DBA 클라이언트 파일을 가리킨다. 이 경로와 파일을 사용할 수 있는지 권한 담당자가 먼저 확인한다. CLI는 이미 존재하는 root 소유 0600 일반 파일의 `[client]`, `user`, `password`만 받는다. 기존 DB 네트워크와 TLS VERIFY_IDENTITY를 사용한다. 현재 지원하는 DBA 세션은 직접 부여된 계정 관리·뷰 DDL·권한 위임과 DEFINER 지정 권한을 사전점검으로 증명해야 한다. 지원되는 기존 경로가 없으면 BLOCKED다. Jenkins, runtime, migrator, fence의 권한을 확대하지 않는다.
+
+새 기준의 조회 DEFINER는 `sakezuki_view_definer@localhost`이며 조회용 4개 뷰의 직접 의존 객체에만 SELECT를 갖는다. 쓰기 DEFINER는 `sakezuki_catalog_definer@localhost`이며 `CATALOG_IMAGE_JOB`, `IMAGE_ASSET`, `IMAGE_OBJECT`를 조회하고 이미지 작업자가 실제로 변경하는 열에만 INSERT·UPDATE가 있다. 두 계정은 잠겨 있으며 역할, 전역 권한, DDL, DELETE, GRANT OPTION을 갖지 않는다. 운영에 접속할 수 있는 계정으로 만들지 않는다. 정확한 열과 의존 객체는 `migration_driver.py`의 권한 목록과 일치해야 한다.
+
+### 1. 준비
+
+정상 운영에서 활성 릴리스와 최신 main SHA가 같은지 확인한다. 예시의 두 값은 운영자가 검토한 값으로 지정한다.
+
+```bash
+export APPROVED_MAIN='<현재 활성화된 검증 완료 main 전체 SHA>'
+export EXISTING_DBA_CNF='/root/reviewed/existing-dba.cnf'
+sudo /usr/bin/python3 -I -B /root/reviewed/install_ops05c.py prepare \
+  --sha "$APPROVED_MAIN" --dba-defaults "$EXISTING_DBA_CNF"
+```
+
+출력은 `transition_sha256`, `expires`, `independent`, `backup_sha256`, `version`이다. 기존 승인 키로 SHA·설정·Flyway·백업과 권한 상태를 결합한다. 기존 V32에서 보호된 백업을 작성해 별도 네트워크의 같은 이름 스키마에 복원한다. 또한 운영 백업과 별개인 빈 MySQL에서 승인된 Git의 V1–V32를 Flyway로 적용·검증하고, 목표 뷰 정의·의존성과 전체 테이블 구조를 비교한다. 준비는 운영 스키마나 계정을 변경하지 않는다.
+
+### 2. 승인한 전환 적용과 설치
+
+준비 결과와 비공개 권한·역전환 증거의 독립 검토 후 만료 전 지문을 입력한다.
+
+```bash
+export APPROVED_MAIN='<현재 활성화된 검증 완료 main 전체 SHA>'
+export EXISTING_DBA_CNF='/root/reviewed/existing-dba.cnf'
+export APPROVED_TRANSITION_SHA256='<독립 검토한 transition_sha256>'
+sudo /usr/bin/python3 -I -B /root/reviewed/install_ops05c.py apply \
+  --sha "$APPROVED_MAIN" --dba-defaults "$EXISTING_DBA_CNF" \
+  --approved-transition "$APPROVED_TRANSITION_SHA256"
+```
+
+유지보수, 작업 배수, writer 동결, 최종 보호 백업 이후에만 계정과 뷰를 변경한다. 기존 호출자 ACL은 유지한다. 승인된 대상만 있는지 확인한 뒤 파일시스템 교환으로 실행기를 설치한다. readiness와 공개 HTTPS 확인 후 이전 writer 상태를 복구한 결과를 기록한다. 출력은 `baseline_sha256`, 독립 재현 지문 및 비교 판정이다. 이때 기준은 등록되지 않는다.
+
+### 3. 독립 기준 등록
+
+`/opt/.sakezuki-ops05c/view-independent-comparison.json`의 비교 결과와 기존 `independent-evidence.json`을 보호 경로에서 따로 검토한다. 독립 격리 재현의 V1–V32 이력, 구조 및 정규화 목표와 실제 증거가 일치해야 한다.
+
+```bash
+export APPROVED_MAIN='<현재 활성화된 검증 완료 main 전체 SHA>'
+export APPROVED_BASELINE_SHA256='<독립 검토한 baseline_sha256>'
+sudo /usr/bin/python3 -I -B /root/reviewed/install_ops05c.py enroll \
+  --sha "$APPROVED_MAIN" --approved-baseline "$APPROVED_BASELINE_SHA256"
+```
+
+### 예외 복구
+
+DDL 이후 실패 시 유지보수 상태를 보존하고, 운영자가 동일 승인 지문으로 복구한다. 기존 실행기가 활성 상태이면 승인된 이전 뷰 정의를 역순으로 되돌린다. 새 실행기가 이미 활성 상태이면 검증된 목표 상태와 설치 증거를 재검사한 뒤 서비스 복원 단계만 마친다. 예상 밖의 권한 또는 뷰 상태는 차단한다. 잠긴 전용 계정은 역전환 후에도 자동 삭제하지 않는다. 계정 생성과 일부 GRANT 사이에서 끊어져 권한이 정확히 맞지 않는 계정은 다음 적용 전에 DBA가 별도 검토해야 한다.
+
+```bash
+export APPROVED_MAIN='<최초 계획에서 승인한 main 전체 SHA>'
+export EXISTING_DBA_CNF='/root/reviewed/existing-dba.cnf'
+export APPROVED_TRANSITION_SHA256='<최초 계획에서 승인한 transition_sha256>'
+sudo /usr/bin/python3 -I -B /root/reviewed/install_ops05c.py recover \
+  --sha "$APPROVED_MAIN" --dba-defaults "$EXISTING_DBA_CNF" \
+  --approved-transition "$APPROVED_TRANSITION_SHA256"
+```
+
+일반 로그는 단계, 오류 코드, DDL 가능 여부, 실행기 교체 여부, 복구 및 재시도 분류만 포함한다. SQL, 전체 권한 원문, 인증정보, 덤프는 root 전용 상태·백업 경로에만 보관한다. 운영 밖에는 지문과 판정만 공유한다. 이 작업은 V33 복원·배포에 대한 승인을 포함하지 않는다.
