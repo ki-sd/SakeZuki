@@ -115,7 +115,8 @@ def git_read(*args, binary=False, token=None):
 
 
 def approved_release(release, migration, retention, driver, sha, *, transitioning=False):
-    retention.available(driver)
+    if not transitioning:
+        retention.available(driver)
     protected(DEPLOYMENT / "config.json")
     protected(DEPLOYMENT / "state.json", mode=0o600)
     dep = release.Deployment(DEPLOYMENT)
@@ -125,6 +126,8 @@ def approved_release(release, migration, retention, driver, sha, *, transitionin
             dep.config.get("approved_schema_cutover") is True, "Existing managed cutover is not enabled")
     if transitioning:
         require(dep.state.get("schema_change", {}).get("phase") == "ops05d" and
+                not any(dep.state.get(key) for key in ("pending", "retiring")) and
+                not (driver.storage / "recovery.hold").exists() and
                 protected(dep.proxy / "maintenance.flag").read_bytes() == b"schema migration\n" and
                 dep.routes.read_bytes() == dep.rendered(active), "Missing owned maintenance window")
     else:
@@ -296,13 +299,22 @@ def v32_evidence(driver, contract, history):
     return {"schema_metadata": schema, "flyway": history, "view_queries": audited, "proof": proof}
 
 
+def observation(proof, history, migration):
+    # 교체 중에는 증거만 읽는다. 실제 기준 등록은 평상시 가용성 검사를 통해서만 실행한다.
+    return {"baseline_sha256": migration.fingerprint(proof), "version": len(history),
+            **{key: proof[key] for key in ("history", "schema", "tables", "view_authority")}}
+
+
 def collect_review(directory, expected, config, sha, *, transitioning=False):
     with api(directory, sources(directory, UPGRADE)) as (release, m, d, contract, retention):
         with driver_session(d, config) as driver:
             require(approved_release(release, m, retention, driver, sha, transitioning=transitioning) == expected,
                     "Flyway baseline changed while preparing installation")
             independent = v32_evidence(driver, contract, expected)
-            public = driver.enroll_baseline("baseline-evidence", {})
+            if transitioning:
+                public = observation(driver.anchor_proof(expected), expected, m)
+            else:
+                public = driver.enroll_baseline("baseline-evidence", {})
             require(public["version"] == 32 and public["baseline_sha256"] == m.fingerprint(independent["proof"]) and
                     public["history"] == m.fingerprint(expected), "Live baseline changed during collection")
             if os.path.lexists(driver.anchor_path(expected)):
@@ -736,7 +748,7 @@ def apply_transition(work, transaction, release, module, m, retention, driver, c
             require(verify_views(query, module) == (target, tables, relations), "VIEW_DEFINITION_DRIFT")
             require(approved_release(release, m, retention, driver, args.sha, transitioning=True) ==
                     plan["history"], "TRANSITION_APPROVAL_EXPIRED_OR_STALE")
-            evidence = driver.enroll_baseline("baseline-evidence", {})
+            evidence = observation(driver.anchor_proof(plan["history"]), plan["history"], m)
             review = json.loads(protected(work / "review.json", mode=0o600).read_bytes())
             require(evidence == review["evidence"] and evidence["tables"] == tables,
                     "BASELINE_INDEPENDENT_REPLAY_MISMATCH")
