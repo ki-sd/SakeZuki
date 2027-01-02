@@ -30,7 +30,7 @@ LEGACY = {
 }
 UPGRADE = {
     "migration.py": "59b86719ad54b1909a4d2dc7384d3568e241193736a589daa45081610964a066",
-    "migration_driver.py": "aec0430c2c03e947b178728d79ce7405a2705eddcda34415e77c1d56f6848ddd",
+    "migration_driver.py": "4e7b2a2de9da1171f6a1a36f3f99a1f55c07f8e6ea2ae61c14882c8429302fa6",
     "migration_contract.py": "b5bde9e6e459860cabfa391ec36187811a561a1d0d9ccf77ded2e06f890c6a75",
     "retention.py": "67a48de720016eaff199accedc71c442ad7cd80e2fdb6c9cc8f1b50365e3380c",
 }
@@ -470,9 +470,18 @@ def authority_inventory(query, schema):
 
 def caller_acl(query, schema, users):
     inventory = authority_inventory(query, schema)
-    return [[line for line in group.splitlines()
-             if json.loads(bytes.fromhex(line))[2] not in users]
-            for group in inventory[:3]] + inventory[3:]
+    exclusions = ",".join(f"'{user}'" for user in sorted(users))
+    identities = query(f"SELECT HEX(JSON_ARRAY(User,Host)) FROM mysql.user WHERE User NOT IN ({exclusions}) "
+                       "ORDER BY User,Host")
+    effective = {}
+    for line in identities.splitlines():
+        user, host = json.loads(bytes.fromhex(line.decode()))
+        require(re.fullmatch(r"[A-Za-z0-9_.-]+", user) and re.fullmatch(r"[a-zA-Z0-9%_.:-]+", host),
+                "VIEW_CALLER_ACL_UNSUPPORTED")
+        effective[f"{user}@{host}"] = digest(query(f"SHOW GRANTS FOR '{user}'@'{host}'"))
+    return {"direct": [[line for line in group.splitlines()
+                        if json.loads(bytes.fromhex(line))[2] not in users] for group in inventory[:3]],
+            "roles": inventory[3:], "effective": effective}
 
 
 def dedicated_state(query, module, schema, user):
@@ -533,8 +542,12 @@ def normalize_views(query, module, schema, previous, target, step):
         step("account", user, "before")
         if dedicated_state(query, module, schema, user) == "absent":
             query(f"CREATE USER {module.definer_account(user)} ACCOUNT LOCK")
-            for grant in module.definer_grant_statements(schema, user):
+            step("account-created", user, "after")
+            for number, grant in enumerate(module.definer_grant_statements(schema, user), 1):
+                item = f"{user}:{number}"
+                step("grant", item, "before")
                 query(grant)
+                step("grant", item, "after")
         module.check_dedicated_definer(query, schema, user)
         step("account", user, "after")
     for name in module.VIEW_DEPENDENCIES:
@@ -686,7 +699,16 @@ def apply_transition(work, transaction, release, module, m, retention, driver, c
         write_record(path, state)
 
     def step(kind, name, phase):
-        state["events"].append([kind, name, phase])
+        if kind in ("view", "reverse-view"):
+            fingerprint = module.fingerprint(view_record(query, name))
+        elif kind in ("account", "account-created", "grant"):
+            user = name.split(":", 1)[0]
+            rows = query(f"SELECT Host,account_locked FROM mysql.user WHERE User='{user}' ORDER BY Host")
+            grants = query(f"SHOW GRANTS FOR {module.definer_account(user)}") if rows else b""
+            fingerprint = digest(rows + grants)
+        else:
+            raise InstallError("TRANSITION_JOURNAL_MISMATCH")
+        state["events"].append([kind, name, phase, fingerprint])
         write_record(path, state)
 
     ddl_started = state["phase"] != "pre-ddl"

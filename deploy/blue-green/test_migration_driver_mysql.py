@@ -114,6 +114,23 @@ def check_ops05d(driver, query, client):
                    "Protected command failed")
     expect_failure(lambda: client(catalog, f"UPDATE IMAGE_OBJECT SET attempt=2 WHERE asset_id='{asset}'"),
                    "Protected command failed")
+    ugc = "00000000-0000-0000-0000-000000000089"
+    query(f"CREATE USER 'ops_attachment_fixture'@'localhost';"
+          f"GRANT SELECT,UPDATE ON `{SCHEMA}`.SUBMISSION_ATTACHMENT TO 'ops_attachment_fixture'@'localhost';"
+          f"GRANT SELECT ON `{SCHEMA}`.UGC_VERIFIED_STAGING TO 'ops_attachment_fixture'@'localhost';"
+          f"INSERT INTO IMAGE_ASSET({columns}) VALUES('{ugc}','USER_SUBMISSION','fixture','image/jpeg',1,1,1,"
+          f"REPEAT('a',64),'image/jpeg',1,1,1,'{sha}','image-v1');"
+          "INSERT INTO IMAGE_OBJECT(asset_id,storage_area,object_key,object_version,stored_bytes,stored_sha256,"
+          "storage_state,verified_at) VALUES("
+          f"'{ugc}','STAGING','asset/{ugc}/image-v1/{sha}.jpg','image-v1',1,'{sha}','VERIFIED',UTC_TIMESTAMP(6));"
+          "INSERT INTO SUBMISSION_ATTACHMENT(id,owner_no,request_key,request_hash,reserved_bytes,status,"
+          f"generation,lease_until,expires_at) VALUES('{ugc}',99001,UUID(),'fixture',1,'UPLOADING',1,"
+          "UTC_TIMESTAMP(6)+INTERVAL 1 HOUR,UTC_TIMESTAMP(6)+INTERVAL 1 HOUR)")
+    client("ops_attachment_fixture", "UPDATE SUBMISSION_ATTACHMENT a JOIN UGC_VERIFIED_STAGING o ON o.asset_id=a.id "
+           "SET a.asset_id=o.asset_id,a.status='READY',a.lease_until=NULL,a.reserved_bytes=o.bytes "
+           f"WHERE a.owner_no=99001 AND a.id='{ugc}' AND a.status='UPLOADING' AND a.generation=1")
+    assert query(f"SELECT status FROM SUBMISSION_ATTACHMENT WHERE id='{ugc}'") == b"READY\n"
+    query(f"DELETE FROM SUBMISSION_ATTACHMENT WHERE id='{ugc}'")
     query(f"ALTER USER '{runtime}'@'%' ACCOUNT LOCK")
     assert driver.view_authority(schema)
     assert client(catalog, "SELECT COUNT(*) FROM CATALOG_MIGRATION_ASSET") == b"1\n"
@@ -818,6 +835,15 @@ VALUES(99002,'fixture-initial','INITIAL',7,7,UNIX_TIMESTAMP());
                           "-u" + user, SCHEMA, data=sql.encode())
 
         check_ops05d(driver, root_query, client)
+        views, tables, dependencies = installer.verify_views(root_query, view_authority)
+        with tempfile.TemporaryDirectory(dir=root, prefix="ops05d-independent-") as scratch:
+            driver.work = Path(scratch)
+            with patch.object(installer, "git_read", side_effect=git):
+                replay = installer.independent_replay(driver, view_authority, driver.history(root_query),
+                                                       views, tables, dependencies, revision)
+                assert len(replay) == 64
+        assert not driver.containers
+        print("PASS: independent V1–V32 Flyway replay and normalized view evidence", flush=True)
         managed_cutovers(root, settings, release_config, env, sql, cleanup, revision, root_query, jar)
 
 

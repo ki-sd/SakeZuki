@@ -422,6 +422,7 @@ class Driver:
             require({(view, obj) for view, _, obj in dependencies} ==
                     {(view, obj) for view, objects in VIEW_DEPENDENCIES.items() for obj in objects},
                     "VIEW_AUTHORITY_DEPENDENCY_DRIFT")
+        definitions = {}
         for view, values in sorted(schema["views"].items()):
             require(values[2] == "DEFINER", "Unsupported view security mode")
             user, host = values[3].split("@", 1)
@@ -443,7 +444,9 @@ class Driver:
                 scoped_grants(grants, self.db["schema"], migrator=True)
                 authorities[definer] = [account.decode().strip(), sorted(grants.decode().splitlines())]
             require(not read(f"SELECT 1 FROM {risk_contract.qname(view)} LIMIT 0"), "View privilege check failed")
-        return fingerprint([dependencies, authorities])
+            if dedicated:
+                definitions[view] = hashlib.sha256(read(f"SHOW CREATE VIEW {risk_contract.qname(view)}")).hexdigest()
+        return fingerprint([dependencies, authorities, definitions] if dedicated else [dependencies, authorities])
 
     def anchor_path(self, history):
         return self.scratch_root / f"baseline-{fingerprint(history)}.json"
